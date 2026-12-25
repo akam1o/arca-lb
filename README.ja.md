@@ -110,10 +110,10 @@ arca-lb/
 
 ## 必要要件
 
-- **Go**: 1.25+ (開発環境)
+- **Go**: 1.27.5+ (開発環境)
 - **Kubernetes**: 1.28+ (実行環境)
-- **VPP**: 24.10 (推奨, Agent 実行環境)
-- **FRRouting**: 8.0+ (Agent 実行環境, オプション)
+- **VPP**: 25.10 (推奨, Agent 実行環境。`govpp v0.13.0` の binapi と一致)
+- **FRRouting**: 10.x（`mgmtd` 付き、Agent 実行環境、オプション）
 - **controller-gen**: CRD / DeepCopy コード生成用
 - **Docker**: 20.10+ (オプション)
 
@@ -186,6 +186,9 @@ make clean         # ビルド成果物を削除
 ### 開発者ドキュメント
 - [アーキテクチャ](docs/architecture.ja.md) - システムアーキテクチャと設計思想
 - [開発環境セットアップ](docs/development.ja.md) - 開発環境のセットアップとワークフロー
+- [Agent 更新フロー](docs/agent-update-flow.ja.md) - Watcher → Reconciler → VPP ApplyVIP の追跡
+- [旧コンポーネント](docs/legacy-components.ja.md) - v1 互換性と廃止手順
+- [E2E 検証環境](docs/e2e-lab.ja.md) - kind と Proxmox の VPP/FRR ラボ
 - [コントリビューションガイド](docs/contributing.ja.md) - プロジェクトへの貢献方法
 
 ## コントリビュート

@@ -1,0 +1,178 @@
+# E2E Verification Environment
+
+[English](./e2e-lab.md) | [日本語](./e2e-lab.ja.md)
+
+This guide describes the end-to-end (E2E) verification environments for the
+current v2 Operator + Agent path:
+
+1. **kind E2E** (CI-friendly): Kubernetes control loop with the Agent's noop
+   data plane. It detects regressions in VirtualIP creation, updates, and
+   deletion in CI without VPP or FRR.
+2. **Proxmox lab** (real data plane): Kubernetes + VPP + FRR + GRE4 backends +
+   a client VM, used to verify the real VPP LB programming, FRR/BGP route
+   advertisement, traffic forwarding, and ECMP across two LB nodes.
+
+## 1. kind E2E (CI)
+
+`test/e2e/kind-e2e.sh` creates a kind cluster, builds the Operator and Agent
+images, deploys them with the noop data plane, and verifies:
+
+- VirtualIP creation and `Ready` / `DataPlaneReady` / `Serving` /
+  `RouteAdvertised` conditions with 2/2 healthy backends;
+- backend update (2 → 1 backend) and `observedGeneration` advancement;
+- VirtualIP deletion and removal from the API server.
+
+Requirements: Docker, kind, kubectl.
+
+```bash
+# Local run (IMAGE_PLATFORM defaults to linux/amd64; set
+# IMAGE_PLATFORM=linux/arm64 on Apple Silicon for a local kind cluster)
+./test/e2e/kind-e2e.sh
+
+# Keep the cluster for inspection
+KEEP_CLUSTER=1 ./test/e2e/kind-e2e.sh
+```
+
+The same script runs in the `e2e-kind` CI job.
+
+## 2. Proxmox lab
+
+The lab lives on the Proxmox VE host `192.168.1.11` (`pve01`). Scripts and
+instructions are in [`test/e2e/proxmox/`](../test/e2e/proxmox/).
+
+### Topology
+
+| VMID | Name | Management IP | Data-plane IP | Role |
+| ---: | --- | --- | --- | --- |
+| 130 | `arcalb-cp` | `192.168.1.41` | — | k3s server (tainted control plane) |
+| 131 | `arcalb-lb01` | `192.168.1.42` | VPP `10.80.0.21`, Linux health `10.80.0.31` | k3s agent, VPP 25.10, FRR 10.7 |
+| 132 | `arcalb-lb02` | `192.168.1.43` | VPP `10.80.0.22`, Linux health `10.80.0.32` | k3s agent, VPP 25.10, FRR 10.7 |
+| 133 | `arcalb-backend01` | `192.168.1.44` | `10.80.0.11` | HTTP backend, VIPs on `lo`, GRE tunnels to LB nodes |
+| 134 | `arcalb-backend02` | `192.168.1.45` | `10.80.0.12` | HTTP backend, VIPs on `lo`, GRE tunnels to LB nodes |
+| 135 | `arcalb-client` | `192.168.1.46` | `10.80.0.10` | curl client, FRR BGP peer, ECMP route |
+
+All VMs are cloned from the Ubuntu 24.04 cloud-init template (VMID `9004`) on
+storage `zfs01`. The data-plane NIC (`ens19`) is attached to the isolated bridge
+`vmbr120`; management and Kubernetes traffic use `vmbr0`.
+
+The Linux `ens19` address on the LB nodes (`.31`/`.32`) is intentionally
+different from the VPP host-interface address (`.21`/`.22`). Health checks and
+management traffic use the Linux address, while client traffic to the VIP is
+routed to the VPP host-interface. This avoids duplicate ARP ownership between
+Linux and VPP.
+
+### Prerequisites
+
+- Root SSH access to `192.168.1.11` (Proxmox VE host, VMID template `9004` on
+  `zfs01`, SSH public key `/root/akamio.pub`).
+- SSH access as `ubuntu` to `192.168.1.41`–`192.168.1.46` with the matching
+  private key.
+- `docker` and `kubectl` on the workstation.
+- Internet access from the VMs for k3s, VPP (fd.io packagecloud), and FRR
+  (deb.frrouting.org) packages.
+
+### Create the VMs
+
+Run on the Proxmox host:
+
+```bash
+ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/create-lab.sh
+```
+
+`create-lab.sh` is idempotent: it creates `vmbr120` if needed and clones VMIDs
+130–135 only when they do not already exist.
+
+### Provision Kubernetes, VPP, FRR, and backends
+
+From the workstation:
+
+```bash
+./test/e2e/proxmox/provision.sh
+```
+
+The script:
+
+1. Installs k3s server on `arcalb-cp` and joins `arcalb-lb01`/`arcalb-lb02`.
+2. Installs VPP `25.10-release` (matching `go.fd.io/govpp v0.13.0` binapi) and
+   pins the packages; installs FRR 10.7 (with `mgmtd`, matching the Agent
+   image's FRR tools); configures the VPP host interface, `lb conf
+   ip4-src-address`, and FRR BGP sessions.
+3. Configures the client with FRR BGP peers and ECMP routes for
+   `10.80.0.100/32` and `10.80.0.102/32`.
+4. Configures the backends with loopback VIPs (`10.80.0.100`, `10.80.0.102`),
+   GRE tunnels to both LB nodes, and an HTTP server on port 80 (`/healthz`
+   returns `ok`; `/` returns the backend hostname).
+5. Builds and loads `arcalb-operator`/`arcalb-agent` images (set
+   `BUILD_IMAGES=0` to reuse already loaded images), deploys the CRD, RBAC,
+   Operator, and Agent DaemonSet, and waits for rollout.
+
+### Run the lifecycle and traffic smoke test
+
+Fetch a kubeconfig from the control plane:
+
+```bash
+ssh ubuntu@192.168.1.41 'sudo cat /etc/rancher/k3s/k3s.yaml' \
+  | sed 's|https://127.0.0.1:6443|https://192.168.1.41:6443|' \
+  > /tmp/arcalb-kubeconfig
+export KUBECONFIG=/tmp/arcalb-kubeconfig
+
+./test/e2e/proxmox/smoke-test.sh
+```
+
+`smoke-test.sh` verifies for the GRE4 VIP `10.80.0.102`:
+
+- VirtualIP status conditions and backend counts;
+- active VIP and backend counts in VPP on both LB nodes;
+- FRR static route and BGP advertisement on the client;
+- GRE4 traffic from the client and ECMP distribution through both LB nodes;
+- backend update (remove/restore `10.80.0.12`) and active VPP backend counts;
+- deletion: Kubernetes object, active VPP VIP, FRR route, BGP route, and traffic
+  are all removed.
+
+### Notes on the lab data plane
+
+- **GRE4 VIP** (`10.80.0.102`) is used for traffic verification: VPP
+  encapsulates the client packet to the backend's GRE tunnel; the backend
+  decapsulates it, delivers it to the VIP configured on `lo`, and replies with
+  source IP equal to the VIP.
+- **L3DSR VIP** (`10.80.0.100`) is kept for control-plane verification. L3DSR
+  requires the backend to map the DSCP marking back to the VIP (for example a
+  stateless rewrite/TPROXY-style dataplane). A plain HTTP server bound to the
+  real IP replies from the real IP and will be rejected by the client. See
+  [Backend Server Setup](./backend-setup.md).
+- **NAT4** additionally requires `lb conf ip4-src-address` and the `lb set
+  interface nat4 in <interface>` return-path feature; on a single interface the
+  return-path feature also sees inbound client packets, so the lab uses GRE4.
+- The lab pins VPP to `25.10-release` because `govpp v0.13.0` binapi is
+  generated from VPP 25.10. The agent also compensates for known VPP LB API
+  quirks (see [Troubleshooting](./troubleshooting.md)).
+
+### Verified results (v0.8.0 lab run)
+
+- k3s `v1.37.4+k3s1`, VPP `25.10-release`, FRR `10.7.1`.
+- VirtualIP create/update/delete passed on both LB nodes.
+- GRE4 VIP `10.80.0.102:80`: 24/24 HTTP requests succeeded; both backends were
+  used; VPP flow counters increased on both LB nodes (ECMP).
+- FRR static route (`10.80.0.102/32 Null0`) was present on both LB nodes and
+  advertised to the client BGP peer; deletion withdrew it from both VPP, FRR,
+  and BGP.
+- `web-vip` L3DSR control-plane VIP was programmed in VPP with 2 backends and
+  advertised via FRR/BGP.
+
+### Destroy the lab
+
+```bash
+ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.sh
+# Optionally remove vmbr120 too:
+REMOVE_BRIDGE=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.sh
+```
+
+## Files
+
+| Path | Purpose |
+| --- | --- |
+| `test/e2e/kind-e2e.sh` | kind E2E for Operator + Agent (noop data plane) |
+| `test/e2e/proxmox/create-lab.sh` | Create Proxmox VMs and isolated bridge |
+| `test/e2e/proxmox/provision.sh` | Provision k3s, VPP, FRR, backends, client, and arca-lb |
+| `test/e2e/proxmox/smoke-test.sh` | Full VirtualIP lifecycle, VPP/FRR/BGP, traffic, ECMP checks |
+| `test/e2e/proxmox/destroy-lab.sh` | Destroy lab VMs |

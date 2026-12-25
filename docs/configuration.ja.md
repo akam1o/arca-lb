@@ -4,15 +4,18 @@
 
 ## Agent 設定 (v2)
 
-Agent は YAML 設定ファイルから設定を読み込みます。パスは `--config` フラグまたは `ARCA_AGENT_CONFIG` 環境変数で指定します（デフォルト: `/etc/arca-lb/agent.yaml`）。
+Agent は YAML 設定ファイルから設定を読み込みます。パスは `--config` フラグまたは `ARCA_AGENT_CONFIG` 環境変数で指定します（デフォルト: `/etc/arca-lb/agent.yaml`）。設定のパースは strict で、未知のフィールド、重複した YAML キー、複数の YAML ドキュメントは拒否されます。
 
-以下の例では、本番向けの VPP データプレーンと FRR routing を明示的に有効化しています。省略時、これらのバックエンドは `noop` になります。
+`dataplane.type` と `routing.type` は**必須**で、暗黙のデフォルトはありません。本番では `vpp` と `frr` を、開発では明示的に `noop` を指定してください。`dataplane.vpp` の設定は `dataplane.type` が `vpp` のときに適用され、ブロックを省略した場合は以下の VPP デフォルト値が使われます。
+
+以下の例では、本番向けの VPP データプレーンと FRR routing を明示的に有効化しています。
 
 ```yaml
 agent:
   id: "agent-01"
   storePath: "/var/lib/arca-lb/agent.db"
   reconcileInterval: "30s"
+  statusTTL: "2m"
 
 kubernetes:
   kubeconfig: ""           # 空 = クラスター内設定を使用
@@ -20,15 +23,24 @@ kubernetes:
   resyncInterval: "30s"
 
 dataplane:
-  type: "vpp"              # "vpp" または "noop"
+  type: "vpp"              # 必須: "vpp" または "noop"
   vpp:
     socket_path: "/run/vpp/api.sock"
+    connect_timeout: "10s"
+    reconnect_interval: "5s"
+    encap_type: "L3DSR"
+    dscp: 10
+    service_type: "CLUSTERIP"
+    new_flows_table_length: 65536
+    fail_on_all_backends_down: false
+    state_verification_interval: "30s"
     retained_vip_tuning_drift_policy: "rolling_recreate"
     retained_vip_tuning_drift_drain: "30s"
+    rolling_recreate_drain: "30s"
 
 routing:
   enabled: true
-  type: "frr"              # "frr" または "noop"
+  type: "frr"              # 必須: "frr" または "noop"
   vtyshPath: "/usr/bin/vtysh"
   routeTag: 10000
   cmdTimeout: "10s"
@@ -62,9 +74,10 @@ log:
 
 | パラメータ | 説明 | デフォルト |
 |-----------|------|-----------|
-| `agent.id` | Agent の一意な識別子 | ホスト名 |
+| `agent.id` | Agent の一意な識別子（agent ID として検証され、空の場合はホスト名を使用） | ホスト名 |
 | `agent.storePath` | bbolt データベースファイルのパス | `/var/lib/arca-lb/agent.db` |
-| `agent.reconcileInterval` | 定期的な Reconcile の間隔 | `30s` |
+| `agent.reconcileInterval` | 安全網の Reconcile と route 検証の間隔（イベント発生時は即座に Reconcile） | `30s` |
+| `agent.statusTTL` | VirtualIP status に書き込むこの Agent の観測値の TTL。正の値が必要。`1h` を超える値は status updater で `1h` に丸められます。 | `2m` |
 
 ### Kubernetes 設定
 
@@ -78,24 +91,35 @@ log:
 
 | パラメータ | 説明 | デフォルト |
 |-----------|------|-----------|
-| `dataplane.type` | データプレーンバックエンド (`vpp` または `noop`) | `noop` |
-| `dataplane.vpp.socket_path` | VPP API ソケットパス | `/run/vpp/api.sock` |
-| `dataplane.vpp.retained_vip_tuning_drift_policy` | retained VIP の tuning drift の扱い (`rolling_recreate` または `preserve`) | `rolling_recreate` |
-| `dataplane.vpp.retained_vip_tuning_drift_drain` | tuning drift がある retained VIP を再作成する前の drain 時間 | `30s` |
+| `dataplane.type` | データプレーンバックエンド (`vpp` または `noop`)。必須。 | なし（必須） |
+| `dataplane.vpp.socket_path` | VPP API ソケットパス（空でない文字列） | `/run/vpp/api.sock` |
+| `dataplane.vpp.connect_timeout` | VPP への初回接続タイムアウト。正の値が必要 | `10s` |
+| `dataplane.vpp.reconnect_interval` | VPP 接続時のリトライ間隔。正の値が必要 | `5s` |
+| `dataplane.vpp.encap_type` | カプセル化タイプ (`GRE4`、`GRE6`、`L3DSR`、`NAT4`、`NAT6`) | `L3DSR` |
+| `dataplane.vpp.dscp` | L3DSR VIP のデフォルト DSCP（整数 `1`-`63`。L3DSR 以外では無視） | `10` |
+| `dataplane.vpp.service_type` | VPP LB サービス種別 (`CLUSTERIP` または `NODEPORT`) | `CLUSTERIP` |
+| `dataplane.vpp.new_flows_table_length` | 新規接続用フローテーブルサイズ。`4294967295` 以下の 2 の冪乗整数 | `65536` |
+| `dataplane.vpp.fail_on_all_backends_down` | true の場合、backend が設定されているが健全な backend が 0 の VIP の適用/再作成を失敗させる | `false` |
+| `dataplane.vpp.state_verification_interval` | `LbVipDump`/`LbAsDump` でキャッシュされた VPP VIP/backend 状態を再検証する間隔。正の値が必要 | `30s` |
+| `dataplane.vpp.retained_vip_tuning_drift_policy` | retained VIP の tuning drift の扱い (`rolling_recreate` または `preserve`。空は reconciler で `rolling_recreate` に正規化) | `rolling_recreate` |
+| `dataplane.vpp.retained_vip_tuning_drift_drain` | tuning drift がある retained VIP を再作成する前の drain 時間。指定時は正の値が必要 | `30s`（実効値） |
+| `dataplane.vpp.rolling_recreate_drain` | `retained_vip_tuning_drift_drain` 未指定時に使うフォールバック drain 時間。指定時は正の値が必要 | 未指定（実効フォールバック `30s`） |
+
+duration は Go の duration 文字列（例: `30s`、`2m`）、整数（秒）、浮動小数（秒）を受け付けます。`dataplane.vpp` 配下の未知のキーは拒否されます。
 
 ### Routing 設定
 
-`routing.type` が `frr` の場合、Agent は `vtysh` 経由で VIP の static route を管理します。Kubernetes デプロイでは FRR はノード上で稼働している前提で、Agent は `/run/frr` の runtime socket directory をマウントして利用します。Agent は FRR プロセスの起動や BGP peer の設定は行いません。
+`routing.enabled` が true かつ `routing.type` が `frr` の場合、Agent は `vtysh` 経由で VIP の static route を管理します。それ以外の場合は `routing.type` が `frr` でも noop router を使用します。Kubernetes デプロイでは FRR はノード上で稼働している前提で、Agent は `/run/frr` の runtime socket directory をマウントして利用します。Agent は FRR プロセスの起動や BGP peer の設定は行いません。
 
 同梱の `config/agent/daemonset.yaml` は FRR 必須の本番向けマニフェストです。開発用途やデータプレーンのみの検証で `routing.enabled: false` または `routing.type: noop` が必要な場合は、Pod が `vtysh` を待機せず `/run/frr` もマウントしない `config/agent-no-frr/` をデプロイしてください。
 
 | パラメータ | 説明 | デフォルト |
 |-----------|------|-----------|
-| `routing.enabled` | BGP 経路管理を有効化 | `false` |
-| `routing.type` | Router バックエンド (`frr` または `noop`) | `noop` |
+| `routing.enabled` | BGP 経路管理を有効化（`routing.type: frr` が必要） | `false` |
+| `routing.type` | Router バックエンド (`frr` または `noop`)。必須。 | なし（必須） |
 | `routing.vtyshPath` | vtysh コマンドのパス | `/usr/bin/vtysh` |
 | `routing.routeTag` | Static Route のタグ値 | `10000` |
-| `routing.cmdTimeout` | vtysh コマンドのタイムアウト | `10s` |
+| `routing.cmdTimeout` | vtysh コマンドのタイムアウト。正の値が必要 | `10s` |
 
 ### Rollout 設定
 
@@ -104,30 +128,27 @@ log:
 | パラメータ | 説明 | デフォルト |
 |-----------|------|-----------|
 | `rollout.enabled` | クラスター全体の rollout 直列化を有効化 | `false` |
-| `rollout.leaseNamespace` | rollout Lease を作成する namespace | Pod namespace、その後 `arca-lb-system` |
-| `rollout.leaseDuration` | 他 Agent が Lease を引き継げるまでの時間 | `2m` |
-| `rollout.retryInterval` | 他 Agent が Lease を保持している間の待機間隔 | `1s` |
+| `rollout.leaseNamespace` | rollout Lease を作成する namespace | `POD_NAMESPACE` 環境変数、その後 `arca-lb-system` |
+| `rollout.leaseDuration` | 他 Agent が Lease を引き継げるまでの時間。正の値が必要 | `2m` |
+| `rollout.retryInterval` | 他 Agent が Lease を保持している間の待機間隔。正の値が必要 | `1s` |
 
 ### HealthCheck 設定
 
 | パラメータ | 説明 | デフォルト |
 |-----------|------|-----------|
-| `healthCheck.workerCount` | ヘルスチェックワーカー goroutine 数 | `4` |
-| `healthCheck.maxConcurrentChecks` | ワーカーあたりの最大並行チェック数 | `64` |
-| `healthCheck.defaultTimeout` | デフォルトのプローブタイムアウト | `3s` |
+| `healthCheck.workerCount` | ヘルスチェックワーカー goroutine 数。正の値が必要 | `4` |
+| `healthCheck.maxConcurrentChecks` | 最大並行プローブ実行数および内部 job/result キューのサイズ。正の値が必要 | `64` |
+| `healthCheck.defaultTimeout` | デフォルトのプローブタイムアウト。正の値が必要 | `3s` |
 
 ### Metrics 設定
 
 | パラメータ | 説明 | デフォルト |
 |-----------|------|-----------|
 | `metrics.enabled` | Prometheus メトリクスエンドポイントを有効化 | `false` |
-| `metrics.address` | メトリクスサーバーのリスンアドレス | `127.0.0.1:9090` |
-| `metrics.path` | メトリクスエンドポイントの HTTP パス | `/metrics` |
+| `metrics.address` | メトリクスおよび health HTTP サーバーのリスンアドレス | `127.0.0.1:9090` |
+| `metrics.path` | メトリクスエンドポイントの HTTP パス（metrics 有効時は `/` で始まり、`/health`、`/livez`、`/readyz` 以外であること） | `/metrics` |
 
-同梱の Agent manifest は metrics と health endpoint を loopback に bind し、
-認証なしの Prometheus auto-scrape annotation は有効化しません。node-local
-loopback listener の外へ metrics を公開する場合は、kube-rbac-proxy、NetworkPolicy
-付き Service、または別の認証済み scrape 経路を使用してください。
+Agent HTTP サーバーは `metrics.address` で常に `/health`、`/livez`、`/readyz` を提供します。`/readyz` は初回同期と stale クリーンアップが完了するまで 503 を返します。同梱の Agent manifest は metrics と health endpoint を loopback に bind し、認証なしの Prometheus auto-scrape annotation は有効化しません。node-local loopback listener の外へ metrics を公開する場合は、kube-rbac-proxy、NetworkPolicy 付き Service、または別の認証済み scrape 経路を使用してください。
 
 ### Telemetry 設定
 
@@ -140,7 +161,7 @@ loopback listener の外へ metrics を公開する場合は、kube-rbac-proxy�
 
 | パラメータ | 説明 | デフォルト |
 |-----------|------|-----------|
-| `log.level` | ログレベル | `info` |
+| `log.level` | ログレベル (`debug`、`info`、`warn`、`error`) | `info` |
 | `log.format` | ログフォーマット (`json` または `text`) | `json` |
 
 ## Operator 設定
@@ -153,10 +174,18 @@ Operator はコマンドラインフラグで設定します：
 | `--health-probe-bind-address` | ヘルスプローブエンドポイントのアドレス | `:8081` |
 | `--enable-webhooks` | Admission Webhook を有効化 | `false` |
 | `--leader-elect` | Leader Election を有効化 | `false` |
+| `--agent-status-ttl` | `ttlSeconds` を持たない Agent ごとの VirtualIP status 観測値のフォールバック最大経過時間。`0` はデフォルト（`2m`）を使用。status 集約時に `1h` を上限として丸められます。 | `0`（`2m` を使用） |
+| `--agent-status-prune-interval` | 現在の Agent ごとの status を持つ VirtualIP を再確認する間隔。`0` は `--agent-status-ttl` の半分（`<= 2s` の場合は TTL 自体） | `0` |
 
-## Controller Secret ファイル
+Operator は controller-runtime の zap ログフラグ（`--zap-devel`、`--zap-encoder`、`--zap-log-level`、`--zap-stacktrace-level`、`--zap-time-encoding`）も受け付けます。`config/manager/manager.yaml` は `--agent-status-ttl=2m` と `--agent-status-prune-interval=1m` を設定しています。
 
-Controller は機密値をファイルから読み込めます。これにより、Kubernetes
+## Controller Secret ファイル（旧 v1）
+
+> **非推奨:** この節は旧 v1 Controller（`cmd/arcalb-controller`）のみに
+> 該当します。v2 Operator + Agent 経路はこれらの設定を使用しません。
+> [旧コンポーネント](./legacy-components.ja.md) を参照してください。
+
+旧 Controller は機密値をファイルから読み込めます。これにより、Kubernetes
 Secret をマウントし、YAML 設定ファイルに secret material を直接書かずに
 運用できます。直接値と対応する file フィールドは同時に指定しないでください。
 
@@ -237,6 +266,23 @@ spec:
 
 ### Agent (v2)
 
+環境変数による上書きは YAML ファイルを読み込んだ後、デフォルト適用と検証の前に適用されます。不正な boolean や duration は起動失敗になります。
+
+| 環境変数 | 上書き対象 | 備考 |
+|---------|-----------|------|
+| `ARCA_AGENT_CONFIG` | 設定ファイルパス | `cmd/arcalb-agent` が `--config` 空のときに読み込み。`--config` が優先。デフォルト `/etc/arca-lb/agent.yaml` |
+| `ARCA_AGENT_ID` | `agent.id` | |
+| `ARCA_AGENT_STATUS_TTL` | `agent.statusTTL` | Go duration 文字列 |
+| `ARCA_KUBECONFIG` | `kubernetes.kubeconfig` | |
+| `ARCA_NAMESPACE` | `kubernetes.namespace` | |
+| `ARCA_DATAPLANE_TYPE` | `dataplane.type` | |
+| `ARCA_OTLP_ENDPOINT` | `telemetry.otlpEndpoint` | |
+| `ARCA_OTLP_INSECURE` | `telemetry.otlpInsecure` | Boolean (`true`/`false`) |
+| `ARCA_METRICS_ADDRESS` | `metrics.address` | |
+| `ARCA_ROLLOUT_ENABLED` | `rollout.enabled` | Boolean (`true`/`false`) |
+| `ARCA_ROLLOUT_LEASE_NAMESPACE` | `rollout.leaseNamespace` | |
+| `POD_NAMESPACE` | `rollout.leaseNamespace` のフォールバック | `rollout.leaseNamespace` が空のとき rollout coordinator が読み込み。その後 `arca-lb-system` |
+
 ```bash
 # 設定ファイルのパスを指定
 ./bin/arcalb-agent --config /path/to/agent.yaml
@@ -244,7 +290,29 @@ spec:
 # または環境変数で指定
 export ARCA_AGENT_CONFIG=/path/to/agent.yaml
 ./bin/arcalb-agent
+
+# 個別設定を上書き
+export ARCA_DATAPLANE_TYPE=vpp
+export ARCA_ROLLOUT_ENABLED=true
 ```
+
+### 旧 Agent (v1, 非推奨)
+
+これらの変数は旧 `internal/agent/config.LoadConfig` 経路でのみ読み込まれ、
+v2 Agent バイナリでは使用されません。
+
+| 環境変数 | 上書き対象 |
+|---------|-----------|
+| `ARCA_AGENT_ID` | `agent.id` |
+| `ARCA_CONTROLLER_ADDRESS` | `controller.address` |
+| `ARCA_CONTROLLER_API_KEY` | `controller.api_key` |
+| `ARCA_VPP_SOCKET` | `vpp.socket_path` |
+| `ARCA_LOG_LEVEL` | `log.level` |
+| `ARCA_LOG_FORMAT` | `log.format` |
+| `ARCA_TLS_ENABLED` | `controller.tls.enabled` |
+| `ARCA_TLS_CERT` | `controller.tls.cert_file` |
+| `ARCA_TLS_KEY` | `controller.tls.key_file` |
+| `ARCA_TLS_CA` | `controller.tls.ca_file` |
 
 ## 次のステップ
 

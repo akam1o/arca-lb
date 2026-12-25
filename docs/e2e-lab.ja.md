@@ -1,0 +1,174 @@
+# E2E 検証環境
+
+[English](./e2e-lab.md) | 日本語
+
+このドキュメントでは、現行 v2 Operator + Agent 経路の E2E 検証環境を説明します。
+
+1. **kind E2E**（CI 向け）: Agent を noop データプレーンで動かし、Kubernetes
+   の制御ループを検証します。VPP/FRR なしで VirtualIP の作成・更新・削除の
+   回帰を CI で検出します。
+2. **Proxmox ラボ**（実データプレーン）: Kubernetes + VPP + FRR + GRE4
+   バックエンド + クライアント VM を使い、VPP LB の programming、FRR/BGP
+   経路広報、実トラフィック転送、2 台の LB ノードでの ECMP を検証します。
+
+## 1. kind E2E（CI）
+
+`test/e2e/kind-e2e.sh` は kind クラスタを作成し、Operator/Agent イメージを
+ビルド・ロードして noop データプレーンでデプロイし、次を検証します。
+
+- VirtualIP 作成と `Ready` / `DataPlaneReady` / `Serving` /
+  `RouteAdvertised` コンディション（2/2 backend healthy）
+- backend 更新（2 → 1）と `observedGeneration` の更新
+- VirtualIP 削除と API サーバーからの削除確認
+
+必要なもの: Docker、kind、kubectl。
+
+```bash
+# ローカル実行（デフォルトは linux/amd64。Apple Silicon のローカル kind では
+# IMAGE_PLATFORM=linux/arm64 を指定）
+./test/e2e/kind-e2e.sh
+
+# クラスタを残して調査する場合
+KEEP_CLUSTER=1 ./test/e2e/kind-e2e.sh
+```
+
+同じスクリプトを CI の `e2e-kind` ジョブで実行します。
+
+## 2. Proxmox ラボ
+
+ラボは Proxmox VE ホスト `192.168.1.11`（`pve01`）上にあります。スクリプトは
+[`test/e2e/proxmox/`](../test/e2e/proxmox/) にあります。
+
+### 構成
+
+| VMID | 名前 | 管理 IP | データプレーン IP | 役割 |
+| ---: | --- | --- | --- | --- |
+| 130 | `arcalb-cp` | `192.168.1.41` | — | k3s server（taint 済み control plane） |
+| 131 | `arcalb-lb01` | `192.168.1.42` | VPP `10.80.0.21`、Linux health `10.80.0.31` | k3s agent、VPP 25.10、FRR 10.7 |
+| 132 | `arcalb-lb02` | `192.168.1.43` | VPP `10.80.0.22`、Linux health `10.80.0.32` | k3s agent、VPP 25.10、FRR 10.7 |
+| 133 | `arcalb-backend01` | `192.168.1.44` | `10.80.0.11` | HTTP backend、`lo` に VIP、LB への GRE トンネル |
+| 134 | `arcalb-backend02` | `192.168.1.45` | `10.80.0.12` | HTTP backend、`lo` に VIP、LB への GRE トンネル |
+| 135 | `arcalb-client` | `192.168.1.46` | `10.80.0.10` | curl クライアント、FRR BGP peer、ECMP 経路 |
+
+全 VM はストレージ `zfs01` 上の Ubuntu 24.04 cloud-init テンプレート（VMID
+`9004`）からクローンします。データプレーン NIC（`ens19`）は隔離ブリッジ
+`vmbr120` に接続し、管理/Kubernetes 通信は `vmbr0` を使います。
+
+LB ノードの Linux `ens19` アドレス（`.31`/`.32`）は VPP host-interface の
+アドレス（`.21`/`.22`）と意図的に分けています。ヘルスチェックと管理通信は
+Linux アドレスを使い、VIP へのクライアント通信は VPP host-interface に
+ルーティングします。これにより Linux と VPP の ARP 重複を避けます。
+
+### 前提
+
+- `192.168.1.11`（Proxmox VE ホスト）への root SSH アクセス。テンプレート
+  `9004` が `zfs01` にあり、SSH 公開鍵 `/root/akamio.pub` が存在すること。
+- ワークステーションから `ubuntu` ユーザーで `192.168.1.41`–`192.168.1.46`
+  へ SSH できること。
+- ワークステーションに `docker` と `kubectl` があること。
+- VM から k3s、VPP（fd.io packagecloud）、FRR（deb.frrouting.org）を取得できる
+  インターネット接続があること。
+
+### VM 作成
+
+Proxmox ホスト上で実行します。
+
+```bash
+ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/create-lab.sh
+```
+
+`create-lab.sh` は冪等です。必要なら `vmbr120` を作成し、存在しない VMID
+130–135 のみクローンします。
+
+### Kubernetes・VPP・FRR・バックエンドの構築
+
+ワークステーションから実行します。
+
+```bash
+./test/e2e/proxmox/provision.sh
+```
+
+このスクリプトは次を行います。
+
+1. `arcalb-cp` に k3s server を導入し、`arcalb-lb01`/`arcalb-lb02` を参加させます。
+2. VPP `25.10-release`（`go.fd.io/govpp v0.13.0` の binapi と一致）を導入して
+   パッケージを固定し、FRR 10.7（Agent イメージ内の FRR ツールと互換な
+   `mgmtd` 付き）を導入します。VPP host-interface、`lb conf ip4-src-address`、
+   FRR BGP セッションを設定します。
+3. クライアントに FRR BGP peer と `10.80.0.100/32`・`10.80.0.102/32` の ECMP
+   経路を設定します。
+4. バックエンドに loopback VIP（`10.80.0.100`、`10.80.0.102`）、両 LB ノードへの
+   GRE トンネル、ポート 80 の HTTP サーバー（`/healthz` は `ok`、`/` は
+   バックエンドのホスト名を返す）を設定します。
+5. `arcalb-operator`/`arcalb-agent` イメージをビルド・ロードし（既存イメージを
+   使う場合は `BUILD_IMAGES=0`）、CRD、RBAC、Operator、Agent DaemonSet を
+   デプロイしてロールアウトを待ちます。
+
+### ライフサイクル・通信スモークテスト
+
+control plane から kubeconfig を取得します。
+
+```bash
+ssh ubuntu@192.168.1.41 'sudo cat /etc/rancher/k3s/k3s.yaml' \
+  | sed 's|https://127.0.0.1:6443|https://192.168.1.41:6443|' \
+  > /tmp/arcalb-kubeconfig
+export KUBECONFIG=/tmp/arcalb-kubeconfig
+
+./test/e2e/proxmox/smoke-test.sh
+```
+
+`smoke-test.sh` は GRE4 VIP `10.80.0.102` について次を検証します。
+
+- VirtualIP の Status コンディションと backend 数
+- 両 LB ノードの VPP 上の active VIP と backend 数
+- クライアント上の FRR static route と BGP 広報
+- クライアントからの GRE4 通信と両 LB ノードへの ECMP 分散
+- backend 更新（`10.80.0.12` の削除・復元）と VPP の active backend 数
+- 削除後の Kubernetes オブジェクト、active VPP VIP、FRR 経路、BGP 経路、
+  通信の消滅
+
+### ラボのデータプレーン補足
+
+- **GRE4 VIP**（`10.80.0.102`）を通信検証に使用します。VPP がクライアント
+  パケットをバックエンドの GRE トンネルへカプセル化し、バックエンドが
+  デカプセル化して `lo` の VIP に配送し、VIP を送信元 IP として応答します。
+- **L3DSR VIP**（`10.80.0.100`）は制御プレーン検証用に残しています。L3DSR
+  ではバックエンドが DSCP マーキングを VIP に戻す処理（stateless rewrite や
+  TPROXY など）を実装する必要があります。実 IP にバインドした単純な HTTP
+  サーバーは実 IP を送信元に応答するため、クライアントに拒否されます。
+  [バックエンドサーバー設定](./backend-setup.ja.md) を参照してください。
+- **NAT4** はさらに `lb conf ip4-src-address` と `lb set interface nat4 in
+  <interface>` の戻り経路機能が必要です。単一インターフェースでは戻り経路
+  機能がクライアントの受信パケットも見るため、ラボでは GRE4 を使います。
+- ラボでは VPP を `25.10-release` に固定しています（`govpp v0.13.0` の
+  binapi が VPP 25.10 向けに生成されているため）。Agent は既知の VPP LB API
+  の癖も吸収します（[トラブルシューティング](./troubleshooting.ja.md) 参照）。
+
+### 検証結果（v0.8.0 ラボ実行時）
+
+- k3s `v1.37.4+k3s1`、VPP `25.10-release`、FRR `10.7.1`
+- 両 LB ノードで VirtualIP の作成・更新・削除が成功
+- GRE4 VIP `10.80.0.102:80`: 24/24 リクエスト成功、両バックエンドを使用、
+  両 LB ノードの VPP フローカウンタが増加（ECMP）
+- 両 LB ノードに FRR static route（`10.80.0.102/32 Null0`）が存在し、クライアント
+  BGP peer へ広報された。削除時は VPP・FRR・BGP のすべてから撤回された
+- `web-vip` L3DSR 制御プレーン VIP が VPP に 2 backend で programming され、
+  FRR/BGP で広報された
+
+### ラボ削除
+
+```bash
+ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.sh
+# vmbr120 も削除する場合:
+REMOVE_BRIDGE=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.sh
+```
+
+## ファイル一覧
+
+| パス | 用途 |
+| --- | --- |
+| `test/e2e/kind-e2e.sh` | Operator + Agent の kind E2E（noop データプレーン） |
+| `test/e2e/proxmox/create-lab.sh` | Proxmox VM と隔離ブリッジの作成 |
+| `test/e2e/proxmox/provision.sh` | k3s、VPP、FRR、バックエンド、クライアント、arca-lb の構築 |
+| `test/e2e/proxmox/smoke-test.sh` | VirtualIP ライフサイクル、VPP/FRR/BGP、通信、ECMP の検証 |
+| `test/e2e/proxmox/destroy-lab.sh` | ラボ VM の削除 |

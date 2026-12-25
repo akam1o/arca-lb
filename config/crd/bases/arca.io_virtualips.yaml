@@ -63,6 +63,7 @@ spec:
               address:
                 description: Address is the virtual IP address.
                 format: ip
+                maxLength: 45
                 type: string
               backends:
                 description: Backends is the list of real servers.
@@ -72,12 +73,14 @@ spec:
                     address:
                       description: Address is the IP address of the backend server.
                       format: ip
+                      maxLength: 45
                       type: string
                     monitorAddress:
                       description: |-
                         MonitorAddress is an optional alternate IP address used only for health checks.
                         When omitted, health checks probe Address.
                       format: ip
+                      maxLength: 45
                       type: string
                     weight:
                       default: 1
@@ -92,6 +95,7 @@ spec:
                   required:
                   - address
                   type: object
+                maxItems: 512
                 type: array
                 x-kubernetes-validations:
                 - message: spec.backends addresses must be unique
@@ -133,14 +137,17 @@ spec:
                           maximum: 599
                           minimum: 100
                           type: integer
+                        maxItems: 100
                         type: array
                       headers:
                         additionalProperties:
                           type: string
                         description: Headers are additional HTTP headers to send.
+                        maxProperties: 64
                         type: object
                       host:
                         description: Host sets the Host header for the probe request.
+                        maxLength: 255
                         type: string
                       method:
                         default: GET
@@ -153,6 +160,7 @@ spec:
                       path:
                         default: /
                         description: Path is the HTTP path to probe.
+                        maxLength: 2048
                         pattern: ^/($|[^/].*)
                         type: string
                       port:
@@ -186,6 +194,7 @@ spec:
                       expectedResponse:
                         description: ExpectedResponse is an optional substring expected
                           in the response.
+                        maxLength: 4096
                         type: string
                       port:
                         description: Port is the target port for the TCP connection.
@@ -194,6 +203,7 @@ spec:
                         type: integer
                       send:
                         description: Send is optional data to send after connection.
+                        maxLength: 4096
                         type: string
                     required:
                     - port

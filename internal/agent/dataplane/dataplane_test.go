@@ -3,8 +3,10 @@ package dataplane
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"math/bits"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +15,7 @@ import (
 	govppmock "go.fd.io/govpp/adapter/mock"
 	"go.fd.io/govpp/binapi/ip_types"
 	"go.fd.io/govpp/binapi/lb"
+	"go.fd.io/govpp/binapi/lb_types"
 	"go.fd.io/govpp/core"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -77,12 +80,25 @@ func vppDetailForTest(t *testing.T, vpp *VPP, vip *v1alpha1.VirtualIP) *lb.LbVip
 	if err != nil {
 		t.Fatalf("serviceTypeToAPI: %v", err)
 	}
+	var vipType lb_types.LbVipType
+	switch encap {
+	case lb_types.LB_API_ENCAP_TYPE_GRE4:
+		vipType = lb_types.LB_API_VIP_TYPE_IP4_GRE4
+	case lb_types.LB_API_ENCAP_TYPE_GRE6:
+		vipType = lb_types.LB_API_VIP_TYPE_IP4_GRE6
+	case lb_types.LB_API_ENCAP_TYPE_L3DSR:
+		vipType = lb_types.LB_API_VIP_TYPE_IP4_L3DSR
+	case lb_types.LB_API_ENCAP_TYPE_NAT4:
+		vipType = lb_types.LB_API_VIP_TYPE_IP4_NAT4
+	case lb_types.LB_API_ENCAP_TYPE_NAT6:
+		vipType = lb_types.LB_API_VIP_TYPE_IP6_NAT6
+	}
 	return &lb.LbVipDetails{
-		Encap:           encap,
+		Encap:           lb_types.LbEncapType(vipType),
 		Dscp:            ip_types.IPDscp(attrs.dscp),
-		SrvType:         serviceType,
-		TargetPort:      uint16(attrs.port),
-		FlowTableLength: uint16(attrs.newFlowsTableLength),
+		SrvType:         lb_types.LbSrvType(bits.ReverseBytes32(uint32(serviceType))),
+		TargetPort:      bits.ReverseBytes16(uint16(attrs.port)),
+		FlowTableLength: vppDumpFlowTableLength(attrs.newFlowsTableLength),
 	}
 }
 
@@ -136,6 +152,33 @@ func TestVPPAPIConversionsRejectUnsupportedValues(t *testing.T) {
 	}
 	if _, err := serviceTypeToAPI("EXTERNAL"); err == nil {
 		t.Fatal("serviceTypeToAPI accepted unsupported service type")
+	}
+}
+
+func TestParseIPPrefixUsesVPPIP46PrefixLength(t *testing.T) {
+	ipv4, err := parseIPPrefix("10.80.0.100")
+	if err != nil {
+		t.Fatalf("parseIPPrefix IPv4: %v", err)
+	}
+	if ipv4.Address.Af != ip_types.ADDRESS_IP4 {
+		t.Fatalf("IPv4 address family = %v, want ADDRESS_IP4", ipv4.Address.Af)
+	}
+	if ipv4.Len != 128 {
+		t.Fatalf("IPv4 prefix length = %d, want 128 (96 + /32)", ipv4.Len)
+	}
+	if got := ipv4.Address.Un.GetIP4(); got != (ip_types.IP4Address{10, 80, 0, 100}) {
+		t.Fatalf("IPv4 address = %v, want 10.80.0.100", got)
+	}
+
+	ipv6, err := parseIPPrefix("2001:db8::10")
+	if err != nil {
+		t.Fatalf("parseIPPrefix IPv6: %v", err)
+	}
+	if ipv6.Address.Af != ip_types.ADDRESS_IP6 {
+		t.Fatalf("IPv6 address family = %v, want ADDRESS_IP6", ipv6.Address.Af)
+	}
+	if ipv6.Len != 128 {
+		t.Fatalf("IPv6 prefix length = %d, want 128", ipv6.Len)
 	}
 }
 
@@ -1052,10 +1095,13 @@ func TestVPPDetectTuningDriftsUsesDumpWidthForFlowTableLength(t *testing.T) {
 	}
 
 	vip := newTestVIP("test-vip", "203.0.113.1", 80)
-	if drifts := vpp.detectTuningDrifts(vip, &lb.LbVipDetails{FlowTableLength: 0}); len(drifts) != 0 {
+	if got := vppDumpFlowTableLength(65536); got != 1 {
+		t.Fatalf("vppDumpFlowTableLength(65536) = %d, want 1", got)
+	}
+	if drifts := vpp.detectTuningDrifts(vip, &lb.LbVipDetails{FlowTableLength: 1}); len(drifts) != 0 {
 		t.Fatalf("drift count = %d, want 0 when dump-width representation matches", len(drifts))
 	}
-	if drifts := vpp.detectTuningDrifts(vip, &lb.LbVipDetails{FlowTableLength: 1}); len(drifts) != 1 {
+	if drifts := vpp.detectTuningDrifts(vip, &lb.LbVipDetails{FlowTableLength: 0}); len(drifts) != 1 {
 		t.Fatalf("drift count = %d, want 1 when dump-width representation differs", len(drifts))
 	}
 }
@@ -1215,5 +1261,70 @@ func TestVPPReconcileBackendsAllowsEqualWeightMetadataUpdate(t *testing.T) {
 		if be.Weight != 50 {
 			t.Fatalf("backend %s weight = %d, want 50", addr, be.Weight)
 		}
+	}
+}
+
+func TestVPPApplyVIPAddsBeforeAdoptingExistingVPPVIP(t *testing.T) {
+	var added []string
+	vpp := &VPP{
+		config: testVPPConfig(),
+		logger: discardLogger(),
+		vips:   make(map[string]*vipEntry),
+		now:    func() time.Time { return time.Unix(100, 0) },
+		lookupVIPFn: func(context.Context, *v1alpha1.VirtualIP) (*lb.LbVipDetails, bool, error) {
+			t.Fatal("lookupVIP should not be used before add when no live VIP is known")
+			return nil, false, nil
+		},
+		addVIPFn: func(context.Context, *v1alpha1.VirtualIP) error { return nil },
+		addBackendFn: func(_ context.Context, _ *v1alpha1.VirtualIP, be v1alpha1.BackendSpec) error {
+			added = append(added, be.Address)
+			return nil
+		},
+	}
+
+	vip := newTestVIP("test-vip", "203.0.113.1", 80)
+	if err := vpp.ApplyVIP(context.Background(), vip, vip.Spec.Backends); err != nil {
+		t.Fatalf("ApplyVIP: %v", err)
+	}
+	if len(added) != 2 {
+		t.Fatalf("added backends = %v, want two backends", added)
+	}
+}
+
+func TestVPPApplyVIPAdoptsWhenAddReportsValueExists(t *testing.T) {
+	var added []string
+	vpp := &VPP{
+		config: testVPPConfig(),
+		logger: discardLogger(),
+		vips:   make(map[string]*vipEntry),
+		now:    func() time.Time { return time.Unix(100, 0) },
+		addVIPFn: func(context.Context, *v1alpha1.VirtualIP) error {
+			return fmt.Errorf("%w: VPP returned error code -81", errVPPValueExists)
+		},
+		addBackendFn: func(_ context.Context, _ *v1alpha1.VirtualIP, be v1alpha1.BackendSpec) error {
+			added = append(added, be.Address)
+			return nil
+		},
+	}
+	vip := newTestVIP("test-vip", "203.0.113.1", 80)
+	vpp.lookupVIPFn = func(_ context.Context, vip *v1alpha1.VirtualIP) (*lb.LbVipDetails, bool, error) {
+		return vppDetailForTest(t, vpp, vip), true, nil
+	}
+	vpp.dumpBackendsFn = func(_ context.Context, _ *v1alpha1.VirtualIP, _ []v1alpha1.BackendSpec) (map[string]v1alpha1.BackendSpec, error) {
+		return map[string]v1alpha1.BackendSpec{
+			"10.0.1.1": {Address: "10.0.1.1", Weight: 100},
+			"10.0.1.2": {Address: "10.0.1.2", Weight: 100},
+		}, nil
+	}
+
+	if err := vpp.ApplyVIP(context.Background(), vip, vip.Spec.Backends); err != nil {
+		t.Fatalf("ApplyVIP: %v", err)
+	}
+	if len(added) != 0 {
+		t.Fatalf("added backends = %v, want none for adopted VIP", added)
+	}
+	key := vpp.vipKey(vip)
+	if got := len(vpp.vips[key].backends); got != 2 {
+		t.Fatalf("adopted backend count = %d, want 2", got)
 	}
 }

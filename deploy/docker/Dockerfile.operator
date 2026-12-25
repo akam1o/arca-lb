@@ -1,5 +1,5 @@
 # Multi-stage build for the arca-lb operator.
-FROM golang:1.26.4-alpine AS builder
+FROM golang:1.27.5-alpine AS builder
 
 RUN apk add --no-cache ca-certificates git
 
@@ -21,7 +21,7 @@ RUN if [ -n "$TARGETOS" ]; then export GOOS="$TARGETOS"; fi; \
     -o /build/bin/arcalb-operator \
     ./cmd/operator
 
-FROM alpine:3.23
+FROM alpine:3.24
 
 RUN apk add --no-cache ca-certificates tzdata && \
     addgroup -g 1000 arcalb && \
@@ -31,9 +31,9 @@ WORKDIR /app
 
 COPY --from=builder /build/bin/arcalb-operator /app/arcalb-operator
 
-RUN chown -R arcalb:arcalb /app
+RUN chown -R 1000:1000 /app
 
-USER arcalb
+USER 1000:1000
 
 EXPOSE 8080 8081 9443
 

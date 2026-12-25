@@ -41,13 +41,13 @@ Items 4–8 share an end-to-end (E2E) environment. Record the configuration, obs
 
 ## v0.8.0: Development infrastructure
 
-- [ ] Trace updates from the [Agent](cmd/arcalb-agent/main.go) through the [Reconciler](internal/agent/reconciler/v2_reconciler.go) to [VPP's ApplyVIP](internal/agent/dataplane/vpp.go).
-- [ ] Review usage of the legacy Controller, REST API v1, and [legacy VPP Syncer](internal/agent/vpp/sync.go). Define compatibility commitments and deprecation steps.
-- [ ] Inventory configuration options and environment variables. Align the English and Japanese documentation with the implementation.
-- [ ] Resolve Dependabot update failures and review pending dependency PRs.
-- [ ] Run Go and Python tests, static analysis, Go race detection, and coverage measurement in CI.
-- [ ] Add integration tests and an E2E environment for the current Operator and Agent. Publish instructions for running them.
-- [ ] Automate container vulnerability scanning and releases.
+- [x] Trace updates from the [Agent](cmd/arcalb-agent/main.go) through the [Reconciler](internal/agent/reconciler/v2_reconciler.go) to [VPP's ApplyVIP](internal/agent/dataplane/vpp.go). Documented in [Agent Update Flow](docs/agent-update-flow.md).
+- [x] Review usage of the legacy Controller, REST API v1, and [legacy VPP Syncer](internal/agent/vpp/sync.go). Define compatibility commitments and deprecation steps. Documented in [Legacy Components](docs/legacy-components.md).
+- [x] Inventory configuration options and environment variables. Align the English and Japanese documentation with the implementation. See [Configuration Guide](docs/configuration.md) and [Troubleshooting](docs/troubleshooting.md).
+- [x] Resolve Dependabot update failures and review pending dependency PRs. Go toolchain/dependencies, Docker base images, GitHub Actions versions, and the Python lockfile/lint rules were updated and verified.
+- [x] Run Go and Python tests, static analysis, Go race detection, and coverage measurement in CI. CI runs `make vet`, `make lint`, `make test` (race + coverage), Octavia driver lint/type/tests + coverage upload, and govulncheck.
+- [x] Add integration tests and an E2E environment for the current Operator and Agent. Published [E2E Verification Environment](docs/e2e-lab.md) with kind E2E (`test/e2e/kind-e2e.sh`) and the Proxmox VPP/FRR/GRE4 lab (`test/e2e/proxmox/`).
+- [x] Automate container vulnerability scanning and releases. CI scans Operator/Agent images with Trivy; pushing a `v*` tag creates a GitHub Release via `.github/workflows/release.yml`, which triggers image build/push and artifact attachment.
 
 **Exit criteria:** New contributors can reproduce the environment from the instructions, and CI detects regressions in VIP creation, updates, and deletion.
 

@@ -4,15 +4,18 @@ This document explains how to configure arca-lb.
 
 ## Agent Configuration (v2)
 
-The Agent reads its configuration from a YAML file. The path is specified via the `--config` flag or the `ARCA_AGENT_CONFIG` environment variable (default: `/etc/arca-lb/agent.yaml`).
+The Agent reads its configuration from a YAML file. The path is specified via the `--config` flag or the `ARCA_AGENT_CONFIG` environment variable (default: `/etc/arca-lb/agent.yaml`). Configuration parsing is strict: unknown fields, duplicate YAML keys, and multiple YAML documents are rejected.
 
-The example below explicitly enables the production VPP data plane and FRR routing. When omitted, those backends default to `noop`.
+`dataplane.type` and `routing.type` are **required** and have no implicit defaults. Use `vpp` and `frr` for production, or explicitly set `noop` for development. `dataplane.vpp` settings are applied when `dataplane.type` is `vpp`; if the block is omitted, the VPP defaults below are used.
+
+The example below explicitly enables the production VPP data plane and FRR routing:
 
 ```yaml
 agent:
   id: "agent-01"
   storePath: "/var/lib/arca-lb/agent.db"
   reconcileInterval: "30s"
+  statusTTL: "2m"
 
 kubernetes:
   kubeconfig: ""           # empty = in-cluster config
@@ -20,15 +23,24 @@ kubernetes:
   resyncInterval: "30s"
 
 dataplane:
-  type: "vpp"              # "vpp" or "noop"
+  type: "vpp"              # required: "vpp" or "noop"
   vpp:
     socket_path: "/run/vpp/api.sock"
+    connect_timeout: "10s"
+    reconnect_interval: "5s"
+    encap_type: "L3DSR"
+    dscp: 10
+    service_type: "CLUSTERIP"
+    new_flows_table_length: 65536
+    fail_on_all_backends_down: false
+    state_verification_interval: "30s"
     retained_vip_tuning_drift_policy: "rolling_recreate"
     retained_vip_tuning_drift_drain: "30s"
+    rolling_recreate_drain: "30s"
 
 routing:
   enabled: true
-  type: "frr"              # "frr" or "noop"
+  type: "frr"              # required: "frr" or "noop"
   vtyshPath: "/usr/bin/vtysh"
   routeTag: 10000
   cmdTimeout: "10s"
@@ -62,9 +74,10 @@ log:
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `agent.id` | Unique identifier for the Agent | Hostname |
+| `agent.id` | Unique identifier for the Agent (validated as an agent ID; falls back to the hostname when empty) | Hostname |
 | `agent.storePath` | Path to the bbolt database file | `/var/lib/arca-lb/agent.db` |
-| `agent.reconcileInterval` | Interval for periodic reconciliation | `30s` |
+| `agent.reconcileInterval` | Safety-net reconciliation and route verification interval (events trigger immediate reconciliation) | `30s` |
+| `agent.statusTTL` | TTL for this Agent's status observations written to VirtualIP status; must be positive. Values above `1h` are capped to `1h` by the status updater. | `2m` |
 
 ### Kubernetes settings
 
@@ -78,65 +91,64 @@ log:
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `dataplane.type` | Data plane backend (`vpp` or `noop`) | `noop` |
-| `dataplane.vpp.socket_path` | VPP API socket path | `/run/vpp/api.sock` |
-| `dataplane.vpp.retained_vip_tuning_drift_policy` | Handling for retained VIP tuning drift (`rolling_recreate` or `preserve`) | `rolling_recreate` |
-| `dataplane.vpp.retained_vip_tuning_drift_drain` | Drain time before recreating a retained VIP with tuning drift | `30s` |
+| `dataplane.type` | Data plane backend (`vpp` or `noop`). Required. | None (required) |
+| `dataplane.vpp.socket_path` | VPP API socket path (non-empty string) | `/run/vpp/api.sock` |
+| `dataplane.vpp.connect_timeout` | Initial VPP connection timeout; must be positive | `10s` |
+| `dataplane.vpp.reconnect_interval` | Retry interval while connecting to VPP; must be positive | `5s` |
+| `dataplane.vpp.encap_type` | Encapsulation type (`GRE4`, `GRE6`, `L3DSR`, `NAT4`, `NAT6`) | `L3DSR` |
+| `dataplane.vpp.dscp` | Default DSCP for L3DSR VIPs (integer `1`-`63`; ignored for non-L3DSR) | `10` |
+| `dataplane.vpp.service_type` | VPP LB service type (`CLUSTERIP` or `NODEPORT`) | `CLUSTERIP` |
+| `dataplane.vpp.new_flows_table_length` | Flow table size for new connections; power-of-two integer up to `4294967295` | `65536` |
+| `dataplane.vpp.fail_on_all_backends_down` | When true, applying/recreating a VIP with configured backends but no healthy backends fails | `false` |
+| `dataplane.vpp.state_verification_interval` | How often cached VPP VIP/backend state is re-verified via `LbVipDump`/`LbAsDump`; must be positive | `30s` |
+| `dataplane.vpp.retained_vip_tuning_drift_policy` | Handling for retained VIP tuning drift (`rolling_recreate` or `preserve`; empty is normalized to `rolling_recreate`) | `rolling_recreate` |
+| `dataplane.vpp.retained_vip_tuning_drift_drain` | Drain time before recreating a retained VIP with tuning drift; must be positive when set | `30s` (effective) |
+| `dataplane.vpp.rolling_recreate_drain` | Fallback drain duration used when `retained_vip_tuning_drift_drain` is not set; must be positive when set | Unset (effective fallback `30s`) |
+
+Durations accept Go duration strings (for example `30s`, `2m`), integers (seconds), or floats (seconds). Unknown keys under `dataplane.vpp` are rejected.
 
 ### Routing settings
 
-When `routing.type` is `frr`, the Agent uses `vtysh` to manage static VIP
-routes. In Kubernetes deployments, FRR is expected to run on the node and expose
-its runtime socket directory at `/run/frr`; the Agent does not start FRR or
-configure BGP peers.
+When `routing.enabled` is true and `routing.type` is `frr`, the Agent uses `vtysh` to manage static VIP routes. Otherwise it uses the noop router even if `routing.type` is `frr`. In Kubernetes deployments, FRR is expected to run on the node and expose its runtime socket directory at `/run/frr`; the Agent does not start FRR or configure BGP peers.
 
-The bundled `config/agent/daemonset.yaml` is the FRR-required production
-manifest. If `routing.enabled: false` or `routing.type: noop` is needed for
-development or data-plane-only validation, deploy
-`config/agent-no-frr/` instead so the Pod does not wait on `vtysh` or mount
-`/run/frr`.
+The bundled `config/agent/daemonset.yaml` is the FRR-required production manifest. If `routing.enabled: false` or `routing.type: noop` is needed for development or data-plane-only validation, deploy `config/agent-no-frr/` instead so the Pod does not wait on `vtysh` or mount `/run/frr`.
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `routing.enabled` | Enable BGP route management | `false` |
-| `routing.type` | Router backend (`frr` or `noop`) | `noop` |
+| `routing.enabled` | Enable BGP route management (requires `routing.type: frr`) | `false` |
+| `routing.type` | Router backend (`frr` or `noop`). Required. | None (required) |
 | `routing.vtyshPath` | Path to `vtysh` command | `/usr/bin/vtysh` |
 | `routing.routeTag` | Tag value for static routes | `10000` |
-| `routing.cmdTimeout` | Timeout for vtysh commands | `10s` |
+| `routing.cmdTimeout` | Timeout for vtysh commands; must be positive | `10s` |
 
 ### Rollout settings
 
-When enabled, agents use Kubernetes `Lease` objects to serialize disruptive VIP
-changes, such as VIP address changes and retained VIP rolling recreates, across
-the cluster.
+When enabled, agents use Kubernetes `Lease` objects to serialize disruptive VIP changes, such as VIP address changes and retained VIP rolling recreates, across the cluster.
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
 | `rollout.enabled` | Enable cluster-wide rollout serialization | `false` |
-| `rollout.leaseNamespace` | Namespace used for rollout Lease objects | Pod namespace, then `arca-lb-system` |
-| `rollout.leaseDuration` | Lease duration before another agent may take over | `2m` |
-| `rollout.retryInterval` | Wait interval while another agent holds the Lease | `1s` |
+| `rollout.leaseNamespace` | Namespace used for rollout Lease objects | `POD_NAMESPACE` env, then `arca-lb-system` |
+| `rollout.leaseDuration` | Lease duration before another agent may take over; must be positive | `2m` |
+| `rollout.retryInterval` | Wait interval while another agent holds the Lease; must be positive | `1s` |
 
 ### HealthCheck settings
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `healthCheck.workerCount` | Number of health check worker goroutines | `4` |
-| `healthCheck.maxConcurrentChecks` | Max concurrent checks per worker | `64` |
-| `healthCheck.defaultTimeout` | Default probe timeout | `3s` |
+| `healthCheck.workerCount` | Number of health check worker goroutines; must be positive | `4` |
+| `healthCheck.maxConcurrentChecks` | Max concurrent probe executions and internal job/result queue size; must be positive | `64` |
+| `healthCheck.defaultTimeout` | Default probe timeout; must be positive | `3s` |
 
 ### Metrics settings
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
 | `metrics.enabled` | Enable Prometheus metrics endpoint | `false` |
-| `metrics.address` | Listen address for the metrics server | `127.0.0.1:9090` |
-| `metrics.path` | HTTP path for the metrics endpoint | `/metrics` |
+| `metrics.address` | Listen address for the metrics and health HTTP server | `127.0.0.1:9090` |
+| `metrics.path` | HTTP path for the metrics endpoint (must start with `/` and must not be `/health`, `/livez`, or `/readyz` when metrics are enabled) | `/metrics` |
 
-The bundled Agent manifests bind metrics and health endpoints to loopback and
-do not enable unauthenticated Prometheus auto-scrape annotations. Use a
-kube-rbac-proxy, a Service with NetworkPolicy, or another authenticated scrape
-path before exposing metrics outside the node-local loopback listener.
+The Agent HTTP server always serves `/health`, `/livez`, and `/readyz` on `metrics.address`; `/readyz` returns 503 until initial sync and stale cleanup complete. The bundled Agent manifests bind metrics and health endpoints to loopback and do not enable unauthenticated Prometheus auto-scrape annotations. Use a kube-rbac-proxy, a Service with NetworkPolicy, or another authenticated scrape path before exposing metrics outside the node-local loopback listener.
 
 ### Telemetry settings
 
@@ -149,7 +161,7 @@ path before exposing metrics outside the node-local loopback listener.
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `log.level` | Log level | `info` |
+| `log.level` | Log level (`debug`, `info`, `warn`, `error`) | `info` |
 | `log.format` | Log format (`json` or `text`) | `json` |
 
 ## Operator Configuration
@@ -162,12 +174,21 @@ The Operator is configured via command-line flags:
 | `--health-probe-bind-address` | Address for the health probe endpoint | `:8081` |
 | `--enable-webhooks` | Enable admission webhooks | `false` |
 | `--leader-elect` | Enable leader election | `false` |
+| `--agent-status-ttl` | Fallback maximum age for per-agent VirtualIP status observations without `ttlSeconds`; `0` uses the default (`2m`). Applied TTL is capped to `1h` by status aggregation. | `0` (uses `2m`) |
+| `--agent-status-prune-interval` | How often to recheck VirtualIPs with current per-agent status; `0` uses half of `--agent-status-ttl` (or the TTL itself when `<= 2s`) | `0` |
 
-## Controller Secret Files
+The Operator also accepts controller-runtime zap logging flags (`--zap-devel`, `--zap-encoder`, `--zap-log-level`, `--zap-stacktrace-level`, `--zap-time-encoding`). The `config/manager/manager.yaml` manifest sets `--agent-status-ttl=2m` and `--agent-status-prune-interval=1m`.
 
-The controller can read sensitive values from files so Kubernetes Secrets can be
-mounted without putting secret material directly in the YAML config. Do not set
-the direct value and the matching file field at the same time.
+## Controller Secret Files (Legacy v1)
+
+> **Deprecated:** This section applies only to the legacy v1 Controller
+> (`cmd/arcalb-controller`). The v2 Operator + Agent path does not use these
+> settings. See [Legacy Components](./legacy-components.md).
+
+The legacy controller can read sensitive values from files so Kubernetes
+Secrets can be mounted without putting secret material directly in the YAML
+config. Do not set the direct value and the matching file field at the same
+time.
 
 | Parameter | Description |
 |-----------|-------------|
@@ -246,6 +267,23 @@ Health check timing fields are currently second-granularity fields. Millisecond-
 
 ### Agent (v2)
 
+Environment overrides are applied after reading the YAML file and before defaults and validation. Invalid booleans or durations fail startup.
+
+| Environment variable | Overrides | Notes |
+|----------------------|-----------|-------|
+| `ARCA_AGENT_CONFIG` | Config file path | Read by `cmd/arcalb-agent` when `--config` is empty; `--config` takes precedence. Default `/etc/arca-lb/agent.yaml`. |
+| `ARCA_AGENT_ID` | `agent.id` | |
+| `ARCA_AGENT_STATUS_TTL` | `agent.statusTTL` | Go duration string |
+| `ARCA_KUBECONFIG` | `kubernetes.kubeconfig` | |
+| `ARCA_NAMESPACE` | `kubernetes.namespace` | |
+| `ARCA_DATAPLANE_TYPE` | `dataplane.type` | |
+| `ARCA_OTLP_ENDPOINT` | `telemetry.otlpEndpoint` | |
+| `ARCA_OTLP_INSECURE` | `telemetry.otlpInsecure` | Boolean (`true`/`false`) |
+| `ARCA_METRICS_ADDRESS` | `metrics.address` | |
+| `ARCA_ROLLOUT_ENABLED` | `rollout.enabled` | Boolean (`true`/`false`) |
+| `ARCA_ROLLOUT_LEASE_NAMESPACE` | `rollout.leaseNamespace` | |
+| `POD_NAMESPACE` | Fallback for `rollout.leaseNamespace` | Read by the rollout coordinator when `rollout.leaseNamespace` is empty; then `arca-lb-system` |
+
 ```bash
 # Specify config file path
 ./bin/arcalb-agent --config /path/to/agent.yaml
@@ -253,7 +291,29 @@ Health check timing fields are currently second-granularity fields. Millisecond-
 # Or via environment variable
 export ARCA_AGENT_CONFIG=/path/to/agent.yaml
 ./bin/arcalb-agent
+
+# Override individual settings
+export ARCA_DATAPLANE_TYPE=vpp
+export ARCA_ROLLOUT_ENABLED=true
 ```
+
+### Legacy Agent (v1, deprecated)
+
+These variables are read only by the legacy `internal/agent/config.LoadConfig`
+path and are not used by the v2 Agent binary.
+
+| Environment variable | Overrides |
+|----------------------|-----------|
+| `ARCA_AGENT_ID` | `agent.id` |
+| `ARCA_CONTROLLER_ADDRESS` | `controller.address` |
+| `ARCA_CONTROLLER_API_KEY` | `controller.api_key` |
+| `ARCA_VPP_SOCKET` | `vpp.socket_path` |
+| `ARCA_LOG_LEVEL` | `log.level` |
+| `ARCA_LOG_FORMAT` | `log.format` |
+| `ARCA_TLS_ENABLED` | `controller.tls.enabled` |
+| `ARCA_TLS_CERT` | `controller.tls.cert_file` |
+| `ARCA_TLS_KEY` | `controller.tls.key_file` |
+| `ARCA_TLS_CA` | `controller.tls.ca_file` |
 
 ## Next Steps
 

@@ -328,5 +328,10 @@ sed "s|image: arcalb-agent:latest|image: arcalb-agent:${IMAGE_TAG}\n          im
   "$ROOT/config/agent/daemonset.yaml" | kubectl apply -f -
 kubectl rollout status deployment/arca-lb-operator -n arca-lb-system --timeout=120s
 kubectl rollout status daemonset/arca-lb-agent -n arca-lb-system --timeout=120s
+# VPP was restarted above; restart the Agent pods so they establish a fresh
+# VPP API connection (automatic VPP reconnect after an established connection
+# breaks is tracked for v0.9.0).
+kubectl rollout restart daemonset/arca-lb-agent -n arca-lb-system >/dev/null
+kubectl rollout status daemonset/arca-lb-agent -n arca-lb-system --timeout=120s
 kubectl get pods -n arca-lb-system -o wide
 echo "provisioning complete"

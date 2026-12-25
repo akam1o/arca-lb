@@ -254,6 +254,11 @@ Agent が吸収している VPP LB API の既知の挙動:
   残ることがあるため、active なエントリと `used` の backend のみを確認して
   ください。
 
+v0.8.0 の Agent は起動時に VPP API 接続を確立しますが、確立後の接続が切れた
+場合に自動再接続しません（VPP 再起動からの自動復旧は v0.9.0 で検証予定）。
+VPP を再起動した後は Agent Pod を再起動（例: `kubectl rollout restart
+daemonset/arca-lb-agent -n arca-lb-system`）して再接続・再同期してください。
+
 ## FRR が "mgmtd is not running" を返す
 
 Agent イメージには FRR のクライアントツール（`vtysh`）が含まれており、

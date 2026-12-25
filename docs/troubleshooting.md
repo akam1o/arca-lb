@@ -254,6 +254,12 @@ Known VPP LB API behaviors handled by the Agent:
   not resurrect a removed VIP. `show lb vips verbose` may still list `removed`
   entries; check only active entries and `used` backends.
 
+In v0.8.0 the Agent establishes its VPP API connection at startup and does not
+automatically reconnect after an established connection breaks (automatic VPP
+restart recovery is tracked for v0.9.0). After restarting VPP, restart the
+Agent pods (for example `kubectl rollout restart daemonset/arca-lb-agent -n
+arca-lb-system`) so they reconnect and resynchronize configuration.
+
 ## FRR reports "mgmtd is not running"
 
 The Agent image includes FRR client tools (`vtysh`) that expect a host FRR

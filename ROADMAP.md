@@ -1,0 +1,147 @@
+# arca-lb Development Roadmap
+
+English | [日本語](ROADMAP.ja.md)
+
+arca-lb aims to provide high-performance Layer 4 load balancing for bare-metal and private cloud environments. Its core components are VPP for packet processing, BGP and ECMP for horizontal scaling, Kubernetes CRDs for configuration, and OpenStack Octavia integration.
+
+**Our top priority for v1.0.0 is to measure how configuration changes affect traffic and how long recovery takes after failures in production-like environments.**
+
+This proposed release plan starts after `v0.7.2`. Release dates are open. The checklists include verification of existing features. We will document completion with measurements, tests, and operational procedures.
+
+## Release plan
+
+| Version | Priority | Goal |
+| --- | --- | --- |
+| v0.8.0 | P0 | Document active code paths and establish regression testing |
+| v0.9.0 | P0 | Measure traffic disruption and verify automatic recovery during changes and failures |
+| v0.10.0 | P1 | Help operators detect and diagnose failures |
+| v0.11.0 | P1 | Publish sizing guidance and operating limits based on reproducible measurements |
+| v0.12.0 | P1 | Standardize installation and upgrades on Kubernetes and OpenStack |
+| v1.0.0 | P0 | Meet the production release criteria |
+| v1.x and beyond | P2 | Extend functionality based on user demand and validation results |
+
+P0 covers top priorities and mandatory release criteria. P1 covers production readiness work. P2 covers future candidates.
+
+## Upcoming work (proposed issues)
+
+Items 4–8 share an end-to-end (E2E) environment. Record the configuration, observations, and pass/fail criteria for each test. Sizes are relative estimates.
+
+| Order | Version | Task | Priority | Size |
+| --- | --- | --- | --- | --- |
+| 1 | v0.8.0 | Identify callers and users of the legacy Controller and VPP Syncer | P0 | S |
+| 2 | v0.8.0 | Investigate Dependabot update failures and stabilize CI | P0 | S |
+| 3 | v0.8.0 | Build an E2E environment with Kubernetes, VPP, and FRR | P0 | L |
+| 4 | v0.9.0 | Check whether backend changes recreate VIPs and affect existing connections | P0 | M |
+| 5 | v0.9.0 | Verify state recovery after an Agent restart | P0 | M |
+| 6 | v0.9.0 | Verify automatic resynchronization after a VPP restart | P0 | M |
+| 7 | v0.9.0 | Test BGP route withdrawal and re-advertisement when all backends fail and recover | P0 | M |
+| 8 | v0.9.0 | Test ECMP failover across multiple load balancer nodes | P0 | L |
+| 9 | v0.10.0 | Provide Grafana dashboards and Prometheus alert rules | P1 | M |
+| 10 | v0.11.0 | Establish reproducible performance benchmarks | P1 | L |
+
+## v0.8.0: Development infrastructure
+
+- [ ] Trace updates from the [Agent](cmd/arcalb-agent/main.go) through the [Reconciler](internal/agent/reconciler/v2_reconciler.go) to [VPP's ApplyVIP](internal/agent/dataplane/vpp.go).
+- [ ] Review usage of the legacy Controller, REST API v1, and [legacy VPP Syncer](internal/agent/vpp/sync.go). Define compatibility commitments and deprecation steps.
+- [ ] Inventory configuration options and environment variables. Align the English and Japanese documentation with the implementation.
+- [ ] Resolve Dependabot update failures and review pending dependency PRs.
+- [ ] Run Go and Python tests, static analysis, Go race detection, and coverage measurement in CI.
+- [ ] Add integration tests and an E2E environment for the current Operator and Agent. Publish instructions for running them.
+- [ ] Automate container vulnerability scanning and releases.
+
+**Exit criteria:** New contributors can reproduce the environment from the instructions, and CI detects regressions in VIP creation, updates, and deletion.
+
+## v0.9.0: High availability and recovery
+
+Observe established TCP connections and new connections separately. Record traffic interruption, recovery time, packet loss, and any manual intervention. The table lists expected behavior to verify.
+
+| Failure scenario | Expected behavior |
+| --- | --- |
+| Agent restart | Existing traffic continues and the Agent resynchronizes configuration after restart |
+| Operator outage or Kubernetes API disconnection | Traffic continues with the last known good configuration; pending changes take effect after recovery |
+| VPP restart | VIP and backend configuration is restored automatically |
+| FRR restart | Eligible routes are advertised again |
+| Partial backend failure | New connections go to healthy backends |
+| All backends fail and recover | Routes are withdrawn and re-advertised according to policy |
+| Load balancer node failure | ECMP routes converge and surviving nodes accept new connections |
+| Local database corruption | State can be safely restored from Kubernetes configuration |
+
+- [ ] Test identical configuration reapplication, backend additions and removals, and VIP attribute changes separately. Document when VIP recreation is necessary.
+- [ ] Measure how connection draining and rolling upgrades affect established connections.
+- [ ] Measure route advertisement and withdrawal frequency when health check results fluctuate rapidly.
+- [ ] Simulate process termination, network partitions, VPP API timeouts, and disk exhaustion.
+
+**Exit criteria:** Automate the main failure tests and publish thresholds, measurements, known limitations, and conditions requiring manual recovery for each scenario.
+
+## v0.10.0: Observability and operations
+
+- [ ] Monitor per-VIP traffic, backend health and latency, VPP packet drops, and BGP advertisement status.
+- [ ] Expose configuration propagation time, failure counts, and differences between desired and actual state. Control metric cardinality.
+- [ ] Help operators locate failures using VirtualIP status, conditions, and Kubernetes events.
+- [ ] Provide Grafana dashboards, PrometheusRule resources, and recovery instructions for each alert.
+- [ ] Document diagnostic data collection and assess the need for a `kubectl` plugin.
+
+**Exit criteria:** When representative v0.9.0 failures recur, operators can use alerts and runbooks to identify the cause and verify recovery.
+
+## v0.11.0: Performance and scalability
+
+These are proposed load test sizes. Measurements will determine supported limits.
+
+| Test dimension | Small | Medium | Large |
+| --- | ---: | ---: | ---: |
+| VIPs | 100 | 1,000 | 10,000 |
+| Total backends | 1,000 | 10,000 | 100,000 |
+| Load balancer nodes | 2 | 8 | 32 |
+
+- [ ] Measure throughput, packets per second, connections per second, concurrent connections, and p50/p95/p99 latency.
+- [ ] Compare packet sizes, CPU core counts, and NUMA, HugePages, and DPDK settings.
+- [ ] Measure time from VIP creation to first successful traffic and convergence time after bulk updates.
+- [ ] Measure CPU and memory usage for health checks and the Agent, goroutine counts, and Kubernetes API load.
+- [ ] Run endurance tests to detect resource leaks and performance degradation.
+
+**Exit criteria:** Publish the test environment, procedures, results, and bottlenecks. Document recommended configurations and verified operating ranges for each scale.
+
+## v0.12.0: Kubernetes, OpenStack, and security
+
+### Kubernetes
+
+- [ ] Validate the Helm chart and a highly available Operator configuration.
+- [ ] Assess CRD migration to `v1beta1` and define validation responsibilities for CEL and admission webhooks.
+- [ ] Define tenant isolation policies and verify IPv6 and dual-stack support.
+
+### OpenStack Octavia
+
+- [ ] Publish an Octavia API compatibility matrix and verify provider driver idempotency.
+- [ ] Verify provisioning and operating status consistency and recovery from state divergence between Octavia and Kubernetes.
+- [ ] Add Tempest integration tests and document installation and upgrades.
+
+### Security
+
+- [ ] Minimize RBAC permissions, container privileges and capabilities, and VPP API socket access.
+- [ ] Provide NetworkPolicy examples, software bills of materials (SBOMs), and signed container images.
+- [ ] Document vulnerability reporting contacts and response procedures in `SECURITY.md`.
+
+**Exit criteria:** Document supported configurations and features. Verify reproducible installation, upgrade, and rollback procedures in supported environments.
+
+## v1.0.0: Release criteria
+
+- [ ] Publish API backward compatibility and deprecation policies.
+- [ ] Pass the main recovery tests and document extended operation in a production-like environment.
+- [ ] Publish benchmarks, recommended configurations, and verified operating limits.
+- [ ] Resolve all critical vulnerabilities.
+- [ ] Validate monitoring, alerts, and recovery procedures.
+- [ ] Pass installation, upgrade, and rollback tests.
+- [ ] List supported Kubernetes, VPP, FRR, and Octavia versions.
+- [ ] Pass CI and release tests and update the core English and Japanese documentation.
+
+## v1.x and beyond
+
+Evaluate each candidate against user demand, overlap with existing functionality, and VPP support.
+
+| Priority | Candidates |
+| --- | --- |
+| High | Kubernetes `LoadBalancer` Services, Gateway API (TCPRoute and UDPRoute), IPAM, BFD |
+| Medium | Weighted backends, extended session persistence, multi-VRF, topology-aware routing, Terraform provider |
+| Low | Web dashboard, multi-cluster management |
+
+Through v1.0.0, development focuses on Layer 4 reliability and operations. Layer 7 proxying, TLS termination, and a custom web UI are out of scope for these releases.

@@ -23,7 +23,8 @@ RUN if [ -n "$TARGETOS" ]; then export GOOS="$TARGETOS"; fi; \
 
 FROM alpine:3.24
 
-RUN apk add --no-cache ca-certificates tzdata && \
+RUN apk upgrade --no-cache && \
+    apk add --no-cache ca-certificates tzdata && \
     addgroup -g 1000 arcalb && \
     adduser -D -u 1000 -G arcalb arcalb
 

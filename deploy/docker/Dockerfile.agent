@@ -25,7 +25,8 @@ RUN if [ -n "$TARGETOS" ]; then export GOOS="$TARGETOS"; fi; \
 
 FROM alpine:3.24
 
-RUN apk add --no-cache ca-certificates frr iputils tzdata
+RUN apk upgrade --no-cache && \
+    apk add --no-cache ca-certificates frr iputils tzdata
 
 WORKDIR /app
 

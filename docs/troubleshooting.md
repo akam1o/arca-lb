@@ -40,6 +40,11 @@ This document covers common arca-lb issues and how to resolve them.
    - Inspect metadata: `kubectl get vip <name> -o yaml`
    - Remove finalizer if needed: `kubectl edit vip <name>`
 
+4. **Agent status observations expired or not pruned**
+   - Check `agent.statusTTL` in the Agent config (default `2m`, capped to `1h`) and `--agent-status-ttl` on the Operator (default `0` uses `2m`).
+   - Check `--agent-status-prune-interval` on the Operator (default `0` uses half of the effective TTL, or the TTL when `<= 2s`).
+   - Confirm the Agent can update `virtualips/status` and that its node-local clock is reasonable.
+
 ### Admission validation failing
 
 **Symptoms**: `kubectl apply` returns admission error.
@@ -62,8 +67,11 @@ This document covers common arca-lb issues and how to resolve them.
 
 **Causes and fixes**:
 
-1. **Config file not found**
+1. **Config file not found or invalid**
    - Verify ConfigMap mount at `/etc/arca-lb/agent.yaml`.
+   - Config parsing is strict: unknown fields, duplicate YAML keys, and multiple YAML documents fail startup.
+   - `dataplane.type` and `routing.type` are required (there is no implicit `noop` default); use `vpp`/`frr` or explicitly set `noop`.
+   - Check the error for invalid `dataplane.vpp.*` values (for example `encap_type`, `service_type`, `dscp`, `new_flows_table_length`, `connect_timeout`, `reconnect_interval`, `state_verification_interval`, `rolling_recreate_drain`) or invalid environment overrides (`ARCA_AGENT_STATUS_TTL`, `ARCA_OTLP_INSECURE`, `ARCA_ROLLOUT_ENABLED`).
 
 2. **Kubernetes API connection failure**
    - Verify RBAC for the Agent ServiceAccount.
@@ -73,6 +81,7 @@ This document covers common arca-lb issues and how to resolve them.
    - Verify VPP is running: `systemctl status vpp`
    - Confirm VPP socket path: `/run/vpp/api.sock`
    - Check socket mount in the DaemonSet spec.
+   - Check `dataplane.vpp.connect_timeout` and `reconnect_interval`; the Agent retries the initial VPP connection until `connect_timeout`.
 
 4. **Permission issue**
    - Agent needs access to the VPP socket.
@@ -126,8 +135,9 @@ This document covers common arca-lb issues and how to resolve them.
    - Ensure `routing.type: frr` in Agent config.
 
 2. **vtysh not found**
-   - Verify `routing.frr.vtyshPath` in Agent config.
+   - Verify `routing.vtyshPath` in Agent config.
    - Default: `/usr/bin/vtysh`
+   - Confirm `routing.enabled: true` and `routing.type: frr`; otherwise the Agent uses the noop router.
 
 3. **BGP peer configuration**
    - Verify BGP peers are configured correctly.
@@ -220,6 +230,55 @@ kubectl get pods -l app.kubernetes.io/name=arca-lb-agent -o wide
 # Check Operator pods
 kubectl get pods -l app.kubernetes.io/name=arca-lb-operator
 ```
+
+## VPP LB API compatibility (VPP 25.10)
+
+`go.fd.io/govpp v0.13.0` binapi is generated from VPP 25.10. Pin VPP to
+`25.10-release` (for example with `apt-mark hold vpp vpp-plugin-core
+libvppinfra`) and avoid unattended upgrades to newer VPP releases.
+
+Known VPP LB API behaviors handled by the Agent:
+
+- `lb_add_del_vip` expects IPv4 prefix lengths in the ip46 form (`96 + 32 = 128`)
+  and compares its enum fields in host byte order. Using another VPP version or
+  an older Agent can create an `ip6-gre6 ::/32` VIP or return `-97`
+  (`INVALID_ADDRESS_FAMILY`).
+- `lb_vip_dump` reports `lb_vip_type` in the `encap` field, truncates the
+  protocol field to 0, byte-swaps NAT service fields, and reports a truncated
+  flow-table length. The Agent normalizes these fields during state
+  verification; otherwise the 30-second verification loop would delete and
+  recreate a healthy VIP.
+- Deleted VIPs remain visible in `lb_vip_dump` until VPP runs garbage
+  collection (CLI commands trigger it; the binary API does not). The Agent
+  tries to add a VIP before adopting an existing one so a delete+recreate does
+  not resurrect a removed VIP. `show lb vips verbose` may still list `removed`
+  entries; check only active entries and `used` backends.
+
+## FRR reports "mgmtd is not running"
+
+The Agent image includes FRR client tools (`vtysh`) that expect a host FRR
+version with `mgmtd`. Ubuntu's default FRR 8.4 package does not provide it and
+`vtysh` fails with `mgmtd is not running`. Install FRR 10.x from
+`deb.frrouting.org` on every LB node, enable `zebra`/`bgpd` (and `mgmtd` if
+present in `/etc/frr/daemons`), and verify `/run/frr/mgmtd.vty` exists before
+starting the Agent.
+
+## Backend replies come from the real server IP instead of the VIP
+
+Check the encapsulation type and backend data plane:
+
+- **GRE4**: create a GRE tunnel on each backend for every LB node's VPP
+  data-plane IP, keep the VIP on `lo`, and ensure `ip_gre` is loaded.
+- **L3DSR**: the LB rewrites the destination to the real IP and sets DSCP. The
+  backend must rewrite the destination back to the VIP based on DSCP; otherwise
+  the TCP stack replies from the real IP and the client rejects the response.
+- **NAT4**: configure `lb conf ip4-src-address <LB data IP>` and enable the
+  return-path feature with `lb set interface nat4 in <interface>` on the
+  backend-facing interface.
+
+Health checks probe the backend `address` by default; use
+`backends[].monitorAddress` if the service is reachable only through another
+address.
 
 ## FAQ
 

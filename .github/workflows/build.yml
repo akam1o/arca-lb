@@ -9,7 +9,7 @@ on:
     types: [ published ]
 
 env:
-  GO_VERSION: '1.26.4'
+  GO_VERSION: '1.27.5'
   PYTHON_VERSION: '3.12'
   DOCKER_BUILDKIT: 1
 
@@ -19,16 +19,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true
 
       - name: Download dependencies
         run: make deps
+
+      - name: Run go vet
+        run: make vet
 
       - name: Run golangci-lint
         run: make lint
@@ -38,10 +41,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
 
@@ -52,7 +55,7 @@ jobs:
         run: make test
 
       - name: Upload coverage
-        uses: codecov/codecov-action@v6
+        uses: codecov/codecov-action@v7
         with:
           file: ./coverage.out
           flags: unittests
@@ -63,10 +66,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true
@@ -79,10 +82,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true
@@ -98,7 +101,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -106,7 +109,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install uv
-        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
         with:
           version: "0.9.18"
           enable-cache: true
@@ -126,17 +129,24 @@ jobs:
 
       - name: Run Octavia driver tests
         working-directory: octavia-driver
-        run: uv run --locked --group dev python -m pytest --cov=octavia_arca_driver --cov-report=term-missing -q
+        run: uv run --locked --group dev python -m pytest --cov=octavia_arca_driver --cov-report=term-missing --cov-report=xml -q
+
+      - name: Upload Octavia driver coverage
+        uses: codecov/codecov-action@v7
+        with:
+          file: ./octavia-driver/coverage.xml
+          flags: octavia-driver
+          name: octavia-driver
 
   build:
     name: Build
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
 
@@ -152,11 +162,59 @@ jobs:
           name: binaries
           path: bin/
 
+  e2e-kind:
+    name: Operator and Agent E2E (kind)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install kubectl
+        run: |
+          set -euo pipefail
+          curl -fsSL -o kubectl "https://dl.k8s.io/release/$(curl -fsSL https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+          chmod +x kubectl
+          sudo mv kubectl /usr/local/bin/kubectl
+
+      - name: Install kind
+        run: |
+          set -euo pipefail
+          curl -fsSL -o kind https://github.com/kubernetes-sigs/kind/releases/latest/download/kind-linux-amd64
+          chmod +x kind
+          sudo mv kind /usr/local/bin/kind
+
+      - name: Run kind E2E
+        run: ./test/e2e/kind-e2e.sh
+        env:
+          IMAGE_PLATFORM: linux/amd64
+          KIND_CLUSTER: arcalb-ci
+
+  container-scan:
+    name: Container Vulnerability Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Build images for scanning
+        run: |
+          set -euo pipefail
+          docker build -f deploy/docker/Dockerfile.operator -t arcalb-operator:scan .
+          docker build -f deploy/docker/Dockerfile.agent -t arcalb-agent:scan .
+
+      - name: Scan images with Trivy
+        run: |
+          set -euo pipefail
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy:latest image \
+            --exit-code 1 --ignore-unfixed --severity CRITICAL,HIGH \
+            arcalb-operator:scan arcalb-agent:scan
+
   docker:
     name: Build Docker Images
     runs-on: ubuntu-latest
     if: github.event_name == 'release'
-    needs: [lint, test, kubernetes-codegen, vulncheck, octavia-driver-test, build, proto]
+    needs: [lint, test, kubernetes-codegen, vulncheck, octavia-driver-test, build, proto, container-scan]
     permissions:
       contents: write
       packages: write
@@ -164,7 +222,7 @@ jobs:
       DOCKERHUB_ENABLED: ${{ secrets.DOCKER_USERNAME != '' && secrets.DOCKER_PASSWORD != '' }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -177,14 +235,14 @@ jobs:
 
       - name: Login to Docker Hub (if needed)
         if: env.DOCKERHUB_ENABLED == 'true'
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD }}
 
       - name: Login to GHCR
         if: github.event_name != 'pull_request'
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -325,7 +383,7 @@ jobs:
     name: Attach Binaries to Release
     runs-on: ubuntu-latest
     if: github.event_name == 'release'
-    needs: [lint, test, kubernetes-codegen, vulncheck, octavia-driver-test, build, proto]
+    needs: [lint, test, kubernetes-codegen, vulncheck, octavia-driver-test, build, proto, container-scan]
     permissions:
       contents: write
     steps:
@@ -357,10 +415,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
 

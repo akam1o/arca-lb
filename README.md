@@ -129,10 +129,10 @@ arca-lb/
 
 ## Requirements
 
-- **Go**: 1.25+ (development)
+- **Go**: 1.27.5+ (development)
 - **Kubernetes**: 1.28+ (runtime)
-- **VPP**: 24.10 (recommended, Agent runtime)
-- **FRRouting**: 8.0+ (Agent runtime, optional)
+- **VPP**: 25.10 (recommended, Agent runtime; matches `govpp v0.13.0` binapi)
+- **FRRouting**: 10.x with `mgmtd` (Agent runtime, optional)
 - **controller-gen**: For CRD/deepcopy code generation
 - **Docker**: 20.10+ (optional)
 
@@ -205,6 +205,9 @@ For detailed documentation, see the `docs/` directory:
 ### Developer Docs
 - [Architecture](docs/architecture.md) - System architecture and design
 - [Development Environment](docs/development.md) - Dev environment setup and workflow
+- [Agent Update Flow](docs/agent-update-flow.md) - Watcher → reconciler → VPP ApplyVIP trace
+- [Legacy Components](docs/legacy-components.md) - v1 compatibility and deprecation plan
+- [E2E Verification Environment](docs/e2e-lab.md) - kind and Proxmox VPP/FRR lab
 - [Contribution Guide](docs/contributing.md) - How to contribute to the project
 
 ## Contributing

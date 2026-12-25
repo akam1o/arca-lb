@@ -13,12 +13,12 @@ This document explains how to install arca-lb.
 ### Agent
 
 - **Kubernetes**: 1.28+ (cluster, for VirtualIP CRD watching)
-- **VPP**: 24.10 (recommended, runtime)
-- **FRRouting**: 8.0+ (node-local runtime, required for BGP advertisements)
+- **VPP**: 25.10 (recommended, runtime; matches the `govpp v0.13.0` binapi generated for VPP 25.10)
+- **FRRouting**: 10.x with `mgmtd` (node-local runtime, required for BGP advertisements; the Agent image includes FRR client tools that expect a compatible host FRR version)
 
 ### Build tools
 
-- **Go**: 1.25+ (for building from source)
+- **Go**: 1.27.5+ (for building from source)
 - **Docker**: 20.10+ (optional, for container images)
 
 ## Installation Methods

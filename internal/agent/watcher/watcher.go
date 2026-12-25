@@ -210,12 +210,16 @@ func (w *Watcher) StartWithInitialSync(ctx context.Context, afterSync InitialSyn
 		currentVIPs, err := listCurrent(cacheCtx, c, w.config.Namespace)
 		if err != nil {
 			cancelCache()
-			<-cacheErrCh
+			if cacheErr := <-cacheErrCh; cacheErr != nil {
+				return fmt.Errorf("%w (cache error: %v)", err, cacheErr)
+			}
 			return err
 		}
 		if err := afterSync(cacheCtx, currentVIPs); err != nil {
 			cancelCache()
-			<-cacheErrCh
+			if cacheErr := <-cacheErrCh; cacheErr != nil {
+				return fmt.Errorf("%w (cache error: %v)", err, cacheErr)
+			}
 			return err
 		}
 		initialSyncGate.Release()

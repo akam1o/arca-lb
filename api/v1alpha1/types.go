@@ -56,12 +56,14 @@ type BackendSpec struct {
 	// Address is the IP address of the backend server.
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:Format=ip
+	// +kubebuilder:validation:MaxLength=45
 	Address string `json:"address"`
 
 	// MonitorAddress is an optional alternate IP address used only for health checks.
 	// When omitted, health checks probe Address.
 	// +kubebuilder:validation:Optional
 	// +kubebuilder:validation:Format=ip
+	// +kubebuilder:validation:MaxLength=45
 	MonitorAddress string `json:"monitorAddress,omitempty"`
 
 	// Weight records the desired proportion of traffic sent to this backend (1-100).
@@ -126,6 +128,7 @@ type HTTPHealthCheck struct {
 
 	// Path is the HTTP path to probe.
 	// +kubebuilder:validation:Pattern=`^/($|[^/].*)`
+	// +kubebuilder:validation:MaxLength=2048
 	// +kubebuilder:default="/"
 	Path string `json:"path,omitempty"`
 
@@ -136,14 +139,17 @@ type HTTPHealthCheck struct {
 
 	// Host sets the Host header for the probe request.
 	// +optional
+	// +kubebuilder:validation:MaxLength=255
 	Host string `json:"host,omitempty"`
 
 	// Headers are additional HTTP headers to send.
 	// +optional
+	// +kubebuilder:validation:MaxProperties=64
 	Headers map[string]string `json:"headers,omitempty"`
 
 	// ExpectedCodes is the set of HTTP status codes that indicate success.
 	// +optional
+	// +kubebuilder:validation:MaxItems=100
 	// +kubebuilder:validation:items:Minimum=100
 	// +kubebuilder:validation:items:Maximum=599
 	ExpectedCodes []int `json:"expectedCodes,omitempty"`
@@ -163,10 +169,12 @@ type TCPHealthCheck struct {
 
 	// Send is optional data to send after connection.
 	// +optional
+	// +kubebuilder:validation:MaxLength=4096
 	Send string `json:"send,omitempty"`
 
 	// ExpectedResponse is an optional substring expected in the response.
 	// +optional
+	// +kubebuilder:validation:MaxLength=4096
 	ExpectedResponse string `json:"expectedResponse,omitempty"`
 }
 
@@ -179,6 +187,7 @@ type VirtualIPSpec struct {
 	// Address is the virtual IP address.
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:Format=ip
+	// +kubebuilder:validation:MaxLength=45
 	Address string `json:"address"`
 
 	// Port is the virtual port.
@@ -203,6 +212,7 @@ type VirtualIPSpec struct {
 
 	// Backends is the list of real servers.
 	// +optional
+	// +kubebuilder:validation:MaxItems=512
 	// +kubebuilder:validation:XValidation:rule="self.all(b1, self.exists_one(b2, b2.address == b1.address))",message="spec.backends addresses must be unique"
 	Backends []BackendSpec `json:"backends,omitempty"`
 

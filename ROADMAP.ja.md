@@ -41,13 +41,13 @@ v0.8.0 で 1〜3、v0.9.0 で 4〜8、v0.10.0 で 9、v0.11.0 で 10 を進め�
 
 ## v0.8.0：開発基盤の整理
 
-- [ ] [現行 Agent](cmd/arcalb-agent/main.go) から [Reconciler](internal/agent/reconciler/v2_reconciler.go)、[VPP の ApplyVIP](internal/agent/dataplane/vpp.go) までの更新処理を整理する。
-- [ ] 旧 Controller、REST API v1、[旧 VPP Syncer](internal/agent/vpp/sync.go) の利用状況を確認し、互換性の維持範囲と廃止手順を決める。
-- [ ] 設定項目・環境変数を棚卸しし、日英ドキュメントを実装に合わせる。
-- [ ] Dependabot の更新失敗を解消し、依存関係の更新 PR を整理する。
-- [ ] Go・Python のテストと静的解析、Go のレース検出、カバレッジ計測を CI で継続実行する。
-- [ ] 現行の Operator・Agent を対象に統合テストと E2E 環境を整備し、実行手順を公開する。
-- [ ] コンテナイメージの脆弱性スキャンとリリース作業を自動化する。
+- [x] [現行 Agent](cmd/arcalb-agent/main.go) から [Reconciler](internal/agent/reconciler/v2_reconciler.go)、[VPP の ApplyVIP](internal/agent/dataplane/vpp.go) までの更新処理を整理する。[Agent 更新フロー](docs/agent-update-flow.ja.md) に記載。
+- [x] 旧 Controller、REST API v1、[旧 VPP Syncer](internal/agent/vpp/sync.go) の利用状況を確認し、互換性の維持範囲と廃止手順を決める。[旧コンポーネント](docs/legacy-components.ja.md) に記載。
+- [x] 設定項目・環境変数を棚卸しし、日英ドキュメントを実装に合わせる。[設定ガイド](docs/configuration.ja.md) と [トラブルシューティング](docs/troubleshooting.ja.md) を参照。
+- [x] Dependabot の更新失敗を解消し、依存関係の更新 PR を整理する。Go toolchain/依存関係、Docker ベースイメージ、GitHub Actions のバージョン、Python lockfile/lint ルールを更新して検証。
+- [x] Go・Python のテストと静的解析、Go のレース検出、カバレッジ計測を CI で継続実行する。CI で `make vet`、`make lint`、`make test`（race + coverage）、Octavia driver の lint/type/tests + coverage upload、govulncheck を実行。
+- [x] 現行の Operator・Agent を対象に統合テストと E2E 環境を整備し、実行手順を公開する。[E2E 検証環境](docs/e2e-lab.ja.md) に kind E2E（`test/e2e/kind-e2e.sh`）と Proxmox VPP/FRR/GRE4 ラボ（`test/e2e/proxmox/`）を記載。
+- [x] コンテナイメージの脆弱性スキャンとリリース作業を自動化する。CI で Operator/Agent イメージを Trivy でスキャンし、`v*` タグ push で `.github/workflows/release.yml` が GitHub Release を作成、それを契機にイメージのビルド・push と成果物添付を実行。
 
 **完了条件：** 新規開発者が手順に沿って環境を再現でき、VIP の作成・更新・削除に関する回帰を CI で検出できる。
 

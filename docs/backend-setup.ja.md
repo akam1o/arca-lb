@@ -6,11 +6,30 @@
 
 arca-lb は複数のカプセル化方式をサポートしています。バックエンドサーバーの設定は、VirtualIP CRD の `spec.encapType` 設定によって異なります：
 
-- **GRE4/GRE6**: GRE カプセル化を使用（MTU 調整が必要）
-- **DSCP（L3DSR）**: DSCP マーキングによる Direct Server Return 方式（ARP 無効化が必要、PBR 等のネットワーク側誘導が必要）
-- **NAT4/NAT6**: NAT 方式（通常の設定で動作）
+- **GRE4/GRE6**: GRE カプセル化を使用します。バックエンドに LB ノードごとの GRE トンネルを設定し（下記参照）、MTU を調整します。
+- **DSCP（L3DSR）**: DSCP マーキングによる Direct Server Return 方式です。LB は宛先を実サーバー IP に書き換えて DSCP を設定するため、バックエンドは DSCP から VIP を復元して宛先を VIP に戻し、VIP を送信元として応答する必要があります。ARP 無効化と RP Filter 無効化も行います。
+- **NAT4/NAT6**: NAT 方式です。LB ノードで `lb conf ip4-src-address <LB data IP>` と、バックエンド側インターフェースへの `lb set interface nat4 in <interface>`（戻り経路機能）の有効化が必要です。
 
 このドキュメントでは、L3DSR 方式と GRE4 方式の設定を説明します。
+
+## GRE4 トンネル設定
+
+GRE4 VIP では、LB がクライアントパケットを GRE で実サーバー IP へ送ります。
+各バックエンドに LB ノードごとの GRE トンネルを作成します（管理 IP ではなく
+LB の VPP データプレーンアドレスを使用します）。
+
+```bash
+# backend01 (10.80.0.11)、LB の VPP アドレスが 10.80.0.21 / 10.80.0.22 の場合
+modprobe ip_gre
+ip tunnel add arca-lb01 mode gre local 10.80.0.11 remote 10.80.0.21 ttl 64
+ip link set arca-lb01 up
+ip tunnel add arca-lb02 mode gre local 10.80.0.11 remote 10.80.0.22 ttl 64
+ip link set arca-lb02 up
+
+# デカプセル化されたパケットをローカルに配送し、VIP を送信元として応答するため
+# VIP を loopback にも設定します（下記参照）
+ip addr add 10.80.0.100/32 dev lo
+```
 
 ## Loopback IP 設定
 
@@ -79,6 +98,15 @@ net.ipv4.conf.lo.rp_filter = 0
 net.ipv4.conf.all.rp_filter = 0
 net.ipv4.conf.default.rp_filter = 0
 ```
+
+## L3DSR の宛先書き換え
+
+L3DSR 方式では、バックエンドに到着するパケットの宛先は実サーバー IP で、
+VIP は DSCP フィールドにエンコードされています。バックエンドは DSCP 値から
+VIP を復元し、ローカル配送前に宛先アドレスを VIP へ書き換える必要があります。
+これを行わないと TCP スタックは実サーバー IP を送信元に応答し、クライアントに
+拒否されます。バックエンドのデータプレーンで stateless な DSCP-to-VIP
+書き換えを実装するか、GRE4/NAT4 を使用してください。
 
 ## MTU 設定
 

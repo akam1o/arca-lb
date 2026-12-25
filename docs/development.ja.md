@@ -6,7 +6,7 @@
 
 ### 必須
 
-- **Go**: 1.26.3 toolchain。モジュールの言語バージョンは `go 1.25.0` で、CI と開発時のビルドは `go.mod` の `toolchain go1.26.3` に合わせます。
+- **Go**: 1.27.5 toolchain。モジュールの言語バージョンは `go 1.27.0` で、CI と開発時のビルドは `go.mod` の `toolchain go1.27.5` に合わせます。
 - **Git**: 2.0 以上
 - **Make**: 3.0 以上
 - **Kubernetes**: 1.28 以上（統合テスト用）
@@ -19,6 +19,7 @@
 - **protoc**: Protocol Buffers コンパイラ（v1 gRPC コード生成用）
 - **Docker**: 20.10 以上（コンテナイメージ用）
 - **kind**: テスト用ローカル K8s クラスター
+- **VPP**: 25.10（`go.fd.io/govpp v0.13.0` の binapi と一致）および **FRR** 10.x（`mgmtd` 付き）: 実データプレーンラボ用
 
 ## セットアップ手順
 
@@ -257,10 +258,25 @@ go test -race ./...
 
 ### 統合テスト
 
+旧 v1 の統合テストは引き続き利用できます。
+
 ```bash
-# 統合テストの実行
 go test -tags=integration ./test/integration/...
 ```
+
+現行 Operator + Agent の E2E テストは次のとおりです。
+
+```bash
+# noop データプレーンを使った Kubernetes 制御ループ（VPP/FRR 不要）
+./test/e2e/kind-e2e.sh
+
+# Proxmox ホスト上の VPP + FRR + GRE4 実データプレーンラボ
+# VM 作成、構築、スモークテストの詳細は docs/e2e-lab.ja.md を参照
+./test/e2e/proxmox/provision.sh
+./test/e2e/proxmox/smoke-test.sh
+```
+
+構成、前提、検証手順は [E2E 検証環境](./e2e-lab.ja.md) を参照してください。
 
 ### カバレッジ
 
@@ -288,9 +304,14 @@ make clean         # ビルド成果物を削除
 
 ### バージョンタグ
 
+`v*` タグを push すると `.github/workflows/release.yml` が GitHub Release を
+リリースノート付きで自動作成します。その後 `release: published` イベントで
+`.github/workflows/build.yml` が実行され、Operator/Agent イメージのビルド・
+push、バイナリ/イメージアーカイブの添付、コンテナ脆弱性スキャンを行います。
+
 ```bash
-git tag -a v2.0.0 -m "Release v2.0.0"
-git push origin v2.0.0
+git tag -a v0.8.0 -m "Release v0.8.0"
+git push origin v0.8.0
 ```
 
 ### Docker イメージのビルド

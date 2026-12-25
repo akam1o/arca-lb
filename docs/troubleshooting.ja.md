@@ -40,6 +40,11 @@
    - メタデータを確認: `kubectl get vip <name> -o yaml`
    - 必要に応じて finalizer を削除: `kubectl edit vip <name>`
 
+4. **Agent の status 観測値が期限切れ、または prune されない**
+   - Agent 設定の `agent.statusTTL`（デフォルト `2m`、上限 `1h`）と Operator の `--agent-status-ttl`（デフォルト `0` は `2m` を使用）を確認してください。
+   - Operator の `--agent-status-prune-interval`（デフォルト `0` は実効 TTL の半分、`<= 2s` の場合は TTL 自体）を確認してください。
+   - Agent が `virtualips/status` を更新できること、およびノードの時計が極端にずれていないことを確認してください。
+
 ### Admission バリデーションが失敗する
 
 **症状**: `kubectl apply` でアドミッションエラーが返される。
@@ -62,8 +67,11 @@
 
 **原因と解決方法**:
 
-1. **設定ファイルが見つからない**
+1. **設定ファイルが見つからない、または不正**
    - ConfigMap のマウント先を確認: `/etc/arca-lb/agent.yaml`
+   - 設定のパースは strict で、未知のフィールド、重複した YAML キー、複数の YAML ドキュメントは起動失敗になります。
+   - `dataplane.type` と `routing.type` は必須です（暗黙の `noop` デフォルトはありません）。`vpp`/`frr` を指定するか、明示的に `noop` を設定してください。
+   - エラーメッセージで不正な `dataplane.vpp.*` 値（例: `encap_type`、`service_type`、`dscp`、`new_flows_table_length`、`connect_timeout`、`reconnect_interval`、`state_verification_interval`、`rolling_recreate_drain`）や不正な環境変数上書き（`ARCA_AGENT_STATUS_TTL`、`ARCA_OTLP_INSECURE`、`ARCA_ROLLOUT_ENABLED`）を確認してください。
 
 2. **Kubernetes API 接続エラー**
    - Agent の ServiceAccount の RBAC を確認。
@@ -73,6 +81,7 @@
    - VPP が動作中か確認: `systemctl status vpp`
    - VPP ソケットパスを確認: `/run/vpp/api.sock`
    - DaemonSet spec でのソケットマウントを確認。
+   - `dataplane.vpp.connect_timeout` と `reconnect_interval` を確認。Agent は `connect_timeout` まで初回 VPP 接続をリトライします。
 
 4. **権限の問題**
    - Agent は VPP ソケットへのアクセスが必要。
@@ -126,8 +135,9 @@
    - Agent 設定で `routing.type: frr` になっているか確認。
 
 2. **vtysh が見つからない**
-   - Agent 設定の `routing.frr.vtyshPath` を確認。
+   - Agent 設定の `routing.vtyshPath` を確認。
    - デフォルト: `/usr/bin/vtysh`
+   - `routing.enabled: true` と `routing.type: frr` になっているか確認してください。そうでなければ Agent は noop router を使用します。
 
 3. **BGP ピア設定**
    - BGP ピアの設定が正しいか確認。
@@ -220,6 +230,54 @@ kubectl get pods -l app.kubernetes.io/name=arca-lb-agent -o wide
 # Operator Pod の確認
 kubectl get pods -l app.kubernetes.io/name=arca-lb-operator
 ```
+
+## VPP LB API 互換性（VPP 25.10）
+
+`go.fd.io/govpp v0.13.0` の binapi は VPP 25.10 向けに生成されています。VPP は
+`25.10-release` に固定し（例: `apt-mark hold vpp vpp-plugin-core
+libvppinfra`）、新しい VPP への自動アップグレードを避けてください。
+
+Agent が吸収している VPP LB API の既知の挙動:
+
+- `lb_add_del_vip` は IPv4 プレフィックス長を ip46 形式（`96 + 32 = 128`）で
+  期待し、enum フィールドをホストバイトオーダーで比較します。異なる VPP
+  バージョンや古い Agent では `ip6-gre6 ::/32` の VIP が作られたり、`-97`
+  （`INVALID_ADDRESS_FAMILY`）が返ったりします。
+- `lb_vip_dump` は `encap` フィールドに `lb_vip_type` を返し、protocol を 0 に
+  切り詰め、NAT の service フィールドをバイトスワップし、flow-table 長を
+  切り詰めて返します。Agent は状態検証時にこれらを正規化します。正規化しない
+  場合、30 秒ごとの検証で正常な VIP が削除・再作成されます。
+- 削除した VIP は VPP が garbage collection を実行するまで `lb_vip_dump` に
+  残ります（CLI コマンドは GC を起動しますが、バイナリ API は起動しません）。
+  Agent は既存 VIP を adopt する前に追加を試みるため、削除後の再作成で古い
+  VIP を復活させません。`show lb vips verbose` には `removed` のエントリが
+  残ることがあるため、active なエントリと `used` の backend のみを確認して
+  ください。
+
+## FRR が "mgmtd is not running" を返す
+
+Agent イメージには FRR のクライアントツール（`vtysh`）が含まれており、
+`mgmtd` を持つホスト FRR を前提としています。Ubuntu 標準の FRR 8.4 には
+`mgmtd` がなく、`vtysh` は `mgmtd is not running` で失敗します。各 LB ノードに
+`deb.frrouting.org` から FRR 10.x を導入し、`zebra`/`bgpd`（`/etc/frr/daemons`
+に `mgmtd` があれば `mgmtd` も）を有効化し、Agent 起動前に
+`/run/frr/mgmtd.vty` が存在することを確認してください。
+
+## バックエンドの応答が VIP ではなく実サーバー IP になる
+
+カプセル化方式とバックエンドのデータプレーンを確認してください:
+
+- **GRE4**: 各バックエンドに LB ノードの VPP データプレーン IP ごとの GRE
+  トンネルを作成し、VIP を `lo` に設定し、`ip_gre` をロードします。
+- **L3DSR**: LB は宛先を実 IP に書き換えて DSCP を設定します。バックエンドは
+  DSCP に基づいて宛先を VIP に戻す必要があります。行わないと TCP スタックが
+  実 IP を送信元に応答し、クライアントに拒否されます。
+- **NAT4**: `lb conf ip4-src-address <LB data IP>` を設定し、バックエンド側
+  インターフェースで `lb set interface nat4 in <interface>` を有効化します。
+
+ヘルスチェックはデフォルトで backend の `address` をプローブします。別の
+アドレス経由でのみ到達できる場合は `backends[].monitorAddress` を使用して
+ください。
 
 ## FAQ
 

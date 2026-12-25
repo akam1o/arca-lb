@@ -28,6 +28,8 @@ vendor/
 
 # Python
 __pycache__/
+.coverage
+*.egg-info/
 
 # IDEs and editors
 .vscode/

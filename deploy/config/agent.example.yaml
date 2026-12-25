@@ -2,14 +2,19 @@
 #
 # This file configures the arca-lb agent that runs on each load balancer node.
 # Environment variables override values here (see env var names in comments).
+# dataplane.type and routing.type are required; use "noop" explicitly for
+# development or data-plane-only validation.
 
 agent:
   # Agent ID. Defaults to hostname if empty. (ARCA_AGENT_ID)
   id: ""
   # Path to bbolt database for local state persistence.
   storePath: /var/lib/arca-lb/agent.db
-  # Safety-net reconciliation interval. Events trigger immediate reconcile.
+  # Safety-net reconciliation and route verification interval. Events trigger immediate reconcile.
   reconcileInterval: 30s
+  # TTL for this agent's status observations written to VirtualIP status. (ARCA_AGENT_STATUS_TTL)
+  # Values above 1h are capped to 1h.
+  statusTTL: 2m
 
 kubernetes:
   # Path to kubeconfig file. Empty uses in-cluster config. (ARCA_KUBECONFIG)
@@ -20,25 +25,50 @@ kubernetes:
   resyncInterval: 30s
 
 dataplane:
-  # Data plane type: "vpp" (production) or "noop" (testing). (ARCA_DATAPLANE_TYPE)
+  # Data plane type: "vpp" (production) or "noop" (testing). Required. (ARCA_DATAPLANE_TYPE)
   type: vpp
   vpp:
     socket_path: /run/vpp/api.sock
+    # Initial VPP connection timeout and retry interval.
+    connect_timeout: 10s
+    reconnect_interval: 5s
+    # Encapsulation type: GRE4, GRE6, L3DSR, NAT4, NAT6.
     encap_type: L3DSR
+    # Default DSCP for L3DSR VIPs (1-63).
     dscp: 10
+    # VPP LB service type: CLUSTERIP or NODEPORT.
     service_type: CLUSTERIP
+    # Flow table size for new connections (power of two).
     new_flows_table_length: 65536
+    # Fail apply/recreate when configured backends exist but none are healthy.
+    fail_on_all_backends_down: false
+    # How often cached VPP VIP/backend state is re-verified.
+    state_verification_interval: 30s
+    # Retained VIP tuning drift handling: rolling_recreate or preserve.
     retained_vip_tuning_drift_policy: rolling_recreate
+    # Drain time before recreating a retained VIP with tuning drift.
     retained_vip_tuning_drift_drain: 30s
+    # Fallback drain time when retained_vip_tuning_drift_drain is unset.
+    rolling_recreate_drain: 30s
 
 routing:
-  # Enable BGP route management via FRR.
+  # Enable BGP route management via FRR. Requires routing.type: frr.
   enabled: true
-  # Router type: "frr" or "noop".
+  # Router type: "frr" or "noop". Required.
   type: frr
   vtyshPath: /usr/bin/vtysh
   routeTag: 10000
   cmdTimeout: 10s
+
+rollout:
+  # Serialize disruptive VIP changes across the cluster using Kubernetes Leases.
+  # (ARCA_ROLLOUT_ENABLED)
+  enabled: true
+  # Namespace for rollout Lease objects. Empty uses POD_NAMESPACE, then arca-lb-system.
+  # (ARCA_ROLLOUT_LEASE_NAMESPACE)
+  leaseNamespace: arca-lb-system
+  leaseDuration: 2m
+  retryInterval: 1s
 
 healthCheck:
   workerCount: 4

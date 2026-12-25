@@ -1093,9 +1093,8 @@ class TestDriverLifecycle(unittest.TestCase):
             "octavia unavailable"
         )
 
-        with mock.patch("octavia_arca_driver.driver.LOG.exception"):
-            with self.assertRaises(RuntimeError):
-                self.driver._restore_virtualip_backends([existing_vip])
+        with mock.patch("octavia_arca_driver.driver.LOG.exception"), self.assertRaises(RuntimeError):
+            self.driver._restore_virtualip_backends([existing_vip])
 
         self.mock_k8s.update_virtualip.assert_not_called()
 
@@ -1118,9 +1117,8 @@ class TestDriverLifecycle(unittest.TestCase):
             "octavia unavailable"
         )
 
-        with mock.patch("octavia_arca_driver.driver.LOG.exception"):
-            with self.assertRaises(RuntimeError):
-                self.driver._restore_virtualip_backends([existing_vip])
+        with mock.patch("octavia_arca_driver.driver.LOG.exception"), self.assertRaises(RuntimeError):
+            self.driver._restore_virtualip_backends([existing_vip])
 
         self.mock_k8s.update_virtualip.assert_not_called()
 
@@ -1141,16 +1139,15 @@ class TestDriverLifecycle(unittest.TestCase):
             }],
         })
 
-        with mock.patch("octavia_arca_driver.driver.LOG.exception"):
-            with self.assertRaises(driver_exc.UnsupportedOptionError):
-                self.driver.listener_create(FakeObj({
-                    "listener_id": listener_id,
-                    "loadbalancer_id": lb_id,
-                    "protocol": "TCP",
-                    "protocol_port": 80,
-                    "vip_address": "203.0.113.10",
-                    "default_pool_id": "pool-1111",
-                }))
+        with mock.patch("octavia_arca_driver.driver.LOG.exception"), self.assertRaises(driver_exc.UnsupportedOptionError):
+            self.driver.listener_create(FakeObj({
+                "listener_id": listener_id,
+                "loadbalancer_id": lb_id,
+                "protocol": "TCP",
+                "protocol_port": 80,
+                "vip_address": "203.0.113.10",
+                "default_pool_id": "pool-1111",
+            }))
 
         self.mock_k8s.create_virtualip.assert_called_once()
         self.mock_k8s.delete_virtualip.assert_called_once_with(
@@ -1202,16 +1199,15 @@ class TestDriverLifecycle(unittest.TestCase):
             }],
         })
 
-        with mock.patch("octavia_arca_driver.driver.LOG.exception"):
-            with self.assertRaises(driver_exc.UnsupportedOptionError):
-                self.driver.listener_create(FakeObj({
-                    "listener_id": listener_id,
-                    "loadbalancer_id": lb_id,
-                    "protocol": "TCP",
-                    "protocol_port": 80,
-                    "vip_address": "203.0.113.10",
-                    "default_pool_id": "pool-1111",
-                }))
+        with mock.patch("octavia_arca_driver.driver.LOG.exception"), self.assertRaises(driver_exc.UnsupportedOptionError):
+            self.driver.listener_create(FakeObj({
+                "listener_id": listener_id,
+                "loadbalancer_id": lb_id,
+                "protocol": "TCP",
+                "protocol_port": 80,
+                "vip_address": "203.0.113.10",
+                "default_pool_id": "pool-1111",
+            }))
 
         self.mock_k8s.delete_virtualip.assert_not_called()
 
@@ -1422,12 +1418,11 @@ class TestDriverLifecycle(unittest.TestCase):
             }],
         })
 
-        with mock.patch("octavia_arca_driver.driver.LOG.exception"):
-            with self.assertRaises(driver_exc.UnsupportedOptionError):
-                self.driver.loadbalancer_update(FakeObj({}), FakeObj({
-                    "loadbalancer_id": "lb-1111",
-                    "admin_state_up": True,
-                }))
+        with mock.patch("octavia_arca_driver.driver.LOG.exception"), self.assertRaises(driver_exc.UnsupportedOptionError):
+            self.driver.loadbalancer_update(FakeObj({}), FakeObj({
+                "loadbalancer_id": "lb-1111",
+                "admin_state_up": True,
+            }))
 
         self.mock_k8s.update_virtualip.assert_not_called()
         status = self.mock_driver_lib.update_loadbalancer_status.call_args[0][0]
@@ -1473,12 +1468,11 @@ class TestDriverLifecycle(unittest.TestCase):
             "octavia unavailable"
         )
 
-        with mock.patch("octavia_arca_driver.driver.LOG.exception"):
-            with self.assertRaises(RuntimeError):
-                self.driver.loadbalancer_update(FakeObj({}), FakeObj({
-                    "loadbalancer_id": "lb-1111",
-                    "admin_state_up": True,
-                }))
+        with mock.patch("octavia_arca_driver.driver.LOG.exception"), self.assertRaises(RuntimeError):
+            self.driver.loadbalancer_update(FakeObj({}), FakeObj({
+                "loadbalancer_id": "lb-1111",
+                "admin_state_up": True,
+            }))
 
         self.mock_k8s.update_virtualip.assert_not_called()
         status = self.mock_driver_lib.update_loadbalancer_status.call_args[0][0]
@@ -1778,12 +1772,11 @@ class TestDriverLifecycle(unittest.TestCase):
             }],
         })
 
-        with mock.patch("octavia_arca_driver.driver.LOG.exception"):
-            with self.assertRaises(driver_exc.UnsupportedOptionError):
-                self.driver.listener_update(FakeObj({}), FakeObj({
-                    "listener_id": "listener-1111",
-                    "protocol_port": 443,
-                }))
+        with mock.patch("octavia_arca_driver.driver.LOG.exception"), self.assertRaises(driver_exc.UnsupportedOptionError):
+            self.driver.listener_update(FakeObj({}), FakeObj({
+                "listener_id": "listener-1111",
+                "protocol_port": 443,
+            }))
 
         self.mock_k8s.update_virtualip.assert_not_called()
         status = self.mock_driver_lib.update_loadbalancer_status.call_args[0][0]
@@ -1887,12 +1880,11 @@ class TestDriverLifecycle(unittest.TestCase):
             }],
         })
 
-        with mock.patch("octavia_arca_driver.driver.LOG.exception"):
-            with self.assertRaises(driver_exc.UnsupportedOptionError):
-                self.driver.listener_update(FakeObj({}), FakeObj({
-                    "listener_id": "listener-1111",
-                    "default_pool_id": "pool-1111",
-                }))
+        with mock.patch("octavia_arca_driver.driver.LOG.exception"), self.assertRaises(driver_exc.UnsupportedOptionError):
+            self.driver.listener_update(FakeObj({}), FakeObj({
+                "listener_id": "listener-1111",
+                "default_pool_id": "pool-1111",
+            }))
 
         self.mock_k8s.update_virtualip.assert_not_called()
         status = self.mock_driver_lib.update_loadbalancer_status.call_args[0][0]

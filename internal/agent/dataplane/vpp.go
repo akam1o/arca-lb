@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/bits"
 	"net"
 	"sync"
 	"time"
@@ -21,6 +22,8 @@ import (
 
 // VPPConfig holds VPP-specific configuration.
 type VPPConfig = agentconfig.VPPDataPlaneConfig
+
+var errVPPValueExists = errors.New("VPP value exists")
 
 // VPP implements DataPlane using fd.io VPP.
 type VPP struct {
@@ -150,7 +153,6 @@ func (v *VPP) ApplyVIP(ctx context.Context, vip *v1alpha1.VirtualIP, healthyBack
 	key := v.vipKey(vip)
 	now := v.currentTime()
 	verifiedNow := false
-	verifiedMissing := false
 	desiredAttrs, err := v.effectiveVIPAttributes(vip)
 	if err != nil {
 		return fmt.Errorf("invalid desired VIP attributes for %s: %w", key, err)
@@ -183,32 +185,35 @@ func (v *VPP) ApplyVIP(ctx context.Context, vip *v1alpha1.VirtualIP, healthyBack
 			} else {
 				exists = false
 				existing = nil
-				verifiedMissing = true
 			}
 		}
 	}
 
 	if !exists {
-		adopted := false
-		if !verifiedMissing {
-			adopted, err = v.adoptExistingVIPLocked(ctx, vip, healthyBackends, now)
-			if err != nil {
-				return fmt.Errorf("failed to inspect existing VIP for %s: %w", key, err)
-			}
-		}
-		if !adopted {
-			if err := v.addVIP(ctx, vip); err != nil {
+		// Try to add the VIP first. VPP's lb_vip_dump keeps deleted VIPs
+		// visible until garbage collection, so adopting a dumped VIP before
+		// trying add would resurrect a removed VIP after delete+recreate.
+		// VALUE_EXIST means a live VIP already exists (for example after an
+		// agent restart), in which case adopt it instead.
+		if err := v.addVIP(ctx, vip); err != nil {
+			if !errors.Is(err, errVPPValueExists) {
 				return fmt.Errorf("failed to add VIP: %w", err)
 			}
-
+			adopted, adoptErr := v.adoptExistingVIPLocked(ctx, vip, healthyBackends, now)
+			if adoptErr != nil {
+				return fmt.Errorf("failed to inspect existing VIP for %s: %w", key, adoptErr)
+			}
+			if !adopted {
+				return fmt.Errorf("failed to add VIP: %w", err)
+			}
+			existing = v.vips[key]
+		} else {
 			existing = &vipEntry{
 				vip:      vip.DeepCopy(),
 				backends: make(map[string]v1alpha1.BackendSpec),
 			}
 			v.vips[key] = existing
 			v.clearTuningDriftsLocked(key)
-		} else {
-			existing = v.vips[key]
 		}
 		verifiedNow = true
 	}
@@ -682,6 +687,7 @@ func (v *VPP) lookupVIPLocked(ctx context.Context, vip *v1alpha1.VirtualIP) (*lb
 	}
 	defer func() { _ = stream.Close() }()
 
+	var matched *lb.LbVipDetails
 	for {
 		detail, err := stream.Recv()
 		if errors.Is(err, io.EOF) {
@@ -691,10 +697,16 @@ func (v *VPP) lookupVIPLocked(ctx context.Context, vip *v1alpha1.VirtualIP) (*lb
 			return nil, false, fmt.Errorf("LbVipDump failed: %w", err)
 		}
 		if lbVIPMatches(detail.Vip, pfx, protocol, port) {
-			return detail, true, nil
+			// Keep the last matching entry: VPP may still list a removed VIP
+			// alongside the newly added active VIP with the same prefix.
+			copied := *detail
+			matched = &copied
 		}
 	}
-	return nil, false, nil
+	if matched == nil {
+		return nil, false, nil
+	}
+	return matched, true, nil
 }
 
 func (v *VPP) dumpBackendsLocked(ctx context.Context, vip *v1alpha1.VirtualIP, desiredBackends []v1alpha1.BackendSpec) (map[string]v1alpha1.BackendSpec, error) {
@@ -714,12 +726,10 @@ func (v *VPP) dumpBackendsLocked(ctx context.Context, vip *v1alpha1.VirtualIP, d
 	}
 
 	backends := make(map[string]v1alpha1.BackendSpec)
-	req := &lb.LbAsDump{
-		Pfx:      pfx,
-		Protocol: protocol,
-		Port:     port,
-	}
-	stream, err := lb.NewServiceClient(v.conn).LbAsDump(ctx, req)
+	// Dump all application servers and filter locally. VPP's lb_as_dump filter
+	// expects raw ip46 layout (IPv4 in the last 4 bytes) and host-order port,
+	// unlike the address/port encoding used by the add APIs.
+	stream, err := lb.NewServiceClient(v.conn).LbAsDump(ctx, &lb.LbAsDump{})
 	if err != nil {
 		return nil, fmt.Errorf("LbAsDump failed: %w", err)
 	}
@@ -734,6 +744,11 @@ func (v *VPP) dumpBackendsLocked(ctx context.Context, vip *v1alpha1.VirtualIP, d
 			return nil, fmt.Errorf("LbAsDump failed: %w", err)
 		}
 		if !lbVIPMatches(detail.Vip, pfx, protocol, port) {
+			continue
+		}
+		if detail.Flags&0x1 == 0 {
+			// LB_AS_FLAGS_USED: ignore application servers removed from a
+			// deleted or updated VIP that are still present in the pool.
 			continue
 		}
 
@@ -835,9 +850,9 @@ func (v *VPP) addVIPLocked(ctx context.Context, vip *v1alpha1.VirtualIP) error {
 		Pfx:                 pfx,
 		Protocol:            protocol,
 		Port:                uint16(vip.Spec.Port),
-		Encap:               encap,
+		Encap:               lb_types.LbEncapType(lbEnumAPI(uint32(encap))),
 		Dscp:                dscp,
-		Type:                serviceType,
+		Type:                lb_types.LbSrvType(lbEnumAPI(uint32(serviceType))),
 		TargetPort:          uint16(vip.Spec.Port),
 		NewFlowsTableLength: v.config.NewFlowsTableLength,
 		IsDel:               false,
@@ -848,6 +863,9 @@ func (v *VPP) addVIPLocked(ctx context.Context, vip *v1alpha1.VirtualIP) error {
 		return fmt.Errorf("LbAddDelVip failed: %w", err)
 	}
 	if reply.Retval != 0 {
+		if reply.Retval == -81 {
+			return fmt.Errorf("%w: VPP returned error code %d", errVPPValueExists, reply.Retval)
+		}
 		return fmt.Errorf("VPP returned error code %d", reply.Retval)
 	}
 	return nil
@@ -885,9 +903,9 @@ func (v *VPP) deleteVIPLocked(ctx context.Context, vip *v1alpha1.VirtualIP) erro
 		Pfx:      pfx,
 		Protocol: protocol,
 		Port:     uint16(vip.Spec.Port),
-		Encap:    encap,
+		Encap:    lb_types.LbEncapType(lbEnumAPI(uint32(encap))),
 		Dscp:     dscp,
-		Type:     serviceType,
+		Type:     lb_types.LbSrvType(lbEnumAPI(uint32(serviceType))),
 		IsDel:    true,
 	}
 
@@ -895,7 +913,7 @@ func (v *VPP) deleteVIPLocked(ctx context.Context, vip *v1alpha1.VirtualIP) erro
 	if err := v.conn.Invoke(ctx, req, reply); err != nil {
 		return fmt.Errorf("LbAddDelVip (delete) failed: %w", err)
 	}
-	if reply.Retval != 0 {
+	if reply.Retval != 0 && reply.Retval != -6 {
 		return fmt.Errorf("VPP returned error code %d on delete", reply.Retval)
 	}
 	return nil
@@ -962,7 +980,7 @@ func (v *VPP) removeBackendLocked(ctx context.Context, vip *v1alpha1.VirtualIP, 
 	if err := v.conn.Invoke(ctx, req, reply); err != nil {
 		return fmt.Errorf("LbAddDelAs (delete) failed: %w", err)
 	}
-	if reply.Retval != 0 {
+	if reply.Retval != 0 && reply.Retval != -6 {
 		return fmt.Errorf("VPP returned error code %d removing backend", reply.Retval)
 	}
 	return nil
@@ -971,7 +989,11 @@ func (v *VPP) removeBackendLocked(ctx context.Context, vip *v1alpha1.VirtualIP, 
 // --- helpers ---
 
 func lbVIPMatches(vip lb_types.LbVip, pfx ip_types.AddressWithPrefix, protocol uint8, port uint16) bool {
-	return vip.Pfx == pfx && uint8(vip.Protocol) == protocol && vip.Port == port
+	// VPP's lb_vip_dump/lb_as_details apply htonl() to the u8 protocol field,
+	// which truncates to 0 on little-endian hosts. Treat a dumped protocol of
+	// 0 as unknown so pfx+port matching still works with affected VPP versions.
+	protocolMatches := uint8(vip.Protocol) == protocol || uint8(vip.Protocol) == 0
+	return vip.Pfx == pfx && protocolMatches && vip.Port == port
 }
 
 func addressToString(addr ip_types.Address) (string, error) {
@@ -1000,14 +1022,51 @@ func (v *VPP) vipDetailsMatchDesired(vip *v1alpha1.VirtualIP, detail *lb.LbVipDe
 	if err != nil {
 		return false
 	}
-	dscpMatches := attrs.encapType != "L3DSR" || uint8(detail.Dscp) == attrs.dscp
-	// Flow table length is intentionally excluded here. A retained VIP with
-	// matching forwarding attributes can be adopted first and recreated later
-	// through a drained rolling repair.
-	return detail.Encap == encap &&
-		dscpMatches &&
-		detail.SrvType == serviceType &&
-		detail.TargetPort == uint16(attrs.port)
+	actualEncap, ok := encapFromVPPVipType(uint32(detail.Encap))
+	if !ok || actualEncap != encap {
+		return false
+	}
+	if attrs.encapType == "L3DSR" {
+		// VPP's lb_vip_dump returns lb_vip_type in the encap field and leaves
+		// the service fields holding unrelated union data for L3DSR VIPs.
+		return uint8(detail.Dscp) == attrs.dscp
+	}
+	if attrs.encapType == "GRE4" || attrs.encapType == "GRE6" {
+		// GRE VIPs do not use DSCP or NAT service fields; only the encap type
+		// is meaningful in the dump.
+		return true
+	}
+	// VPP's lb_vip_dump returns the NAT service type and target port without
+	// network-order conversion; undo the observed byte order before comparing.
+	actualServiceType := lb_types.LbSrvType(bits.ReverseBytes32(uint32(detail.SrvType)))
+	actualTargetPort := bits.ReverseBytes16(detail.TargetPort)
+	return actualServiceType == serviceType && actualTargetPort == uint16(attrs.port)
+}
+
+// encapFromVPPVipType maps the lb_vip_type value returned by VPP's lb_vip_dump
+// (in the encap field) back to the lb_encap_type used by the add API.
+func encapFromVPPVipType(t uint32) (lb_types.LbEncapType, bool) {
+	switch lb_types.LbVipType(t) {
+	case lb_types.LB_API_VIP_TYPE_IP4_GRE4, lb_types.LB_API_VIP_TYPE_IP6_GRE4:
+		return lb_types.LB_API_ENCAP_TYPE_GRE4, true
+	case lb_types.LB_API_VIP_TYPE_IP4_GRE6, lb_types.LB_API_VIP_TYPE_IP6_GRE6:
+		return lb_types.LB_API_ENCAP_TYPE_GRE6, true
+	case lb_types.LB_API_VIP_TYPE_IP4_L3DSR:
+		return lb_types.LB_API_ENCAP_TYPE_L3DSR, true
+	case lb_types.LB_API_VIP_TYPE_IP4_NAT4:
+		return lb_types.LB_API_ENCAP_TYPE_NAT4, true
+	case lb_types.LB_API_VIP_TYPE_IP6_NAT6:
+		return lb_types.LB_API_ENCAP_TYPE_NAT6, true
+	default:
+		return 0, false
+	}
+}
+
+// vppDumpFlowTableLength predicts the flow_table_length value returned by VPP's
+// lb_vip_dump for a configured new_flows_table_length. The dump API truncates
+// the htonl() result to u16 before govpp reads it as network order.
+func vppDumpFlowTableLength(desired uint32) uint16 {
+	return bits.ReverseBytes16(uint16(bits.ReverseBytes32(desired)))
 }
 
 func (v *VPP) detectTuningDrifts(vip *v1alpha1.VirtualIP, detail *lb.LbVipDetails) []VIPTuningDrift {
@@ -1016,10 +1075,10 @@ func (v *VPP) detectTuningDrifts(vip *v1alpha1.VirtualIP, detail *lb.LbVipDetail
 		return nil
 	}
 
-	// VPP's add API accepts u32, while the dump API exposes this field as u16.
-	// Compare using the dump-width representation to avoid recreating a correctly
-	// configured retained VIP forever when the desired value exceeds u16.
-	if detail.FlowTableLength == uint16(attrs.newFlowsTableLength) {
+	// VPP's add API accepts u32, while the dump API exposes a truncated,
+	// byte-swapped u16. Compare against the value the dump API would return to
+	// avoid recreating a correctly configured retained VIP forever.
+	if detail.FlowTableLength == vppDumpFlowTableLength(attrs.newFlowsTableLength) {
 		return nil
 	}
 
@@ -1087,6 +1146,18 @@ func serviceTypeToAPI(t string) (lb_types.LbSrvType, error) {
 	}
 }
 
+// lbEnumAPI converts a VPP LB API enum value to the value govpp must marshal.
+//
+// VPP's lb plugin compares the enum fields of lb_add_del_vip/lb_add_del_vip_v2
+// (encap, type) directly against host-order constants without calling ntohl().
+// govpp marshals uint32 fields in network byte order, so the enum bytes must be
+// reversed to match the plugin's little-endian comparison. Plain integer fields
+// such as port and new_flows_table_length are not affected because the plugin
+// does convert those with ntohs()/ntohl().
+func lbEnumAPI(v uint32) uint32 {
+	return bits.ReverseBytes32(v)
+}
+
 func parseIPPrefix(addr string) (ip_types.AddressWithPrefix, error) {
 	ip := net.ParseIP(addr)
 	if ip == nil {
@@ -1101,7 +1172,9 @@ func parseIPPrefix(addr string) (ip_types.AddressWithPrefix, error) {
 				Af: ip_types.ADDRESS_IP4,
 				Un: ip_types.AddressUnionIP4(ip_types.IP4Address(a)),
 			},
-			Len: 32,
+			// The VPP LB API expects ip46 prefix lengths: IPv4 host prefixes
+			// use 96 + 32 = 128, matching lb_vip_add_adjacency's plen - 96.
+			Len: 128,
 		}, nil
 	}
 

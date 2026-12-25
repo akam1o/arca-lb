@@ -6,7 +6,7 @@ This document explains how to set up the development environment for arca-lb.
 
 ### Required
 
-- **Go**: 1.26.3 toolchain. The module language version is `go 1.25.0`, and CI/developer builds use the pinned `toolchain go1.26.3` from `go.mod`.
+- **Go**: 1.27.5 toolchain. The module language version is `go 1.27.0`, and CI/developer builds use the pinned `toolchain go1.27.5` from `go.mod`.
 - **Git**: 2.0+
 - **Make**: 3.0+
 - **Kubernetes**: 1.28+ (for integration testing)
@@ -19,6 +19,7 @@ This document explains how to set up the development environment for arca-lb.
 - **protoc**: Protocol Buffers compiler (for v1 gRPC code generation)
 - **Docker**: 20.10+ (for container images)
 - **kind**: Local K8s cluster for testing
+- **VPP**: 25.10 (matching `go.fd.io/govpp v0.13.0` binapi) and **FRR** 10.x (with `mgmtd`) for the real data-plane lab
 
 ## Setup Steps
 
@@ -257,10 +258,26 @@ go test -race ./...
 
 ### Integration tests
 
+The legacy v1 integration tests are still available:
+
 ```bash
-# Run integration tests
 go test -tags=integration ./test/integration/...
 ```
+
+The current Operator + Agent E2E tests are:
+
+```bash
+# Kubernetes control loop with the noop data plane (no VPP/FRR needed)
+./test/e2e/kind-e2e.sh
+
+# Full VPP + FRR + GRE4 data-plane lab on the Proxmox host
+# See docs/e2e-lab.md for VM creation, provisioning, and smoke-test details.
+./test/e2e/proxmox/provision.sh
+./test/e2e/proxmox/smoke-test.sh
+```
+
+See [E2E Verification Environment](./e2e-lab.md) for the topology, prerequisites,
+and verification steps.
 
 ### Coverage
 
@@ -288,9 +305,14 @@ make clean         # Remove build artifacts
 
 ### Version tags
 
+Pushing a `v*` tag triggers `.github/workflows/release.yml`, which creates the
+GitHub Release with generated release notes. The `release: published` event then
+runs `.github/workflows/build.yml` to build/push the Operator and Agent images,
+attach binary/image archives, and run the container vulnerability scan.
+
 ```bash
-git tag -a v2.0.0 -m "Release v2.0.0"
-git push origin v2.0.0
+git tag -a v0.8.0 -m "Release v0.8.0"
+git push origin v0.8.0
 ```
 
 ### Build Docker images

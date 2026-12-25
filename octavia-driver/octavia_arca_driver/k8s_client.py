@@ -36,7 +36,7 @@ class VirtualIPClient:
 
     def _resource_name(self, lb_id, listener_id):
         """Generate a deterministic VirtualIP resource name from Octavia IDs."""
-        raw_name = f"{lb_id}:{listener_id}".encode("utf-8")
+        raw_name = f"{lb_id}:{listener_id}".encode()
         return f"octavia-{hashlib.sha256(raw_name).hexdigest()[:40]}"
 
     def _identity_labels(self, annotations):

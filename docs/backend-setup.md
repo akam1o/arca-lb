@@ -6,11 +6,30 @@ This document explains how to configure backend servers for arca-lb.
 
 arca-lb supports multiple encapsulation methods. Backend configuration depends on the VirtualIP CRD `spec.encapType` setting:
 
-- **GRE4/GRE6**: Uses GRE encapsulation (requires MTU adjustment)
-- **DSCP (L3DSR)**: Direct Server Return using DSCP marking (requires disabling ARP responses; network-side steering such as PBR is required)
-- **NAT4/NAT6**: NAT-based (works with standard settings)
+- **GRE4/GRE6**: Uses GRE encapsulation. Configure one GRE tunnel per LB node on the backend (see below) and adjust MTU.
+- **DSCP (L3DSR)**: Direct Server Return using DSCP marking. The LB rewrites the destination to the real server IP and sets DSCP; the backend must rewrite the destination back to the VIP (DSCP-to-VIP mapping) so replies use the VIP as source. Disable ARP responses and RP filtering as described below.
+- **NAT4/NAT6**: NAT-based. The LB nodes need `lb conf ip4-src-address <LB data IP>` and the `lb set interface nat4 in <interface>` return-path feature enabled on the backend-facing interface.
 
 This guide covers L3DSR and GRE4 setups.
+
+## GRE4 Tunnel Configuration
+
+For a GRE4 VIP, the LB sends the client packet inside GRE to the real server's
+IP. Create one GRE tunnel per LB node on every backend (using the LB VPP
+data-plane addresses, not the management addresses):
+
+```bash
+# On backend01 (10.80.0.11), with LB VPP addresses 10.80.0.21 and 10.80.0.22
+modprobe ip_gre
+ip tunnel add arca-lb01 mode gre local 10.80.0.11 remote 10.80.0.21 ttl 64
+ip link set arca-lb01 up
+ip tunnel add arca-lb02 mode gre local 10.80.0.11 remote 10.80.0.22 ttl 64
+ip link set arca-lb02 up
+
+# Also configure the VIP on loopback (see below) so the decapsulated
+# packet is delivered locally and replies are sourced from the VIP.
+ip addr add 10.80.0.100/32 dev lo
+```
 
 ## Configure Loopback IP
 
@@ -79,6 +98,15 @@ net.ipv4.conf.lo.rp_filter = 0
 net.ipv4.conf.all.rp_filter = 0
 net.ipv4.conf.default.rp_filter = 0
 ```
+
+## L3DSR Destination Rewrite
+
+In L3DSR mode the packet arriving at the backend has the real server IP as
+destination and the VIP encoded in the DSCP field. The backend must map the
+DSCP value back to the VIP and rewrite the destination address before local
+delivery; otherwise the TCP stack replies from the real server IP and the
+client rejects the response. Use a stateless DSCP-to-VIP rewrite (or GRE4/NAT4
+where applicable) on the backend data plane.
 
 ## MTU Configuration
 

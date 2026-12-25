@@ -21,10 +21,10 @@ import logging
 import threading
 
 from kubernetes import client as k8s_client
-from oslo_config import cfg
 from octavia_lib.api.drivers import driver_lib
 from octavia_lib.api.drivers import exceptions as driver_exc
 from octavia_lib.api.drivers import provider_base as driver_base
+from oslo_config import cfg
 
 from octavia_arca_driver import constants
 from octavia_arca_driver.k8s_client import VirtualIPClient, VirtualIPStatusWatcher
@@ -1811,7 +1811,15 @@ class ArcaLBDriver(driver_base.ProviderDriver):
             members = self._resolved_pool_members(pool_id, pool=pool)
             name = vip["metadata"]["name"]
 
-            def mutate(current_vip, spec, current_annotations):
+            def mutate(
+                current_vip,
+                spec,
+                current_annotations,
+                pool_id=pool_id,
+                name=name,
+                members=members,
+                pool=pool,
+            ):
                 if prepare_update:
                     prepare_update(spec, current_annotations)
 

@@ -31,6 +31,7 @@ dataplane:
     socket_path: /run/vpp/api.sock
     # Initial VPP connection timeout and retry interval.
     connect_timeout: 10s
+    api_timeout: 5s
     reconnect_interval: 5s
     # Encapsulation type: GRE4, GRE6, L3DSR, NAT4, NAT6.
     encap_type: L3DSR

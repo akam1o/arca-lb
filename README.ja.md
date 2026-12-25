@@ -189,6 +189,7 @@ make clean         # ビルド成果物を削除
 - [Agent 更新フロー](docs/agent-update-flow.ja.md) - Watcher → Reconciler → VPP ApplyVIP の追跡
 - [旧コンポーネント](docs/legacy-components.ja.md) - v1 互換性と廃止手順
 - [E2E 検証環境](docs/e2e-lab.ja.md) - kind と Proxmox の VPP/FRR ラボ
+- [高可用性と障害復旧の検証](docs/ha-recovery.ja.md) - 障害シナリオ、実測値、制約
 - [コントリビューションガイド](docs/contributing.ja.md) - プロジェクトへの貢献方法
 
 ## コントリビュート

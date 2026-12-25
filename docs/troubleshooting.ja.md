@@ -254,10 +254,13 @@ Agent が吸収している VPP LB API の既知の挙動:
   残ることがあるため、active なエントリと `used` の backend のみを確認して
   ください。
 
-v0.8.0 の Agent は起動時に VPP API 接続を確立しますが、確立後の接続が切れた
-場合に自動再接続しません（VPP 再起動からの自動復旧は v0.9.0 で検証予定）。
-VPP を再起動した後は Agent Pod を再起動（例: `kubectl rollout restart
-daemonset/arca-lb-agent -n arca-lb-system`）して再接続・再同期してください。
+Agent は接続断を次の reconcile で検知して再接続し、VPP キャッシュを破棄して
+全 VirtualIP を再同期します。復旧時間は `agent.reconcileInterval`（既定 30s）が
+上限で、health state の遷移があればより早く reconcile されます。個々の VPP API
+呼び出しは `dataplane.vpp.api_timeout`（既定 5s）でタイムアウトし、タイムアウト
+自体は再接続を起こしませんが、次の reconcile で再試行されます。VPP 再起動後も
+ノードの interface/`lb conf` 設定が残るよう永続化してください（Proxmox ラボでは
+`arcalb-vpp-config.timer` を使用）。
 
 ## FRR が "mgmtd is not running" を返す
 

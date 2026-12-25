@@ -197,6 +197,7 @@ dataplane:
   vpp:
     socket_path: /tmp/vpp.sock
     connect_timeout: 2s
+    api_timeout: 4s
     reconnect_interval: 3
     encap_type: GRE4
     dscp: 12
@@ -225,6 +226,9 @@ routing:
 	}
 	if vpp.ConnectTimeout != 2*time.Second {
 		t.Fatalf("ConnectTimeout = %s, want 2s", vpp.ConnectTimeout)
+	}
+	if vpp.APITimeout != 4*time.Second {
+		t.Fatalf("APITimeout = %s, want 4s", vpp.APITimeout)
 	}
 	if vpp.ReconnectInterval != 3*time.Second {
 		t.Fatalf("ReconnectInterval = %s, want 3s", vpp.ReconnectInterval)
@@ -708,6 +712,16 @@ func TestLoadV2Config_InvalidVPPSettings(t *testing.T) {
 			name:    "invalid connect timeout",
 			vppYAML: "connect_timeout: eventually\n",
 			wantErr: "dataplane.vpp.connect_timeout",
+		},
+		{
+			name:    "invalid API timeout",
+			vppYAML: "api_timeout: eventually\n",
+			wantErr: "dataplane.vpp.api_timeout",
+		},
+		{
+			name:    "zero API timeout",
+			vppYAML: "api_timeout: 0s\n",
+			wantErr: "dataplane.vpp.api_timeout",
 		},
 		{
 			name:    "zero reconnect interval",

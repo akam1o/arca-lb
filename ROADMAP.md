@@ -66,12 +66,12 @@ Observe established TCP connections and new connections separately. Record traff
 | Load balancer node failure | ECMP routes converge and surviving nodes accept new connections |
 | Local database corruption | State can be safely restored from Kubernetes configuration |
 
-- [ ] Test identical configuration reapplication, backend additions and removals, and VIP attribute changes separately. Document when VIP recreation is necessary.
-- [ ] Measure how connection draining and rolling upgrades affect established connections.
-- [ ] Measure route advertisement and withdrawal frequency when health check results fluctuate rapidly.
-- [ ] Simulate process termination, network partitions, VPP API timeouts, and disk exhaustion.
+- [x] Test identical configuration reapplication, backend additions and removals, and VIP attribute changes separately. Document when VIP recreation is necessary. Documented in [High Availability and Recovery Verification](docs/ha-recovery.md).
+- [x] Measure how connection draining and rolling upgrades affect established connections. Documented in [High Availability and Recovery Verification](docs/ha-recovery.md).
+- [ ] Measure route advertisement and withdrawal frequency when health check results fluctuate rapidly. (Not yet measured; rise/fall counters and probe interval control transitions.)
+- [ ] Simulate process termination, network partitions, VPP API timeouts, and disk exhaustion. (Process termination and VPP API timeout are automated in `test/e2e/proxmox/failure-tests.sh`; network partition and disk exhaustion procedures and limitations are documented in [High Availability and Recovery Verification](docs/ha-recovery.md).)
 
-**Exit criteria:** Automate the main failure tests and publish thresholds, measurements, known limitations, and conditions requiring manual recovery for each scenario.
+**Exit criteria:** Automate the main failure tests and publish thresholds, measurements, known limitations, and conditions requiring manual recovery for each scenario. Current status and measurements: [High Availability and Recovery Verification](docs/ha-recovery.md).
 
 ## v0.10.0: Observability and operations
 

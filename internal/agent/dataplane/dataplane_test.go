@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"math/bits"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1326,5 +1327,105 @@ func TestVPPApplyVIPAdoptsWhenAddReportsValueExists(t *testing.T) {
 	key := vpp.vipKey(vip)
 	if got := len(vpp.vips[key].backends); got != 2 {
 		t.Fatalf("adopted backend count = %d, want 2", got)
+	}
+}
+
+func TestVPPReconnectClearsCachedStateAndNotifies(t *testing.T) {
+	oldConn, err := core.Connect(govppmock.NewVppAdapter())
+	if err != nil {
+		t.Fatalf("connect old mock VPP: %v", err)
+	}
+	newConn, err := core.Connect(govppmock.NewVppAdapter())
+	if err != nil {
+		t.Fatalf("connect new mock VPP: %v", err)
+	}
+	t.Cleanup(newConn.Disconnect)
+
+	notified := make(chan struct{}, 1)
+	connects := 0
+	vpp := &VPP{
+		config: testVPPConfig(),
+		conn:   oldConn,
+		logger: discardLogger(),
+		connectFn: func() (*core.Connection, error) {
+			connects++
+			return newConn, nil
+		},
+		onReconnect: func() { notified <- struct{}{} },
+		vips: map[string]*vipEntry{
+			"default/test-vip": {vip: newTestVIP("test-vip", "203.0.113.1", 80)},
+		},
+		tuningDrifts: map[string][]VIPTuningDrift{
+			"default/test-vip": {{Field: "new_flows_table_length"}},
+		},
+	}
+
+	if err := vpp.reconnectLocked(context.Background()); err != nil {
+		t.Fatalf("reconnectLocked: %v", err)
+	}
+	if connects != 1 {
+		t.Fatalf("connect calls = %d, want 1", connects)
+	}
+	if vpp.conn != newConn {
+		t.Fatal("VPP connection was not replaced")
+	}
+	if len(vpp.vips) != 0 {
+		t.Fatalf("cached VIPs = %d, want cleared", len(vpp.vips))
+	}
+	if len(vpp.tuningDrifts) != 0 {
+		t.Fatalf("tuning drifts = %d, want cleared", len(vpp.tuningDrifts))
+	}
+	select {
+	case <-notified:
+	case <-time.After(time.Second):
+		t.Fatal("reconnect handler was not notified")
+	}
+}
+
+func TestVPPApplyVIPRetriesAfterReconnect(t *testing.T) {
+	addVIPCalls := 0
+	var added []string
+	vpp := &VPP{
+		config: testVPPConfig(),
+		logger: discardLogger(),
+		vips:   make(map[string]*vipEntry),
+		now:    func() time.Time { return time.Unix(100, 0) },
+		addVIPFn: func(context.Context, *v1alpha1.VirtualIP) error {
+			addVIPCalls++
+			if addVIPCalls == 1 {
+				return errVPPReconnected
+			}
+			return nil
+		},
+		addBackendFn: func(_ context.Context, _ *v1alpha1.VirtualIP, be v1alpha1.BackendSpec) error {
+			added = append(added, be.Address)
+			return nil
+		},
+	}
+
+	vip := newTestVIP("test-vip", "203.0.113.1", 80)
+	if err := vpp.ApplyVIP(context.Background(), vip, vip.Spec.Backends); err != nil {
+		t.Fatalf("ApplyVIP: %v", err)
+	}
+	if addVIPCalls != 2 {
+		t.Fatalf("add VIP calls = %d, want 2", addVIPCalls)
+	}
+	if len(added) != 2 {
+		t.Fatalf("added backends = %v, want two backends", added)
+	}
+}
+
+func TestIsVPPConnectionError(t *testing.T) {
+	if !isVPPConnectionError(fmt.Errorf("write: %w", syscall.EPIPE)) {
+		t.Fatal("broken pipe should be a connection error")
+	}
+	if !isVPPConnectionError(fmt.Errorf("read: %w", io.EOF)) {
+		t.Fatal("EOF should be a connection error")
+	}
+	if isVPPConnectionError(context.Canceled) {
+		t.Fatal("context cancellation should not trigger reconnect")
+	}
+	if isVPPConnectionError(errors.New("VPP returned error code -81")) {
+		t.Fatal("VPP API retval error should not trigger reconnect")
 	}
 }

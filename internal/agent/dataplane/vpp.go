@@ -8,12 +8,15 @@ import (
 	"log/slog"
 	"math/bits"
 	"net"
+	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	v1alpha1 "github.com/akam1o/arca-lb/api/v1alpha1"
 	agentconfig "github.com/akam1o/arca-lb/internal/agent/config"
 	"go.fd.io/govpp"
+	"go.fd.io/govpp/api"
 	"go.fd.io/govpp/binapi/ip_types"
 	"go.fd.io/govpp/binapi/lb"
 	"go.fd.io/govpp/binapi/lb_types"
@@ -23,13 +26,19 @@ import (
 // VPPConfig holds VPP-specific configuration.
 type VPPConfig = agentconfig.VPPDataPlaneConfig
 
-var errVPPValueExists = errors.New("VPP value exists")
+var (
+	errVPPValueExists = errors.New("VPP value exists")
+	errVPPReconnected = errors.New("VPP connection re-established")
+)
 
 // VPP implements DataPlane using fd.io VPP.
 type VPP struct {
 	config VPPConfig
 	conn   *core.Connection
 	logger *slog.Logger
+
+	connectFn   func() (*core.Connection, error)
+	onReconnect func()
 
 	addBackendFn    func(context.Context, *v1alpha1.VirtualIP, v1alpha1.BackendSpec) error
 	removeBackendFn func(context.Context, *v1alpha1.VirtualIP, v1alpha1.BackendSpec) error
@@ -113,6 +122,119 @@ func connectVPP(config VPPConfig) (*core.Connection, error) {
 	}
 }
 
+// SetReconnectHandler registers a callback invoked (in a new goroutine) after
+// the VPP connection has been re-established and cached state has been cleared.
+func (v *VPP) SetReconnectHandler(handler func()) {
+	v.onReconnect = handler
+}
+
+func (v *VPP) connect() (*core.Connection, error) {
+	if v.connectFn != nil {
+		return v.connectFn()
+	}
+	return connectVPP(v.config)
+}
+
+func (v *VPP) ensureConnectionLocked(ctx context.Context) error {
+	if v.conn != nil {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	conn, err := v.connect()
+	if err != nil {
+		return fmt.Errorf("failed to connect to VPP: %w", err)
+	}
+	v.conn = conn
+	v.logger.Info("reconnected to VPP")
+	return nil
+}
+
+// reconnectLocked drops a broken VPP connection, clears cached dataplane state
+// (VPP loses its configuration across a restart), and connects again.
+func (v *VPP) reconnectLocked(ctx context.Context) error {
+	if v.conn != nil {
+		v.conn.Disconnect()
+		v.conn = nil
+	}
+	v.vips = make(map[string]*vipEntry)
+	v.tuningDrifts = make(map[string][]VIPTuningDrift)
+	conn, err := v.connect()
+	if err != nil {
+		return err
+	}
+	v.conn = conn
+	v.logger.Warn("reconnected to VPP; cleared cached state for resynchronization")
+	if v.onReconnect != nil {
+		go v.onReconnect()
+	}
+	return nil
+}
+
+func isVPPConnectionError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	for _, target := range []error{net.ErrClosed, io.EOF, syscall.EPIPE, syscall.ECONNRESET, syscall.ECONNREFUSED} {
+		if errors.Is(err, target) {
+			return true
+		}
+	}
+	msg := strings.ToLower(err.Error())
+	for _, fragment := range []string{
+		"broken pipe",
+		"connection reset",
+		"connection refused",
+		"use of closed network connection",
+		"unexpected eof",
+		"not connected",
+	} {
+		if strings.Contains(msg, fragment) {
+			return true
+		}
+	}
+	return false
+}
+
+func (v *VPP) apiContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	timeout := v.config.APITimeout
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	return context.WithTimeout(ctx, timeout)
+}
+
+func (v *VPP) invokeLocked(ctx context.Context, req, reply api.Message) error {
+	if err := v.ensureConnectionLocked(ctx); err != nil {
+		return err
+	}
+	callCtx, cancel := v.apiContext(ctx)
+	defer cancel()
+	err := v.conn.Invoke(callCtx, req, reply)
+	if err != nil && isVPPConnectionError(err) {
+		if rerr := v.reconnectLocked(ctx); rerr != nil {
+			return fmt.Errorf("VPP connection lost (%v); reconnect failed: %w", err, rerr)
+		}
+		return errVPPReconnected
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("VPP API timeout after %s: %w", v.config.APITimeout, err)
+	}
+	return err
+}
+
+func (v *VPP) retryOnReconnect(fn func() error) error {
+	err := fn()
+	if errors.Is(err, errVPPReconnected) {
+		return fn()
+	}
+	return err
+}
+
 func (v *VPP) vipKey(vip *v1alpha1.VirtualIP) string {
 	return vip.Namespace + "/" + vip.Name
 }
@@ -147,9 +269,14 @@ func (v *VPP) shouldVerifyCachedVIP(entry *vipEntry, now time.Time) bool {
 }
 
 func (v *VPP) ApplyVIP(ctx context.Context, vip *v1alpha1.VirtualIP, healthyBackends []v1alpha1.BackendSpec) error {
-	v.mu.Lock()
-	defer v.mu.Unlock()
+	return v.retryOnReconnect(func() error {
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		return v.applyVIPLocked(ctx, vip, healthyBackends)
+	})
+}
 
+func (v *VPP) applyVIPLocked(ctx context.Context, vip *v1alpha1.VirtualIP, healthyBackends []v1alpha1.BackendSpec) error {
 	key := v.vipKey(vip)
 	now := v.currentTime()
 	verifiedNow := false
@@ -231,9 +358,14 @@ func (v *VPP) ApplyVIP(ctx context.Context, vip *v1alpha1.VirtualIP, healthyBack
 }
 
 func (v *VPP) RemoveVIP(ctx context.Context, vip *v1alpha1.VirtualIP) error {
-	v.mu.Lock()
-	defer v.mu.Unlock()
+	return v.retryOnReconnect(func() error {
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		return v.removeVIPLocked(ctx, vip)
+	})
+}
 
+func (v *VPP) removeVIPLocked(ctx context.Context, vip *v1alpha1.VirtualIP) error {
 	key := v.vipKey(vip)
 	deleteTarget := vip
 	if entry, ok := v.vips[key]; ok {
@@ -382,10 +514,18 @@ func (v *VPP) NeedsDrainForRetainedVIP(ctx context.Context, vip *v1alpha1.Virtua
 	if vip == nil {
 		return false, nil
 	}
+	var needsDrain bool
+	err := v.retryOnReconnect(func() error {
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		var err error
+		needsDrain, err = v.needsDrainForRetainedVIPLocked(ctx, vip)
+		return err
+	})
+	return needsDrain, err
+}
 
-	v.mu.Lock()
-	defer v.mu.Unlock()
-
+func (v *VPP) needsDrainForRetainedVIPLocked(ctx context.Context, vip *v1alpha1.VirtualIP) (bool, error) {
 	key := v.vipKey(vip)
 	desiredAttrs, err := v.effectiveVIPAttributes(vip)
 	if err != nil {
@@ -417,9 +557,14 @@ func (v *VPP) NeedsDrainForRetainedVIP(ctx context.Context, vip *v1alpha1.Virtua
 }
 
 func (v *VPP) RecreateVIP(ctx context.Context, vip *v1alpha1.VirtualIP, healthyBackends []v1alpha1.BackendSpec) error {
-	v.mu.Lock()
-	defer v.mu.Unlock()
+	return v.retryOnReconnect(func() error {
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		return v.recreateVIPLocked(ctx, vip, healthyBackends)
+	})
+}
 
+func (v *VPP) recreateVIPLocked(ctx context.Context, vip *v1alpha1.VirtualIP, healthyBackends []v1alpha1.BackendSpec) error {
 	key := v.vipKey(vip)
 	if err := v.failOnAllBackendsDown(vip, healthyBackends); err != nil {
 		return err
@@ -430,6 +575,9 @@ func (v *VPP) RecreateVIP(ctx context.Context, vip *v1alpha1.VirtualIP, healthyB
 		deleteTarget = entry.vip
 	}
 	if err := v.deleteVIP(ctx, deleteTarget); err != nil {
+		if errors.Is(err, errVPPReconnected) {
+			return err
+		}
 		retained, inspectErr := v.vipExists(ctx, deleteTarget)
 		if inspectErr != nil {
 			retained = false
@@ -467,9 +615,14 @@ func (v *VPP) RecreateVIP(ctx context.Context, vip *v1alpha1.VirtualIP, healthyB
 }
 
 func (v *VPP) SetBackends(ctx context.Context, vip *v1alpha1.VirtualIP, backends []v1alpha1.BackendSpec) error {
-	v.mu.Lock()
-	defer v.mu.Unlock()
+	return v.retryOnReconnect(func() error {
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		return v.setBackendsLocked(ctx, vip, backends)
+	})
+}
 
+func (v *VPP) setBackendsLocked(ctx context.Context, vip *v1alpha1.VirtualIP, backends []v1alpha1.BackendSpec) error {
 	key := v.vipKey(vip)
 	entry, ok := v.vips[key]
 	if !ok {
@@ -596,9 +749,14 @@ func (v *VPP) vipExists(ctx context.Context, vip *v1alpha1.VirtualIP) (bool, err
 }
 
 func (v *VPP) AddBackend(ctx context.Context, vip *v1alpha1.VirtualIP, backend v1alpha1.BackendSpec) error {
-	v.mu.Lock()
-	defer v.mu.Unlock()
+	return v.retryOnReconnect(func() error {
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		return v.addBackendPublicLocked(ctx, vip, backend)
+	})
+}
 
+func (v *VPP) addBackendPublicLocked(ctx context.Context, vip *v1alpha1.VirtualIP, backend v1alpha1.BackendSpec) error {
 	key := v.vipKey(vip)
 	entry, ok := v.vips[key]
 	if !ok {
@@ -614,9 +772,14 @@ func (v *VPP) AddBackend(ctx context.Context, vip *v1alpha1.VirtualIP, backend v
 }
 
 func (v *VPP) RemoveBackend(ctx context.Context, vip *v1alpha1.VirtualIP, backend v1alpha1.BackendSpec) error {
-	v.mu.Lock()
-	defer v.mu.Unlock()
+	return v.retryOnReconnect(func() error {
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		return v.removeBackendPublicLocked(ctx, vip, backend)
+	})
+}
 
+func (v *VPP) removeBackendPublicLocked(ctx context.Context, vip *v1alpha1.VirtualIP, backend v1alpha1.BackendSpec) error {
 	key := v.vipKey(vip)
 	entry, ok := v.vips[key]
 	if !ok {
@@ -681,8 +844,19 @@ func (v *VPP) lookupVIPLocked(ctx context.Context, vip *v1alpha1.VirtualIP) (*lb
 	}
 	port := uint16(vip.Spec.Port)
 
-	stream, err := lb.NewServiceClient(v.conn).LbVipDump(ctx, &lb.LbVipDump{})
+	if err := v.ensureConnectionLocked(ctx); err != nil {
+		return nil, false, err
+	}
+	callCtx, cancel := v.apiContext(ctx)
+	defer cancel()
+	stream, err := lb.NewServiceClient(v.conn).LbVipDump(callCtx, &lb.LbVipDump{})
 	if err != nil {
+		if isVPPConnectionError(err) {
+			if rerr := v.reconnectLocked(ctx); rerr != nil {
+				return nil, false, fmt.Errorf("LbVipDump failed (%v); reconnect failed: %w", err, rerr)
+			}
+			return nil, false, errVPPReconnected
+		}
 		return nil, false, fmt.Errorf("LbVipDump failed: %w", err)
 	}
 	defer func() { _ = stream.Close() }()
@@ -694,6 +868,15 @@ func (v *VPP) lookupVIPLocked(ctx context.Context, vip *v1alpha1.VirtualIP) (*lb
 			break
 		}
 		if err != nil {
+			if isVPPConnectionError(err) {
+				if rerr := v.reconnectLocked(ctx); rerr != nil {
+					return nil, false, fmt.Errorf("LbVipDump failed (%v); reconnect failed: %w", err, rerr)
+				}
+				return nil, false, errVPPReconnected
+			}
+			if errors.Is(err, context.DeadlineExceeded) {
+				return nil, false, fmt.Errorf("VPP API timeout after %s during LbVipDump: %w", v.config.APITimeout, err)
+			}
 			return nil, false, fmt.Errorf("LbVipDump failed: %w", err)
 		}
 		if lbVIPMatches(detail.Vip, pfx, protocol, port) {
@@ -729,8 +912,19 @@ func (v *VPP) dumpBackendsLocked(ctx context.Context, vip *v1alpha1.VirtualIP, d
 	// Dump all application servers and filter locally. VPP's lb_as_dump filter
 	// expects raw ip46 layout (IPv4 in the last 4 bytes) and host-order port,
 	// unlike the address/port encoding used by the add APIs.
-	stream, err := lb.NewServiceClient(v.conn).LbAsDump(ctx, &lb.LbAsDump{})
+	if err := v.ensureConnectionLocked(ctx); err != nil {
+		return nil, err
+	}
+	callCtx, cancel := v.apiContext(ctx)
+	defer cancel()
+	stream, err := lb.NewServiceClient(v.conn).LbAsDump(callCtx, &lb.LbAsDump{})
 	if err != nil {
+		if isVPPConnectionError(err) {
+			if rerr := v.reconnectLocked(ctx); rerr != nil {
+				return nil, fmt.Errorf("LbAsDump failed (%v); reconnect failed: %w", err, rerr)
+			}
+			return nil, errVPPReconnected
+		}
 		return nil, fmt.Errorf("LbAsDump failed: %w", err)
 	}
 	defer func() { _ = stream.Close() }()
@@ -741,6 +935,15 @@ func (v *VPP) dumpBackendsLocked(ctx context.Context, vip *v1alpha1.VirtualIP, d
 			break
 		}
 		if err != nil {
+			if isVPPConnectionError(err) {
+				if rerr := v.reconnectLocked(ctx); rerr != nil {
+					return nil, fmt.Errorf("LbAsDump failed (%v); reconnect failed: %w", err, rerr)
+				}
+				return nil, errVPPReconnected
+			}
+			if errors.Is(err, context.DeadlineExceeded) {
+				return nil, fmt.Errorf("VPP API timeout after %s during LbAsDump: %w", v.config.APITimeout, err)
+			}
 			return nil, fmt.Errorf("LbAsDump failed: %w", err)
 		}
 		if !lbVIPMatches(detail.Vip, pfx, protocol, port) {
@@ -859,7 +1062,10 @@ func (v *VPP) addVIPLocked(ctx context.Context, vip *v1alpha1.VirtualIP) error {
 	}
 
 	reply := &lb.LbAddDelVipReply{}
-	if err := v.conn.Invoke(ctx, req, reply); err != nil {
+	if err := v.invokeLocked(ctx, req, reply); err != nil {
+		if errors.Is(err, errVPPReconnected) {
+			return err
+		}
 		return fmt.Errorf("LbAddDelVip failed: %w", err)
 	}
 	if reply.Retval != 0 {
@@ -910,7 +1116,10 @@ func (v *VPP) deleteVIPLocked(ctx context.Context, vip *v1alpha1.VirtualIP) erro
 	}
 
 	reply := &lb.LbAddDelVipReply{}
-	if err := v.conn.Invoke(ctx, req, reply); err != nil {
+	if err := v.invokeLocked(ctx, req, reply); err != nil {
+		if errors.Is(err, errVPPReconnected) {
+			return err
+		}
 		return fmt.Errorf("LbAddDelVip (delete) failed: %w", err)
 	}
 	if reply.Retval != 0 && reply.Retval != -6 {
@@ -944,7 +1153,10 @@ func (v *VPP) addBackendLocked(ctx context.Context, vip *v1alpha1.VirtualIP, be 
 	}
 
 	reply := &lb.LbAddDelAsReply{}
-	if err := v.conn.Invoke(ctx, req, reply); err != nil {
+	if err := v.invokeLocked(ctx, req, reply); err != nil {
+		if errors.Is(err, errVPPReconnected) {
+			return err
+		}
 		return fmt.Errorf("LbAddDelAs failed: %w", err)
 	}
 	if reply.Retval != 0 {
@@ -977,7 +1189,10 @@ func (v *VPP) removeBackendLocked(ctx context.Context, vip *v1alpha1.VirtualIP, 
 	}
 
 	reply := &lb.LbAddDelAsReply{}
-	if err := v.conn.Invoke(ctx, req, reply); err != nil {
+	if err := v.invokeLocked(ctx, req, reply); err != nil {
+		if errors.Is(err, errVPPReconnected) {
+			return err
+		}
 		return fmt.Errorf("LbAddDelAs (delete) failed: %w", err)
 	}
 	if reply.Retval != 0 && reply.Retval != -6 {

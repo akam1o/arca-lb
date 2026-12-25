@@ -305,10 +305,10 @@ make clean         # Remove build artifacts
 
 ### Version tags
 
-Pushing a `v*` tag triggers `.github/workflows/release.yml`, which creates the
-GitHub Release with generated release notes. The `release: published` event then
-runs `.github/workflows/build.yml` to build/push the Operator and Agent images,
-attach binary/image archives, and run the container vulnerability scan.
+Pushing a `v*` tag triggers `.github/workflows/release.yml` to create the GitHub
+Release with generated release notes. The same tag push also runs
+`.github/workflows/build.yml`, which tests, scans, builds/pushes the Operator and
+Agent images, and attaches binary/image archives to the release.
 
 ```bash
 git tag -a v0.8.0 -m "Release v0.8.0"

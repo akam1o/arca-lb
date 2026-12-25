@@ -305,9 +305,9 @@ make clean         # ビルド成果物を削除
 ### バージョンタグ
 
 `v*` タグを push すると `.github/workflows/release.yml` が GitHub Release を
-リリースノート付きで自動作成します。その後 `release: published` イベントで
-`.github/workflows/build.yml` が実行され、Operator/Agent イメージのビルド・
-push、バイナリ/イメージアーカイブの添付、コンテナ脆弱性スキャンを行います。
+リリースノート付きで自動作成します。同じタグ push で
+`.github/workflows/build.yml` も実行され、テスト・スキャン・Operator/Agent
+イメージのビルドと push、バイナリ/イメージアーカイブのリリース添付を行います。
 
 ```bash
 git tag -a v0.8.0 -m "Release v0.8.0"

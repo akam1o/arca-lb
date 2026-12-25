@@ -3,6 +3,7 @@ name: Build and Test
 on:
   push:
     branches: [ main, develop ]
+    tags: [ 'v*' ]
   pull_request:
     branches: [ main, develop ]
   release:
@@ -205,15 +206,18 @@ jobs:
       - name: Scan images with Trivy
         run: |
           set -euo pipefail
-          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
-            aquasec/trivy:latest image \
-            --exit-code 1 --ignore-unfixed --severity CRITICAL,HIGH \
-            arcalb-operator:scan arcalb-agent:scan
+          for image in arcalb-operator:scan arcalb-agent:scan; do
+            echo "==> scanning $image"
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+              aquasec/trivy:latest image \
+              --exit-code 1 --ignore-unfixed --severity CRITICAL,HIGH \
+              "$image"
+          done
 
   docker:
     name: Build Docker Images
     runs-on: ubuntu-latest
-    if: github.event_name == 'release'
+    if: github.event_name == 'release' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
     needs: [lint, test, kubernetes-codegen, vulncheck, octavia-driver-test, build, proto, container-scan]
     permissions:
       contents: write
@@ -358,7 +362,7 @@ jobs:
       - name: Package image archives
         run: |
           set -euo pipefail
-          VERSION="${{ github.event.release.tag_name }}"
+          VERSION="${{ github.event.release.tag_name || github.ref_name }}"
           mkdir -p dist/out
 
           OPERATOR_ARCHIVE="arca-lb-operator-${VERSION}-linux-amd64-image.tar.gz"
@@ -382,7 +386,7 @@ jobs:
   release-artifacts:
     name: Attach Binaries to Release
     runs-on: ubuntu-latest
-    if: github.event_name == 'release'
+    if: github.event_name == 'release' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
     needs: [lint, test, kubernetes-codegen, vulncheck, octavia-driver-test, build, proto, container-scan]
     permissions:
       contents: write
@@ -396,7 +400,7 @@ jobs:
       - name: Package binaries
         run: |
           set -euo pipefail
-          VERSION="${{ github.event.release.tag_name }}"
+          VERSION="${{ github.event.release.tag_name || github.ref_name }}"
           PLATFORM="linux-amd64"
           ARCHIVE="arcalb-${VERSION}-${PLATFORM}.tar.gz"
           tar -C dist/bin -czf "dist/${ARCHIVE}" .

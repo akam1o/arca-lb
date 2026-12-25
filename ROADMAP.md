@@ -68,8 +68,8 @@ Observe established TCP connections and new connections separately. Record traff
 
 - [x] Test identical configuration reapplication, backend additions and removals, and VIP attribute changes separately. Document when VIP recreation is necessary. Documented in [High Availability and Recovery Verification](docs/ha-recovery.md).
 - [x] Measure how connection draining and rolling upgrades affect established connections. Documented in [High Availability and Recovery Verification](docs/ha-recovery.md).
-- [ ] Measure route advertisement and withdrawal frequency when health check results fluctuate rapidly. (Not yet measured; rise/fall counters and probe interval control transitions.)
-- [ ] Simulate process termination, network partitions, VPP API timeouts, and disk exhaustion. (Process termination and VPP API timeout are automated in `test/e2e/proxmox/failure-tests.sh`; network partition and disk exhaustion procedures and limitations are documented in [High Availability and Recovery Verification](docs/ha-recovery.md).)
+- [x] Measure route advertisement and withdrawal frequency when health check results fluctuate rapidly. Measured in `test/e2e/proxmox/failure-tests.sh` (test 9): 4 withdrawals and 4 re-advertisements over 4 cycles / 43-44s with 2s probes and rise/fall 1; documented in [High Availability and Recovery Verification](docs/ha-recovery.md).
+- [x] Simulate process termination, network partitions, VPP API timeouts, and disk exhaustion. Process termination, data-plane-only network partition, and VPP API timeout are automated in `test/e2e/proxmox/failure-tests.sh`; local DB corruption and disk exhaustion are automated in `test/e2e/proxmox/chaos-tests.sh`; results and limitations are documented in [High Availability and Recovery Verification](docs/ha-recovery.md).
 
 **Exit criteria:** Automate the main failure tests and publish thresholds, measurements, known limitations, and conditions requiring manual recovery for each scenario. Current status and measurements: [High Availability and Recovery Verification](docs/ha-recovery.md).
 

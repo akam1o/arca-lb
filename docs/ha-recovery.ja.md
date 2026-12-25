@@ -27,13 +27,13 @@
 | シナリオ | 期待動作 | 実測結果 | 手動操作 |
 | --- | --- | --- | --- |
 | Agent 再起動（強制 Pod 削除含む） | 既存通信を維持し、再起動後に設定を再同期 | VIP 経由の keep-alive HTTP 接続が `kubectl delete pod --grace-period=0 --force` 後も継続。新 Agent が retained VPP VIP/backend を adopt し、約 1-2 秒で reconcile 完了 | 不要 |
-| Operator 停止・Kubernetes API 切断 | 最後の正常設定で通信継続、復旧後に変更反映 | ラボ自動テスト対象外。Agent は VPP 状態とキャッシュ済み設定を保持し、informer 再接続後に再同期。Operator の status 集約は復旧まで古い可能性あり | 不要。API/Operator の疎通確認 |
+| Operator 停止・Kubernetes API 切断 | 最後の正常設定で通信継続、復旧後に変更反映 | Operator 停止は `chaos-tests.sh`（テスト 3）で自動化: Operator を 0 にしても VIP 通信は継続し、VIP 更新も Agent 経由で反映、2 に戻すと status 集約（`observedGeneration`）が約 14 秒で追いつきました。Kubernetes API 切断は未自動化: Agent は VPP 状態とキャッシュ済み設定を保持し、informer 再接続後に再同期。status 集約は復旧まで古い可能性あり | 不要。API/Operator の疎通確認 |
 | VPP 再起動 | VIP/backend 設定を自動復元 | 次の reconcile で Agent が再接続し、VPP キャッシュを破棄して全 VirtualIP を再同期。通信復旧は計測で 11 秒・23 秒・24 秒。ラボでは `arcalb-vpp-config.timer` が host-interface と `lb conf` を約 5 秒で復元。既存 TCP 接続は VPP 状態消失のため切断 | 本番は VPP startup config 等で永続化していれば不要。ラボは timer 使用 |
 | FRR 再起動 | 広報条件を満たす経路を再広報 | safety-net reconcile が static route と BGP path を再広報。計測 21 秒〜58 秒（reconcile の位相に依存。最新実行は 28 秒） | 不要 |
 | Backend 部分障害 | 正常 backend に新規接続を振り分け | backend 削除で VIP は再作成されず、新規接続は正常 backend のみ使用。削除 backend への既存 keep-alive 接続は VPP フローエントリにより閉じるまで転送継続を確認 | 不要 |
 | Backend 全障害・復旧 | ポリシーに従い経路を撤回・再広報 | ヘルスチェック失敗後、クライアント BGP 経路を約 3-8 秒で撤回。VIP は `Serving=False` / `RouteAdvertised=False`、通信失敗。復旧後は約 4-5 秒で BGP 再広報と通信回復 | 不要 |
 | LB ノード障害 | ECMP 収束、残存ノードで新規接続受付 | LB1 の FRR+VPP 停止で BGP path は即時撤回。クライアント経路収束後 LB2 が即時応答。LB1 は約 46-50 秒（最近の実行では 44-48 秒）で復旧（VPP timer + Agent 再接続 + 経路再広報）し、両ノード ECMP に復帰。LB1 上の既存接続は切断 | 上流 BGP/ECMP の収束が必要。v0.9.0 は BFD 未対応 |
-| ローカル DB 破損 | Kubernetes 設定から安全に復旧 | 手順: Agent 停止 → ノードの `/var/lib/arca-lb/agent.db` 削除 → Agent 再起動。Kubernetes からローカル状態を再構築し VPP を再同期。自動化は未実施 | DB 削除と Agent 再起動 |
+| ローカル DB 破損 | Kubernetes 設定から安全に復旧 | `test/e2e/proxmox/chaos-tests.sh` で自動化: LB1 の Agent runtime 停止 → `/var/lib/arca-lb/agent.db` 削除 → 再起動。Kubernetes/VPP からローカル状態を再構築し、通信・経路が約 10-15 秒で復旧 | DB 削除と Agent 再起動（ラボでは自動化） |
 
 ## VIP 再作成の条件
 
@@ -77,18 +77,25 @@ Reconciler は適用済み VIP の identity と forwarding 属性を比較しま
   次の reconcile で再試行します（上限は `agent.reconcileInterval`）。
 - **プロセス終了**: Agent Pod の強制削除（`--grace-period=0 --force`）を確認。
   既存接続は維持され、新 Agent が retained VPP 状態から復旧しました。
-- **ネットワーク分断**: 自動化未実施。ラボは管理/BGP ネットワークとデータプレーンを
-  分離しているため、データプレーンだけの分断では BGP セッションが落ちず、ノード障害を
-  BGP が検知するまで（または手動で除外するまで）経路は撤回されません（v0.9.0 は
-  BFD 未対応、BFD は v1.x 候補）。分断ノード経由の既存・新規接続は上流収束/手動
-  除外まで失敗します。
-- **ディスク枯渇**: 自動化未実施。想定動作: VPP/Kubernetes reconcile は継続しますが、
-  bbolt への書き込み（health state、pending/last applied config）が失敗しログ出力。
-  ローカル状態復元は劣化します。空き容量を確保して Agent を再起動してください。
-  Kubernetes が source of truth です。
-- **ヘルスチェックの flapping**: 経路の広報/撤回は health state の遷移
-  （`riseCount`/`fallCount` と probe 間隔）に従います。カウンタ以外の経路 damping は
-  ありません。今回のラボでは未計測です。BGP 安定性に応じて `intervalSeconds`、
+- **ネットワーク分断**: `failure-tests.sh`（テスト 10）で自動化。クライアントの
+  データインターフェースに LB1 の VPP MAC 宛てを落とす `tc flower` フィルタを入れ、
+  BGP/管理系はそのままにしました。LB1 経由の通信は失敗、クライアントの BGP path
+  via LB1 は広報されたまま（v0.9.0 は BFD 未対応、BFD は v1.x 候補）、LB2 は通信を
+  継続、フィルタ解除で LB1 通信が復旧しました。データプレーンのみの分断では上流
+  BGP/ECMP の収束または手動除外が必要です。
+- **ディスク枯渇**: `test/e2e/proxmox/chaos-tests.sh` で自動化。LB1 の
+  `/var/lib/arca-lb` に 256 KiB の tmpfs をマウントし Agent 起動前に満杯にしました。
+  Agent は `failed to open local store` をログ出力して Ready になれませんでしたが、
+  LB1 経由の VPP 通信は継続しました。空き容量を確保すると Agent は約 16-17 秒で Ready（全体 24-25 秒）に復旧しました。稼働中のディスク満杯は bbolt の永続化
+  （health state、pending/last-applied config）失敗とログ出力が想定されますが、
+  bbolt は事前確保済みページ内には書き込めるため、稼働中の書き込み失敗経路は別途
+  計測していません。空き容量を確保して Agent を再起動してください。Kubernetes が
+  source of truth です。
+- **ヘルスチェックの flapping**: `failure-tests.sh`（テスト 9）で自動化。両 backend の
+  `/tmp/arcalb-unhealthy` を約 43-44 秒間で 4 サイクル切り替え（2 秒 probe、
+  `riseCount`/`fallCount` 1）しました。FRR 経路の遷移ログは **4 回の撤回と 4 回の
+  再広報**（初期 up 状態を除く）で、各 health state 遷移が 1 回の撤回/広報に対応し、
+  追加の damping はありませんでした。BGP 安定性に応じて `intervalSeconds`、
   `riseCount`、`fallCount` を調整してください。
 
 ## しきい値と設定指針

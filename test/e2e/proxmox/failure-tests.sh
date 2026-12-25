@@ -217,6 +217,10 @@ restore_all() {
   done
   run_lb "$LB1" "sudo pkill -CONT -f '/usr/bin/vpp -c' >/dev/null 2>&1 || true; sudo systemctl start vpp frr" >/dev/null 2>&1
   run_lb "$LB2" "sudo pkill -CONT -f '/usr/bin/vpp -c' >/dev/null 2>&1 || true; sudo systemctl start vpp frr" >/dev/null 2>&1
+  for host in "$BE1" "$BE2"; do
+    run_backend "$host" "sudo rm -f /tmp/arcalb-unhealthy" >/dev/null 2>&1
+  done
+  run_client "sudo tc qdisc del dev ens19 root >/dev/null 2>&1 || true" >/dev/null 2>&1
   apply_vip_manifest 80 "$(both_backends_yaml)" >/dev/null 2>&1
   set_client_ecmp >/dev/null 2>&1
   rm -f /tmp/arcalb-conn-probe.out
@@ -441,5 +445,90 @@ fi
 timeout_elapsed=$(( $(date +%s) - start ))
 echo "    PASS: VPP API timeout observed and recovered in ${timeout_elapsed}s"
 set_client_ecmp
+
+echo "==> 9. rapid health-check flapping: measure route advertisement/withdrawal transitions"
+for host in "$BE1" "$BE2"; do
+  run_backend "$host" "sudo rm -f /tmp/arcalb-unhealthy"
+done
+# Use 2s probes with rise/fall 1 to make transitions quick and deterministic.
+kubectl patch virtualip "$VIP_NAME" --type=json -p='[
+  {"op":"replace","path":"/spec/healthCheck/riseCount","value":1},
+  {"op":"replace","path":"/spec/healthCheck/fallCount","value":1}
+]' >/dev/null
+wait_vip_healthy "" 2
+wait_until "VIP route present before flapping test" 30 route_present_lb1
+run_lb "$LB1" "bash -s" -- "$VIP_ADDRESS" <<'EOF' >/tmp/arcalb-flap-routes.out 2>&1 &
+set -e
+VIP=$1
+prev=""
+end=$((SECONDS + 44))
+while [ "$SECONDS" -lt "$end" ]; do
+  if sudo vtysh -c "show ip route" 2>/dev/null | grep -q "${VIP}/32"; then
+    cur=up
+  else
+    cur=down
+  fi
+  if [ "$cur" != "$prev" ]; then
+    echo "$(date -u +%H:%M:%S.%N) $cur"
+    prev="$cur"
+  fi
+  sleep 0.5
+done
+EOF
+watcher_pid=$!
+sleep 1
+flap_start=$(date +%s)
+for _ in $(seq 1 4); do
+  for host in "$BE1" "$BE2"; do
+    run_backend "$host" "sudo touch /tmp/arcalb-unhealthy"
+  done
+  sleep 5
+  for host in "$BE1" "$BE2"; do
+    run_backend "$host" "sudo rm -f /tmp/arcalb-unhealthy"
+  done
+  sleep 5
+done
+wait "$watcher_pid" || true
+flap_elapsed=$(( $(date +%s) - flap_start ))
+# Copy the transition log back from LB1.
+scp "${SSH_OPTS[@]}" "${SSH_USER}@${LB1}:/tmp/arcalb-flap-routes.out" /tmp/arcalb-flap-routes.out >/dev/null 2>&1 || true
+down_count="$(grep -c ' down$' /tmp/arcalb-flap-routes.out || true)"
+up_count="$(grep -c ' up$' /tmp/arcalb-flap-routes.out || true)"
+echo "    observed ${down_count} withdrawals and ${up_count} advertisements in ${flap_elapsed}s"
+if [ "$down_count" -lt 4 ] || [ "$up_count" -lt 4 ]; then
+  echo "error: expected at least 4 route withdrawals and advertisements; transitions:" >&2
+  cat /tmp/arcalb-flap-routes.out >&2
+  exit 1
+fi
+echo "    PASS: each health state transition produced one route withdrawal/advertisement (no damping)"
+apply_vip_manifest 80 "$(both_backends_yaml)"
+wait_vip_healthy "" 2
+wait_until "route restored after flapping test" 30 route_present_lb1
+
+echo "==> 10. data-plane-only partition: BGP stays up; traffic needs manual convergence"
+set_client_via_lb1
+wait_until "baseline traffic through LB1" 15 run_client "curl -sf --max-time 2 http://${VIP_ADDRESS}/ >/dev/null"
+lb1_vpp_mac="$(run_lb "$LB1" "sudo vppctl show hardware-interfaces host-ens19 | awk '/Ethernet address/{print \$3}'")"
+if [ -z "$lb1_vpp_mac" ]; then
+  echo "error: could not determine LB1 VPP host-interface MAC" >&2
+  exit 1
+fi
+run_client "sudo tc qdisc add dev ens19 root handle 1: prio >/dev/null 2>&1 || true; sudo tc filter add dev ens19 protocol ip parent 1:0 flower dst_mac ${lb1_vpp_mac} action drop"
+if curl_vip 80 >/dev/null 2>&1; then
+  echo "error: traffic through partitioned LB1 still works" >&2
+  exit 1
+fi
+if ! bgp_has_lb1_path; then
+  echo "error: expected BGP path via LB1 to remain up during data-plane-only partition (no BFD)" >&2
+  exit 1
+fi
+echo "    PASS: data-plane traffic through LB1 failed while BGP path via LB1 remained advertised"
+set_client_via_lb2
+wait_until "traffic served by LB2 during LB1 data-plane partition" 15 run_client "curl -sf --max-time 2 http://${VIP_ADDRESS}/ >/dev/null"
+run_client "sudo tc qdisc del dev ens19 root >/dev/null 2>&1 || true"
+set_client_via_lb1
+wait_until "traffic restored via LB1 after partition cleared" 30 run_client "curl -sf --max-time 2 http://${VIP_ADDRESS}/ >/dev/null"
+set_client_ecmp
+echo "    PASS: partition cleared and traffic restored (manual convergence required; BFD not available in v0.9.0)"
 
 echo "all Proxmox failure tests passed"

@@ -28,13 +28,13 @@ observed by `failure-tests.sh` or the manual chaos checks below.
 | Scenario | Expected behavior | Observed result | Manual action |
 | --- | --- | --- | --- |
 | Agent restart (including abrupt pod deletion) | Existing traffic continues; Agent resynchronizes after restart | Existing HTTP keep-alive connection through the VIP survived `kubectl delete pod --grace-period=0 --force`; new Agent adopted the retained VPP VIP and backends and reconciled within ~1-2s | None |
-| Operator outage / Kubernetes API disconnection | Traffic continues with last known good configuration; pending changes apply after recovery | Not automated in the lab script. Agents keep VPP state and cached desired config; resync occurs on reconnect via the K8s informer. Operator status aggregation may be stale until recovery. | None; verify API connectivity and Operator health |
+| Operator outage / Kubernetes API disconnection | Traffic continues with last known good configuration; pending changes apply after recovery | Operator outage automated in `chaos-tests.sh` (test 3): scaling Operator to 0 kept VIP traffic working, VIP updates still applied via Agents, and scaling back to 2 restored status aggregation (`observedGeneration` caught up) in ~14s. Kubernetes API disconnection is not automated: Agents keep VPP state and cached desired config and resync on informer reconnect; status aggregation is stale until recovery. | None; verify API connectivity and Operator health |
 | VPP restart | VIP and backend configuration restored automatically | Agent reconnects on the next reconcile, clears cached VPP state, and triggers full VirtualIP resync. Measured traffic recovery: 11s, 23s, and 24s across runs. `arcalb-vpp-config.timer` restores the lab host-interface and `lb conf` within ~5s. Existing TCP connections reset because VPP state is lost. | None in production when VPP startup config persists; lab uses the timer |
 | FRR restart | Eligible routes are advertised again | Agent safety-net reconcile re-announces the static VIP route and BGP path; measured 21s-58s depending on reconcile phase (28s in the latest run) | None |
 | Partial backend failure | New connections go to healthy backends | Removing a backend from the VIP does not recreate the VIP; new connections use only healthy backends. Existing keep-alive connections to the removed backend continued to be forwarded until closed (VPP flow entry retained). | None |
 | All backends fail and recover | Routes withdrawn and re-advertised according to policy | Client BGP route withdrawn in ~3-8s after health checks failed; VIP `Serving=False` and `RouteAdvertised=False`; traffic failed. Recovery re-advertised BGP route and traffic within ~4-5s. | None |
 | LB node failure | ECMP converges and surviving nodes accept new connections | Stopping FRR+VPP on LB1 withdrew its BGP path immediately; LB2 served traffic immediately after client route convergence. LB1 recovered in ~46-50s (44-48s in recent runs; VPP timer + Agent reconnect + route re-advertise) and ECMP resumed on both nodes. Existing connections on failed LB1 reset. | Upstream BGP/ECMP must converge; no BFD in v0.9.0 |
-| Local database corruption | State can be safely restored from Kubernetes | Manual procedure: stop the Agent, remove `/var/lib/arca-lb/agent.db` on that node, restart the Agent. It rebuilds local state from Kubernetes and VPP is resynchronized. Not automated. | Remove corrupted DB and restart Agent |
+| Local database corruption | State can be safely restored from Kubernetes | Automated in `test/e2e/proxmox/chaos-tests.sh`: stop LB1 Agent runtime, delete `/var/lib/arca-lb/agent.db`, restart. Agent rebuilt local state from Kubernetes/VPP and traffic/route recovered in ~10-15s. | Remove corrupted DB and restart Agent (automated in lab) |
 
 ## VIP recreation rules
 
@@ -87,21 +87,29 @@ callers should plan for connection reset.
 - **Process termination**: abrupt Agent pod deletion (`--grace-period=0
   --force`) was tested; existing connections survived and the new Agent
   recovered from retained VPP state.
-- **Network partition**: not automated. The lab separates management/BGP and
-  data-plane networks; a data-plane-only partition does not bring down the BGP
-  session, so routes are not withdrawn until BGP detects a node failure or an
-  operator removes the node (no BFD in v0.9.0; BFD is a v1.x candidate).
-  Expected impact: existing connections through the partitioned node fail and
-  new connections hashed to it fail until upstream convergence/manual removal.
-- **Disk exhaustion**: not automated. Expected behavior: VPP/Kubernetes
-  reconciliation continues, but bbolt writes (health state, pending/last
-  applied config) fail and are logged; local state restoration is degraded.
-  Free disk space on the node and restart the Agent; Kubernetes remains the
-  source of truth.
-- **Health check flapping**: route advertisement/withdrawal follows health state
-  transitions (`riseCount`/`fallCount` and probe interval). There is no extra
-  route damping beyond those counters; not yet measured in this run. Tune
-  `intervalSeconds`, `riseCount`, and `fallCount` for the desired BGP stability.
+- **Network partition**: automated in `failure-tests.sh` (test 10) by dropping
+  client-to-LB1 VIP traffic with a `tc flower` filter matching LB1's VPP MAC on
+  the client data interface while leaving BGP/management up. Traffic through
+  LB1 failed, the client BGP path via LB1 remained advertised (no BFD in
+  v0.9.0; BFD is a v1.x candidate), LB2 kept serving, and clearing the filter
+  restored LB1 traffic. Upstream BGP/ECMP convergence or manual removal is
+  required for a data-plane-only partition.
+- **Disk exhaustion**: automated in `test/e2e/proxmox/chaos-tests.sh` using a
+  256 KiB tmpfs filled before Agent startup on LB1. The Agent logged `failed to
+  open local store` and could not become Ready, while VPP traffic through LB1
+  continued. After freeing space the Agent became Ready in ~16-17s (24-25s total).
+  A full filesystem during runtime is expected to fail bbolt persistence
+  (health state, pending/last-applied config) and be logged; that running-write
+  path was not separately measured because bbolt can keep writing within
+  preallocated pages. Free disk space and restart the Agent; Kubernetes remains
+  the source of truth.
+- **Health check flapping**: automated in `failure-tests.sh` (test 9) by
+  toggling `/tmp/arcalb-unhealthy` on both backends for 4 cycles over ~43-44s with
+  2s probes and `riseCount`/`fallCount` 1. The FRR route transition log showed
+  **4 withdrawals and 4 re-advertisements** (plus the initial up state): each
+  health state transition produced one route withdrawal/advertisement with no
+  extra damping. Tune `intervalSeconds`, `riseCount`, and `fallCount` for the
+  desired BGP stability.
 
 ## Thresholds and configuration guidance
 

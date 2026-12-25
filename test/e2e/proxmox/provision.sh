@@ -260,15 +260,20 @@ for pair in "lb01 10.80.0.21" "lb02 10.80.0.22"; do
 done
 mkdir -p /opt/arcalb-lab
 cat >/opt/arcalb-lab/backend.py <<'PY'
-import http.server, socket, sys, threading
+import http.server, os, socket, sys, threading
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def do_GET(self):
+        status = 200
         if self.path.startswith('/healthz'):
-            body = b'ok\n'
+            if os.path.exists('/tmp/arcalb-unhealthy'):
+                status = 503
+                body = b'unhealthy\n'
+            else:
+                body = b'ok\n'
         else:
             body = (socket.gethostname() + '\n').encode()
-        self.send_response(200)
+        self.send_response(status)
         self.send_header('Content-Type', 'text/plain')
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()

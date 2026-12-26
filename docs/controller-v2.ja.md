@@ -31,9 +31,23 @@ Operator / 管理クライアント ── mTLS ManagementService ──┐
 - `Commit` は変更と次のリビジョンを 1 つの etcd トランザクションで書き込みます。同一内容の書き込みは no-op でリビジョンを進めません。
 - 設定変更（target、LB cluster、VirtualIP）はリビジョンを進めて watcher に通知します。Agent 登録・レポート更新は設定リビジョンを進めません。
 - `ImportSnapshot` は所有元のスナップショットを原子的にインポートします。別所有元のリソースは上書き・削除せず、繰り返しインポートしてもリビジョンは増えません。
+- `Commit` は `ExpectedRevision` による compare-and-swap と `IdempotencyKey` による冪等性に対応します。同じキーと同じ変更の再送は元のリビジョンを `Idempotent=true` で返し、同じキーで異なる変更は `ErrConflict` で失敗します。不正なバッチは変更を適用する前に拒否します。
+- 設定リビジョンごとに `ChangeRecord` を履歴に保存します。`ListChanges` はページ分割されたリビジョン順の履歴を返し、`ChangesSince` は全ページを取得します。`PruneChanges` は古い履歴を削除し、削除済み範囲の要求は `ErrHistoryLost` を返すため、呼び出し側は全量スナップショットで再構築できます。
 - etcd の既定プレフィックスは `/arca-lb/controller/v1` で、旧 v1 の `/arca-lb` レイアウトとは分離しています。
 
 テスト用に同じ API を実装したインメモリバックエンド（`internal/controller/store/memory`）があります。
+
+## PostgreSQL・MySQL（v0.17.0）
+
+`internal/controller/store/sqlstore` は database/sql を通じて MySQL と PostgreSQL で同じ Store 契約を実装し、`internal/controller/store/sqlstore/migrations/` に方言別の埋め込みマイグレーションを持ちます。
+
+- 設定行、リビジョン行、変更履歴行、冪等性行、Agent/状態行を 1 つの SQL トランザクションで確定します。失敗や CAS 競合は全変更をロールバックするため、失敗した変更はリビジョンを進めず Agent にも届きません。
+- リビジョン行の `SELECT ... FOR UPDATE` で同時書き込みを直列化し、競合する compare-and-swap の片方だけが成功します。
+- スキーママイグレーションは `schema_migrations` に記録され、冪等です。再実行しても設定・リビジョン・履歴を保持します。
+- Watch はリビジョン順の履歴をポーリングして全リビジョンを通知します。watcher が遅れている間に履歴が削除された場合は `ErrHistoryLost` を通知し、Controller は全量スナップショットを送って復旧します。
+- `storage.type` は `etcd`、`mysql`、`postgres` を受け付け、SQL バックエンドは構造化接続設定または明示 `dsn`、パスワードファイル、接続プール、`watchPollInterval` に対応します。
+
+`internal/controller/store/testsuite` の共通適合テストを memory、etcd、MySQL、PostgreSQL で実行します。冪等インポート/所有元保持、CAS 競合、失敗バッチの原子性、冪等再送/キー再利用拒否、履歴ページ分割とリビジョン順通知、履歴欠落検知と全量フォールバック、冪等なスキーママイグレーションを検証します。実バックエンド統合テストは `-tags=integration` と `ETCD_ENDPOINTS`、`MYSQL_DSN`、`POSTGRES_DSN` で実行します。
 
 ## DeploymentTarget と AgentRegistration
 
@@ -93,10 +107,11 @@ protobuf 定義は `api/proto/controller/v1/controller.proto`、生成パッケ�
 | `grpc.certFile` / `grpc.keyFile` | Controller サーバ証明書・鍵 |
 | `grpc.clientCAFile` | Agent/Operator クライアント証明書を検証する CA |
 | `grpc.managementIdentities` | `ManagementService` を呼べる mTLS 識別子 |
-| `storage.type` | v0.16 では `etcd` |
+| `storage.type` | `etcd`、`mysql`、`postgres` |
 | `storage.etcd.endpoints` | 専用 arca-lb etcd エンドポイント |
 | `storage.etcd.keyPrefix` | 既定 `/arca-lb/controller/v1` |
 | `storage.etcd.tls` / 証明書 | etcd クライアント TLS |
+| `storage.mysql.*` / `storage.postgres.*` | SQL 接続設定または `dsn`、パスワードファイル、TLS/SSL、プール、`watchPollInterval` |
 
 起動：
 
@@ -114,7 +129,7 @@ protobuf 定義は `api/proto/controller/v1/controller.proto`、生成パッケ�
 - ノードなりすまし、別クラスタ向け ManagementService アクセス、他 Agent の status 書き込み拒否
 - Operator インポートで `targetRef` 未設定を設定済み Kubernetes target に割り当てつつ、`clusterRef`・所有元・active 状態を保持し、旧 VIP 用の暗黙 `default` クラスタも生成
 
-専用 etcd に対する実 etcd 統合テストは次のように実行します：
+専用 etcd、MySQL、PostgreSQL に対する実バックエンド統合テストは次のように実行します：
 
 ```bash
 docker run -d --rm --name arcalb-etcd-test -p 23790:2379 \
@@ -122,13 +137,17 @@ docker run -d --rm --name arcalb-etcd-test -p 23790:2379 \
   --name test --advertise-client-urls http://0.0.0.0:2379 \
   --listen-client-urls http://0.0.0.0:2379
 ETCD_ENDPOINTS=http://127.0.0.1:23790 \
+MYSQL_DSN='root:root@tcp(127.0.0.1:13306)/arcalb_test?parseTime=true' \
+POSTGRES_DSN='postgres://arcalb:arcalb@127.0.0.1:15432/arcalb_test?sslmode=disable' \
   go test -tags=integration -count=1 \
-  ./internal/controller/store/etcd/... ./internal/controller/v2/server/...
+  ./internal/controller/store/etcd/... ./internal/controller/store/mysql/... \
+  ./internal/controller/store/postgres/... ./internal/controller/v2/server/...
 ```
+
+同じ共通テスト（`internal/controller/store/testsuite`）を 3 つの実バックエンドすべてで実行し、競合する CAS の片方だけが成功すること、失敗バッチが適用されないこと、履歴のページ分割/順序、履歴欠落時の全量フォールバック、スキーママイグレーションの冪等性を確認します。MySQL/PostgreSQL の再接続テストでは設定と履歴が再接続後も保持されることも確認します。
 
 ## 制限事項
 
-- PostgreSQL/MySQL バックエンドは v0.17 で予定しています。
-- v0.16 では Agent は CRD watch とローカル bbolt store を引き続き使用します。v0.18 で Controller ストリームへ移行し、ローカル DB を廃止します。
+- Agent は引き続き CRD watch とローカル bbolt store を使用します。v0.18 で Controller ストリームへ移行し、ローカル DB を廃止します。
 - アクティブ・アクティブ Controller と差分同期は v0.19 で予定しています。
 - 専用 etcd のバックアップ・リストアと証明書ローテーション手順は v0.23 で拡充します。

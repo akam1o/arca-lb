@@ -4,9 +4,12 @@ package config
 import (
 	"bytes"
 	"fmt"
+	"net/url"
 	"os"
+	"strings"
 	"time"
 
+	mysqlcfg "github.com/go-sql-driver/mysql"
 	"gopkg.in/yaml.v3"
 )
 
@@ -28,8 +31,45 @@ type GRPCConfig struct {
 
 // StorageConfig selects the Controller storage backend.
 type StorageConfig struct {
-	Type string     `yaml:"type"`
-	Etcd EtcdConfig `yaml:"etcd"`
+	Type     string         `yaml:"type"`
+	Etcd     EtcdConfig     `yaml:"etcd"`
+	MySQL    MySQLConfig    `yaml:"mysql"`
+	Postgres PostgresConfig `yaml:"postgres"`
+}
+
+// MySQLConfig configures the Controller's MySQL backend.
+type MySQLConfig struct {
+	DSN               string        `yaml:"dsn"`
+	Host              string        `yaml:"host"`
+	Port              int           `yaml:"port"`
+	User              string        `yaml:"user"`
+	Password          string        `yaml:"password"`
+	PasswordFile      string        `yaml:"passwordFile"`
+	Database          string        `yaml:"database"`
+	TLSMode           string        `yaml:"tlsMode"`
+	MaxOpenConns      int           `yaml:"maxOpenConns"`
+	MaxIdleConns      int           `yaml:"maxIdleConns"`
+	ConnMaxLifetime   time.Duration `yaml:"connMaxLifetime"`
+	WatchPollInterval time.Duration `yaml:"watchPollInterval"`
+}
+
+// PostgresConfig configures the Controller's PostgreSQL backend.
+type PostgresConfig struct {
+	DSN               string        `yaml:"dsn"`
+	Host              string        `yaml:"host"`
+	Port              int           `yaml:"port"`
+	User              string        `yaml:"user"`
+	Password          string        `yaml:"password"`
+	PasswordFile      string        `yaml:"passwordFile"`
+	Database          string        `yaml:"database"`
+	SSLMode           string        `yaml:"sslMode"`
+	SSLRootCertFile   string        `yaml:"sslRootCertFile"`
+	SSLCertFile       string        `yaml:"sslCertFile"`
+	SSLKeyFile        string        `yaml:"sslKeyFile"`
+	MaxOpenConns      int           `yaml:"maxOpenConns"`
+	MaxIdleConns      int           `yaml:"maxIdleConns"`
+	ConnMaxLifetime   time.Duration `yaml:"connMaxLifetime"`
+	WatchPollInterval time.Duration `yaml:"watchPollInterval"`
 }
 
 // EtcdConfig configures the dedicated arca-lb etcd backend.
@@ -63,6 +103,9 @@ func LoadConfig(path string) (*Config, error) {
 		return nil, fmt.Errorf("failed to parse config: %w", err)
 	}
 	cfg.applyDefaults()
+	if err := cfg.loadSecrets(); err != nil {
+		return nil, fmt.Errorf("invalid configuration: %w", err)
+	}
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid configuration: %w", err)
 	}
@@ -85,12 +128,99 @@ func (c *Config) applyDefaults() {
 	if c.Storage.Etcd.RequestTimeout == 0 {
 		c.Storage.Etcd.RequestTimeout = 5 * time.Second
 	}
+	if c.Storage.MySQL.Port == 0 {
+		c.Storage.MySQL.Port = 3306
+	}
+	if c.Storage.MySQL.WatchPollInterval == 0 {
+		c.Storage.MySQL.WatchPollInterval = 100 * time.Millisecond
+	}
+	if c.Storage.Postgres.Port == 0 {
+		c.Storage.Postgres.Port = 5432
+	}
+	if c.Storage.Postgres.SSLMode == "" {
+		c.Storage.Postgres.SSLMode = "disable"
+	}
+	if c.Storage.Postgres.WatchPollInterval == 0 {
+		c.Storage.Postgres.WatchPollInterval = 100 * time.Millisecond
+	}
 	if c.Log.Level == "" {
 		c.Log.Level = "info"
 	}
 	if c.Log.Format == "" {
 		c.Log.Format = "json"
 	}
+}
+
+func (c *Config) loadSecrets() error {
+	password, err := loadSecretValue("storage.mysql.password", c.Storage.MySQL.Password, c.Storage.MySQL.PasswordFile)
+	if err != nil {
+		return err
+	}
+	c.Storage.MySQL.Password = password
+	password, err = loadSecretValue("storage.postgres.password", c.Storage.Postgres.Password, c.Storage.Postgres.PasswordFile)
+	if err != nil {
+		return err
+	}
+	c.Storage.Postgres.Password = password
+	return nil
+}
+
+func loadSecretValue(field, value, filePath string) (string, error) {
+	if value != "" && filePath != "" {
+		return "", fmt.Errorf("%s and %sFile must not both be set", field, field)
+	}
+	if filePath == "" {
+		return value, nil
+	}
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		return "", fmt.Errorf("failed to read %sFile: %w", field, err)
+	}
+	return strings.TrimRight(string(data), "\r\n"), nil
+}
+
+// MySQLDSN returns the explicit DSN or builds one from structured fields.
+func (c MySQLConfig) DSNString() string {
+	if c.DSN != "" {
+		return c.DSN
+	}
+	cfg := mysqlcfg.NewConfig()
+	cfg.User = c.User
+	cfg.Passwd = c.Password
+	cfg.Net = "tcp"
+	cfg.Addr = fmt.Sprintf("%s:%d", c.Host, c.Port)
+	cfg.DBName = c.Database
+	cfg.ParseTime = true
+	if c.TLSMode != "" {
+		cfg.TLSConfig = c.TLSMode
+	}
+	return cfg.FormatDSN()
+}
+
+// PostgresDSNString returns the explicit DSN or builds one from structured fields.
+func (c PostgresConfig) DSNString() string {
+	if c.DSN != "" {
+		return c.DSN
+	}
+	u := &url.URL{
+		Scheme: "postgres",
+		User:   url.UserPassword(c.User, c.Password),
+		Host:   fmt.Sprintf("%s:%d", c.Host, c.Port),
+		Path:   "/" + c.Database,
+	}
+	q := url.Values{}
+	q.Set("sslmode", c.SSLMode)
+	if c.SSLRootCertFile != "" {
+		q.Set("sslrootcert", c.SSLRootCertFile)
+	}
+	if c.SSLCertFile != "" {
+		q.Set("sslcert", c.SSLCertFile)
+	}
+	if c.SSLKeyFile != "" {
+		q.Set("sslkey", c.SSLKeyFile)
+	}
+	u.RawQuery = q.Encode()
+	return u.String()
 }
 
 // Validate validates the Controller configuration.
@@ -118,8 +248,32 @@ func (c *Config) Validate() error {
 		if c.Storage.Etcd.TLS && c.Storage.Etcd.CAFile == "" {
 			return fmt.Errorf("storage.etcd.caFile is required when storage.etcd.tls is enabled")
 		}
+	case "mysql":
+		if c.Storage.MySQL.DSN == "" {
+			if c.Storage.MySQL.Host == "" || c.Storage.MySQL.User == "" || c.Storage.MySQL.Database == "" {
+				return fmt.Errorf("storage.mysql host, user and database are required (or set storage.mysql.dsn)")
+			}
+			if c.Storage.MySQL.Port < 1 || c.Storage.MySQL.Port > 65535 {
+				return fmt.Errorf("storage.mysql.port must be between 1 and 65535")
+			}
+		}
+		if c.Storage.MySQL.WatchPollInterval <= 0 {
+			return fmt.Errorf("storage.mysql.watchPollInterval must be positive")
+		}
+	case "postgres":
+		if c.Storage.Postgres.DSN == "" {
+			if c.Storage.Postgres.Host == "" || c.Storage.Postgres.User == "" || c.Storage.Postgres.Database == "" {
+				return fmt.Errorf("storage.postgres host, user and database are required (or set storage.postgres.dsn)")
+			}
+			if c.Storage.Postgres.Port < 1 || c.Storage.Postgres.Port > 65535 {
+				return fmt.Errorf("storage.postgres.port must be between 1 and 65535")
+			}
+		}
+		if c.Storage.Postgres.WatchPollInterval <= 0 {
+			return fmt.Errorf("storage.postgres.watchPollInterval must be positive")
+		}
 	default:
-		return fmt.Errorf("unsupported storage.type %q (supported: etcd)", c.Storage.Type)
+		return fmt.Errorf("unsupported storage.type %q (supported: etcd, mysql, postgres)", c.Storage.Type)
 	}
 	switch c.Log.Level {
 	case "debug", "info", "warn", "error":

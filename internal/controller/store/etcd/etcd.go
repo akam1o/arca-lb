@@ -154,6 +154,13 @@ func (s *Store) agentPrefix() string { return s.keyPrefix + "/agents/" }
 func (s *Store) reportKey(uuid string) string {
 	return s.keyPrefix + "/reports/" + uuid
 }
+func (s *Store) idempotencyKey(keyHash string) string {
+	return s.keyPrefix + "/idempotency/" + keyHash
+}
+func (s *Store) changeKey(revision int64) string {
+	return fmt.Sprintf("%s/changes/%020d", s.keyPrefix, revision)
+}
+func (s *Store) changePrefix() string { return s.keyPrefix + "/changes/" }
 
 func (s *Store) GetRevision(ctx context.Context) (int64, error) {
 	ctx, cancel := s.contextWithTimeout(ctx)
@@ -301,9 +308,23 @@ type mutation struct {
 	deleted bool
 }
 
+type idempotencyRecord struct {
+	Fingerprint string `json:"fingerprint"`
+	Revision    int64  `json:"revision"`
+	Changed     bool   `json:"changed"`
+}
+
 func (s *Store) Commit(ctx context.Context, changes store.ChangeSet) (store.CommitResult, error) {
+	if err := store.ValidateChangeSet(changes); err != nil {
+		return store.CommitResult{}, err
+	}
+	fingerprint := store.ChangesFingerprint(changes)
+	keyHash := ""
+	if changes.IdempotencyKey != "" {
+		keyHash = store.IdempotencyKeyHash(changes.IdempotencyKey)
+	}
 	for attempt := 0; attempt < commitMaxRetries; attempt++ {
-		result, retry, err := s.commitOnce(ctx, changes)
+		result, retry, err := s.commitOnce(ctx, changes, fingerprint, keyHash)
 		if err != nil {
 			return store.CommitResult{}, err
 		}
@@ -314,7 +335,7 @@ func (s *Store) Commit(ctx context.Context, changes store.ChangeSet) (store.Comm
 	return store.CommitResult{}, fmt.Errorf("etcd commit conflicted after %d attempts", commitMaxRetries)
 }
 
-func (s *Store) commitOnce(ctx context.Context, changes store.ChangeSet) (store.CommitResult, bool, error) {
+func (s *Store) commitOnce(ctx context.Context, changes store.ChangeSet, fingerprint, keyHash string) (store.CommitResult, bool, error) {
 	ctx, cancel := s.contextWithTimeout(ctx)
 	defer cancel()
 	revResp, err := s.client.Get(ctx, s.revisionKey())
@@ -332,107 +353,159 @@ func (s *Store) commitOnce(ctx context.Context, changes store.ChangeSet) (store.
 		}
 	}
 
-	put := func(key string, value any, mutations *[]mutation) error {
+	if keyHash != "" {
+		resp, err := s.client.Get(ctx, s.idempotencyKey(keyHash))
+		if err != nil {
+			return store.CommitResult{}, false, fmt.Errorf("failed to read idempotency key: %w", err)
+		}
+		if len(resp.Kvs) > 0 {
+			var record idempotencyRecord
+			if err := json.Unmarshal(resp.Kvs[0].Value, &record); err != nil {
+				return store.CommitResult{}, false, fmt.Errorf("failed to decode idempotency record: %w", err)
+			}
+			if record.Fingerprint != fingerprint {
+				return store.CommitResult{}, false, fmt.Errorf("%w: idempotency key reused with different changes", store.ErrConflict)
+			}
+			return store.CommitResult{Revision: record.Revision, Changed: false, Idempotent: true}, false, nil
+		}
+	}
+	if changes.ExpectedRevision != nil && *changes.ExpectedRevision != currentRev {
+		return store.CommitResult{}, false, fmt.Errorf("%w: expected revision %d, current %d", store.ErrConflict, *changes.ExpectedRevision, currentRev)
+	}
+
+	put := func(key string, value any, mutations *[]mutation) (bool, error) {
 		data, err := json.Marshal(value)
 		if err != nil {
-			return err
+			return false, err
 		}
 		existing, err := s.client.Get(ctx, key)
 		if err != nil {
-			return fmt.Errorf("failed to read existing etcd key %s: %w", key, err)
+			return false, fmt.Errorf("failed to read existing etcd key %s: %w", key, err)
 		}
 		if len(existing.Kvs) > 0 && string(existing.Kvs[0].Value) == string(data) {
-			return nil
+			return false, nil
 		}
 		*mutations = append(*mutations, mutation{key: key, value: data})
-		return nil
+		return true, nil
 	}
-	del := func(key string, mutations *[]mutation) error {
+	del := func(key string, mutations *[]mutation) (bool, error) {
 		existing, err := s.client.Get(ctx, key)
 		if err != nil {
-			return fmt.Errorf("failed to read existing etcd key %s: %w", key, err)
+			return false, fmt.Errorf("failed to read existing etcd key %s: %w", key, err)
 		}
 		if len(existing.Kvs) == 0 {
-			return nil
+			return false, nil
 		}
 		*mutations = append(*mutations, mutation{key: key, deleted: true})
-		return nil
+		return true, nil
 	}
 
 	mutations := make([]mutation, 0)
+	appliedConfig := store.ChangeSet{}
 	configChanged := false
-	configMutationStart := len(mutations)
 	for _, target := range changes.TargetsPut {
-		if target.Name == "" {
-			return store.CommitResult{}, false, fmt.Errorf("%w: target name is required", store.ErrInvalidInput)
-		}
-		if err := put(s.targetKey(target.Name), target, &mutations); err != nil {
+		changed, err := put(s.targetKey(target.Name), target, &mutations)
+		if err != nil {
 			return store.CommitResult{}, false, err
+		}
+		if changed {
+			configChanged = true
+			appliedConfig.TargetsPut = append(appliedConfig.TargetsPut, target)
 		}
 	}
 	for _, name := range changes.TargetsDelete {
-		if err := del(s.targetKey(name), &mutations); err != nil {
+		changed, err := del(s.targetKey(name), &mutations)
+		if err != nil {
 			return store.CommitResult{}, false, err
+		}
+		if changed {
+			configChanged = true
+			appliedConfig.TargetsDelete = append(appliedConfig.TargetsDelete, name)
 		}
 	}
 	for _, cluster := range changes.ClustersPut {
-		if cluster.Name == "" {
-			return store.CommitResult{}, false, fmt.Errorf("%w: cluster name is required", store.ErrInvalidInput)
-		}
-		if err := put(s.clusterKey(cluster.Name), cluster, &mutations); err != nil {
+		changed, err := put(s.clusterKey(cluster.Name), cluster, &mutations)
+		if err != nil {
 			return store.CommitResult{}, false, err
+		}
+		if changed {
+			configChanged = true
+			appliedConfig.ClustersPut = append(appliedConfig.ClustersPut, cluster)
 		}
 	}
 	for _, name := range changes.ClustersDelete {
-		if err := del(s.clusterKey(name), &mutations); err != nil {
+		changed, err := del(s.clusterKey(name), &mutations)
+		if err != nil {
 			return store.CommitResult{}, false, err
+		}
+		if changed {
+			configChanged = true
+			appliedConfig.ClustersDelete = append(appliedConfig.ClustersDelete, name)
 		}
 	}
 	for _, vip := range changes.VIPsPut {
-		if vip.Namespace == "" || vip.Name == "" {
-			return store.CommitResult{}, false, fmt.Errorf("%w: VIP namespace and name are required", store.ErrInvalidInput)
-		}
-		if err := put(s.vipKey(vip.Namespace, vip.Name), vip, &mutations); err != nil {
+		changed, err := put(s.vipKey(vip.Namespace, vip.Name), vip, &mutations)
+		if err != nil {
 			return store.CommitResult{}, false, err
+		}
+		if changed {
+			configChanged = true
+			appliedConfig.VIPsPut = append(appliedConfig.VIPsPut, vip)
 		}
 	}
 	for _, key := range changes.VIPsDelete {
-		if err := del(s.vipKey(key.Namespace, key.Name), &mutations); err != nil {
+		changed, err := del(s.vipKey(key.Namespace, key.Name), &mutations)
+		if err != nil {
 			return store.CommitResult{}, false, err
 		}
-	}
-	if len(mutations) > configMutationStart {
-		configChanged = true
+		if changed {
+			configChanged = true
+			appliedConfig.VIPsDelete = append(appliedConfig.VIPsDelete, key)
+		}
 	}
 	for _, agent := range changes.AgentsPut {
-		if agent.AgentUUID == "" || agent.AuthIdentity == "" {
-			return store.CommitResult{}, false, fmt.Errorf("%w: agent UUID and auth identity are required", store.ErrInvalidInput)
-		}
-		if err := put(s.agentKey(agent.AgentUUID), agent, &mutations); err != nil {
+		if _, err := put(s.agentKey(agent.AgentUUID), agent, &mutations); err != nil {
 			return store.CommitResult{}, false, err
 		}
 	}
 	for _, agentUUID := range changes.AgentsDelete {
-		if err := del(s.agentKey(agentUUID), &mutations); err != nil {
+		if _, err := del(s.agentKey(agentUUID), &mutations); err != nil {
 			return store.CommitResult{}, false, err
 		}
 	}
 	for _, report := range changes.ReportsPut {
-		if report.AgentUUID == "" {
-			return store.CommitResult{}, false, fmt.Errorf("%w: agent UUID is required", store.ErrInvalidInput)
-		}
-		if err := put(s.reportKey(report.AgentUUID), report, &mutations); err != nil {
+		if _, err := put(s.reportKey(report.AgentUUID), report, &mutations); err != nil {
 			return store.CommitResult{}, false, err
 		}
+	}
+
+	changed := len(mutations) > 0
+	if changed && configChanged {
+		newRev := currentRev + 1
+		record := store.ChangeRecord{Revision: newRev, Changes: appliedConfig, CreatedAt: time.Now().UTC()}
+		data, err := json.Marshal(record)
+		if err != nil {
+			return store.CommitResult{}, false, err
+		}
+		mutations = append(mutations, mutation{key: s.changeKey(newRev), value: data})
+	}
+	newRev := currentRev
+	if configChanged {
+		newRev = currentRev + 1
+	}
+	if keyHash != "" {
+		data, err := json.Marshal(idempotencyRecord{Fingerprint: fingerprint, Revision: newRev, Changed: changed})
+		if err != nil {
+			return store.CommitResult{}, false, err
+		}
+		mutations = append(mutations, mutation{key: s.idempotencyKey(keyHash), value: data})
 	}
 
 	if len(mutations) == 0 {
 		return store.CommitResult{Revision: currentRev, Changed: false}, false, nil
 	}
-	newRev := currentRev
 	ops := make([]clientv3.Op, 0, len(mutations)+1)
 	if configChanged {
-		newRev = currentRev + 1
 		ops = append(ops, clientv3.OpPut(s.revisionKey(), strconv.FormatInt(newRev, 10)))
 	}
 	for _, m := range mutations {
@@ -442,20 +515,93 @@ func (s *Store) commitOnce(ctx context.Context, changes store.ChangeSet) (store.
 			ops = append(ops, clientv3.OpPut(m.key, string(m.value)))
 		}
 	}
-	var cmp clientv3.Cmp
+	cmps := make([]clientv3.Cmp, 0, 2)
 	if revExists {
-		cmp = clientv3.Compare(clientv3.ModRevision(s.revisionKey()), "=", revModRevision)
+		cmps = append(cmps, clientv3.Compare(clientv3.ModRevision(s.revisionKey()), "=", revModRevision))
 	} else {
-		cmp = clientv3.Compare(clientv3.Version(s.revisionKey()), "=", 0)
+		cmps = append(cmps, clientv3.Compare(clientv3.Version(s.revisionKey()), "=", 0))
 	}
-	txnResp, err := s.client.Txn(ctx).If(cmp).Then(ops...).Commit()
+	if keyHash != "" {
+		cmps = append(cmps, clientv3.Compare(clientv3.Version(s.idempotencyKey(keyHash)), "=", 0))
+	}
+	txnResp, err := s.client.Txn(ctx).If(cmps...).Then(ops...).Commit()
 	if err != nil {
 		return store.CommitResult{}, false, fmt.Errorf("failed to commit etcd transaction: %w", err)
 	}
 	if !txnResp.Succeeded {
 		return store.CommitResult{}, true, nil
 	}
-	return store.CommitResult{Revision: newRev, Changed: true}, false, nil
+	return store.CommitResult{Revision: newRev, Changed: changed}, false, nil
+}
+
+func (s *Store) ListChanges(ctx context.Context, afterRevision int64, limit int) ([]store.ChangeRecord, error) {
+	if afterRevision < 0 {
+		return nil, fmt.Errorf("%w: afterRevision must be non-negative", store.ErrInvalidInput)
+	}
+	if limit <= 0 {
+		limit = 100
+	}
+	if limit > 1000 {
+		limit = 1000
+	}
+	ctx, cancel := s.contextWithTimeout(ctx)
+	defer cancel()
+	revResp, err := s.client.Get(ctx, s.revisionKey())
+	if err != nil {
+		return nil, fmt.Errorf("failed to read etcd revision: %w", err)
+	}
+	currentRev := int64(0)
+	if len(revResp.Kvs) > 0 {
+		currentRev, err = strconv.ParseInt(string(revResp.Kvs[0].Value), 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("invalid etcd revision value: %w", err)
+		}
+	}
+	if afterRevision > currentRev {
+		return nil, fmt.Errorf("%w: afterRevision %d is ahead of current revision %d", store.ErrInvalidInput, afterRevision, currentRev)
+	}
+	if afterRevision == currentRev {
+		return []store.ChangeRecord{}, nil
+	}
+	startKey := s.changeKey(afterRevision + 1)
+	endKey := s.keyPrefix + "/changes0"
+	resp, err := s.client.Get(ctx, startKey, clientv3.WithRange(endKey), clientv3.WithLimit(int64(limit)))
+	if err != nil {
+		return nil, fmt.Errorf("failed to list etcd change history: %w", err)
+	}
+	if len(resp.Kvs) == 0 {
+		return nil, fmt.Errorf("%w: no history after revision %d", store.ErrHistoryLost, afterRevision)
+	}
+	out := make([]store.ChangeRecord, 0, len(resp.Kvs))
+	expected := afterRevision + 1
+	for _, kv := range resp.Kvs {
+		var record store.ChangeRecord
+		if err := json.Unmarshal(kv.Value, &record); err != nil {
+			return nil, fmt.Errorf("failed to decode etcd change record: %w", err)
+		}
+		if record.Revision != expected {
+			return nil, fmt.Errorf("%w: expected revision %d, found %d", store.ErrHistoryLost, expected, record.Revision)
+		}
+		out = append(out, record)
+		expected++
+	}
+	if len(out) < limit && out[len(out)-1].Revision < currentRev {
+		return nil, fmt.Errorf("%w: history ends at revision %d before current %d", store.ErrHistoryLost, out[len(out)-1].Revision, currentRev)
+	}
+	return out, nil
+}
+
+func (s *Store) PruneChanges(ctx context.Context, upToRevision int64) error {
+	if upToRevision < 0 {
+		return fmt.Errorf("%w: upToRevision must be non-negative", store.ErrInvalidInput)
+	}
+	ctx, cancel := s.contextWithTimeout(ctx)
+	defer cancel()
+	endKey := s.changeKey(upToRevision + 1)
+	if _, err := s.client.Delete(ctx, s.changePrefix(), clientv3.WithRange(endKey)); err != nil {
+		return fmt.Errorf("failed to prune etcd change history: %w", err)
+	}
+	return nil
 }
 
 func (s *Store) Watch(ctx context.Context) (<-chan store.ChangeEvent, error) {

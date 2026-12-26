@@ -14,6 +14,7 @@ grpc:
     - operator
 
 storage:
+  # Supported types: etcd (dedicated arca-lb etcd), mysql, postgres.
   type: etcd
   etcd:
     endpoints:
@@ -25,6 +26,22 @@ storage:
     caFile: /etc/arca-lb/controller/etcd-ca.crt
     dialTimeout: 5s
     requestTimeout: 5s
+  # mysql:
+  #   host: 127.0.0.1
+  #   port: 3306
+  #   user: arcalb
+  #   passwordFile: /etc/arca-lb/controller/mysql-password
+  #   database: arcalb
+  #   tlsMode: preferred
+  #   watchPollInterval: 100ms
+  # postgres:
+  #   host: 127.0.0.1
+  #   port: 5432
+  #   user: arcalb
+  #   passwordFile: /etc/arca-lb/controller/postgres-password
+  #   database: arcalb
+  #   sslMode: require
+  #   watchPollInterval: 100ms
 
 log:
   level: info

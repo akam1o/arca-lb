@@ -12,7 +12,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/akam1o/arca-lb/internal/controller/store"
 	"github.com/akam1o/arca-lb/internal/controller/store/etcd"
+	mysqlstore "github.com/akam1o/arca-lb/internal/controller/store/mysql"
+	postgresstore "github.com/akam1o/arca-lb/internal/controller/store/postgres"
 	"github.com/akam1o/arca-lb/internal/controller/v2/config"
 	"github.com/akam1o/arca-lb/internal/controller/v2/server"
 )
@@ -37,23 +40,57 @@ func run() int {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	st, err := etcd.New(ctx, etcd.Config{
-		Endpoints:      cfg.Storage.Etcd.Endpoints,
-		KeyPrefix:      cfg.Storage.Etcd.KeyPrefix,
-		DialTimeout:    cfg.Storage.Etcd.DialTimeout,
-		RequestTimeout: cfg.Storage.Etcd.RequestTimeout,
-		TLS:            cfg.Storage.Etcd.TLS,
-		CertFile:       cfg.Storage.Etcd.CertFile,
-		KeyFile:        cfg.Storage.Etcd.KeyFile,
-		CAFile:         cfg.Storage.Etcd.CAFile,
-	})
-	if err != nil {
-		logger.Error("failed to initialize etcd storage", "error", err)
+	var st store.Store
+	switch cfg.Storage.Type {
+	case "etcd":
+		etcdStore, err := etcd.New(ctx, etcd.Config{
+			Endpoints:      cfg.Storage.Etcd.Endpoints,
+			KeyPrefix:      cfg.Storage.Etcd.KeyPrefix,
+			DialTimeout:    cfg.Storage.Etcd.DialTimeout,
+			RequestTimeout: cfg.Storage.Etcd.RequestTimeout,
+			TLS:            cfg.Storage.Etcd.TLS,
+			CertFile:       cfg.Storage.Etcd.CertFile,
+			KeyFile:        cfg.Storage.Etcd.KeyFile,
+			CAFile:         cfg.Storage.Etcd.CAFile,
+		})
+		if err != nil {
+			logger.Error("failed to initialize etcd storage", "error", err)
+			return 1
+		}
+		st = etcdStore
+	case "mysql":
+		mysqlStore, err := mysqlstore.New(ctx, mysqlstore.Config{
+			DSN:               cfg.Storage.MySQL.DSNString(),
+			WatchPollInterval: cfg.Storage.MySQL.WatchPollInterval,
+			MaxOpenConns:      cfg.Storage.MySQL.MaxOpenConns,
+			MaxIdleConns:      cfg.Storage.MySQL.MaxIdleConns,
+			ConnMaxLifetime:   cfg.Storage.MySQL.ConnMaxLifetime,
+		})
+		if err != nil {
+			logger.Error("failed to initialize MySQL storage", "error", err)
+			return 1
+		}
+		st = mysqlStore
+	case "postgres":
+		postgresStore, err := postgresstore.New(ctx, postgresstore.Config{
+			DSN:               cfg.Storage.Postgres.DSNString(),
+			WatchPollInterval: cfg.Storage.Postgres.WatchPollInterval,
+			MaxOpenConns:      cfg.Storage.Postgres.MaxOpenConns,
+			MaxIdleConns:      cfg.Storage.Postgres.MaxIdleConns,
+			ConnMaxLifetime:   cfg.Storage.Postgres.ConnMaxLifetime,
+		})
+		if err != nil {
+			logger.Error("failed to initialize PostgreSQL storage", "error", err)
+			return 1
+		}
+		st = postgresStore
+	default:
+		logger.Error("unsupported storage type", "type", cfg.Storage.Type)
 		return 1
 	}
 	defer func() {
 		if err := st.Close(); err != nil {
-			logger.Error("failed to close etcd storage", "error", err)
+			logger.Error("failed to close storage", "error", err)
 		}
 	}()
 

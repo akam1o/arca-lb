@@ -431,6 +431,20 @@ func (s *Server) Stream(stream pb.AgentService_StreamServer) error {
 				continue
 			}
 			if event.Err != nil {
+				if errors.Is(event.Err, store.ErrHistoryLost) {
+					data, err := loadAgentSnapshot(ctx, s.store, reg)
+					if err != nil {
+						if err := stream.Send(controllerError("snapshot_read_failed", err.Error(), true)); err != nil {
+							return err
+						}
+						continue
+					}
+					if err := stream.Send(&pb.ControllerMessage{Payload: &pb.ControllerMessage_Snapshot{Snapshot: snapshotDataToProto(data, reg.AgentUUID, reg.NodeName)}}); err != nil {
+						return err
+					}
+					lastSentRevision = data.Revision
+					continue
+				}
 				if err := stream.Send(controllerError("watch_failed", event.Err.Error(), true)); err != nil {
 					return err
 				}

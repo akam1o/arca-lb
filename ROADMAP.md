@@ -101,8 +101,8 @@ P0 covers top priorities and mandatory release criteria. P1 covers production re
 
 ## v0.17.0: PostgreSQL, MySQL and shared tests
 
-- [ ] Commit SQL configuration updates and change history in one transaction. Define consistent compare-and-swap, idempotency, revision-ordered notifications, pagination and full resynchronization after history loss across backends.
-- [ ] **Acceptance:** Run the same tests on all three backends. Only one conflicting write succeeds, failed changes never reach Agents and configuration converges after reconnects and schema migrations.
+- [x] Commit SQL configuration updates and change history in one transaction. Define consistent compare-and-swap, idempotency, revision-ordered notifications, pagination and full resynchronization after history loss across backends. Added `sqlstore` with embedded MySQL/PostgreSQL migrations and shared Store semantics: `ExpectedRevision` CAS, `IdempotencyKey` replay/key-reuse rejection, atomic failed-batch rollback, revision-ordered `ListChanges` pagination, `ChangesSince`, `PruneChanges` + `ErrHistoryLost` full-snapshot fallback, and Controller watch resync on history loss. See [Controller, Storage Interface and Dedicated etcd](docs/controller-v2.md).
+- [x] **Acceptance:** Run the same tests on all three backends. Only one conflicting write succeeds, failed changes never reach Agents and configuration converges after reconnects and schema migrations. Shared `internal/controller/store/testsuite` passed on real etcd, MySQL 8.4 and PostgreSQL 16 (plus memory): CAS conflict, failed batch not applied, failed/conflicting commits not sent to Agent streams, history pagination/ordering, history-loss fallback, idempotent migrations, and reopen persistence for MySQL/PostgreSQL/etcd.
 
 ## v0.18.0: Stateless Agent migration
 

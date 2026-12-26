@@ -1,0 +1,102 @@
+# Default values for arca-lb.
+# Install with: helm install arca-lb deploy/helm/arca-lb -n arca-lb-system --create-namespace
+
+nameOverride: ""
+fullnameOverride: ""
+
+operator:
+  image:
+    repository: ghcr.io/akam1o/arca-lb-operator
+    tag: ""
+    pullPolicy: IfNotPresent
+  replicas: 2
+  leaderElect: true
+  enableWebhooks: false
+  metricsBindAddress: "127.0.0.1:8080"
+  healthProbeBindAddress: ":8081"
+  agentStatusTTL: "2m"
+  agentStatusPruneInterval: "1m"
+  resources:
+    limits:
+      cpu: 500m
+      memory: 128Mi
+    requests:
+      cpu: 100m
+      memory: 64Mi
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+  podAntiAffinity:
+    enabled: true
+    topologyKey: kubernetes.io/hostname
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+agent:
+  image:
+    repository: ghcr.io/akam1o/arca-lb-agent
+    tag: ""
+    pullPolicy: IfNotPresent
+  resources:
+    limits:
+      cpu: "1"
+      memory: 512Mi
+    requests:
+      cpu: 200m
+      memory: 256Mi
+  nodeSelector: {}
+  tolerations: []
+  # ConfigMap values rendered into /etc/arca-lb/agent.yaml
+  config:
+    agent:
+      storePath: /var/lib/arca-lb/agent.db
+      reconcileInterval: 30s
+      statusTTL: 2m
+    kubernetes:
+      namespace: ""
+      resyncInterval: 30s
+      qps: 50
+      burst: 100
+    dataplane:
+      type: vpp
+      vpp:
+        socket_path: /run/vpp/api.sock
+        encap_type: L3DSR
+        dscp: 10
+        service_type: CLUSTERIP
+        new_flows_table_length: 65536
+        retained_vip_tuning_drift_policy: rolling_recreate
+        retained_vip_tuning_drift_drain: 30s
+    routing:
+      enabled: true
+      type: frr
+      vtyshPath: /usr/bin/vtysh
+      routeTag: 10000
+    rollout:
+      enabled: true
+      leaseNamespace: arca-lb-system
+      leaseDuration: 2m
+      retryInterval: 1s
+    healthCheck:
+      workerCount: 4
+      maxConcurrentChecks: 64
+      defaultTimeout: 3s
+    metrics:
+      enabled: true
+      address: "127.0.0.1:9090"
+      path: /metrics
+      vppStatsInterval: 10s
+      vppCliSocket: /run/vpp/cli.sock
+    log:
+      level: info
+      format: json
+
+# Optional NetworkPolicy example. Disabled by default because the Agent uses
+# hostNetwork (NetworkPolicy does not apply to hostNetwork Pods).
+networkPolicy:
+  enabled: false
+  # CIDR used for Kubernetes API egress (adjust to your cluster service CIDR).
+  apiServerCIDR: "10.43.0.0/16"
+  # CIDR of cluster nodes allowed to probe the Operator health endpoint.
+  nodeCIDR: "192.168.1.0/24"

@@ -105,21 +105,21 @@ v0.8.0 で 1〜3、v0.9.0 で 4〜8、v0.10.0 で 9、v0.11.0 で 10 を進め�
 
 ### Kubernetes
 
-- [ ] Helm Chart と Operator の高可用性構成を検証する。
-- [ ] CRD の `v1beta1` 移行可否と、CEL・Admission Webhook による入力検証の範囲を決める。
-- [ ] マルチテナントの分離方針を決め、IPv6・Dual Stack の対応範囲を確認する。
+- [x] Helm Chart と Operator の高可用性構成を検証する。`deploy/helm/arca-lb/`（HA Operator replicas=2、leader election、PDB、anti-affinity、強化 Agent、任意 NetworkPolicy）を追加し `test/helm/chart-test.sh`/CI で検証。HA Operator フェイルオーバーを Proxmox ラボの `test/e2e/proxmox/ha-operator-tests.sh` で検証（約 15 秒で切替、通信継続）。
+- [x] CRD の `v1beta1` 移行可否と、CEL・Admission Webhook による入力検証の範囲を決める。v0.12/v1.0 では `v1alpha1` を維持する判断。移行手順と CEL/webhook/Operator の責務マトリクスを [CRD 検証の評価](docs/crd-validation.ja.md) に記載。
+- [x] マルチテナントの分離方針を決め、IPv6・Dual Stack の対応範囲を確認する。namespace RBAC・VIP アドレスプール分離・共有 VPP/FRR の制約を [マルチテナント分離ポリシー](docs/tenant-isolation.ja.md)、IPv6/dual-stack の対応範囲を [IPv6 と Dual Stack の対応範囲](docs/ipv6-dual-stack.ja.md) に記載（IPv4 はラボ検証済み、IPv6 は API/validation/FRR 対応・E2E は IPv6 ラボが必要）。
 
 ### OpenStack Octavia
 
-- [ ] Octavia API の互換性一覧を作成し、Provider Driver の冪等性を検証する。
-- [ ] Provisioning Status・Operating Status の整合性と、Kubernetes との状態不一致からの復旧を検証する。
-- [ ] Tempest による統合テストと、導入・アップグレード手順を整備する。
+- [x] Octavia API の互換性一覧を作成し、Provider Driver の冪等性を検証する。互換性一覧と挙動を [Octavia 互換性と運用](docs/octavia-compatibility.ja.md) に記載。冪等な競合リトライと status 復旧を `octavia-driver/tests/test_idempotency_recovery.py` と CI の driver テストで検証。
+- [x] Provisioning Status・Operating Status の整合性と、Kubernetes との状態不一致からの復旧を検証する。status マッピング、古い generation の扱い、定期同期、callback リトライ、孤立 VirtualIP の復旧手順を [Octavia 互換性と運用](docs/octavia-compatibility.ja.md) に記載し driver テストで検証。
+- [x] Tempest による統合テストと、導入・アップグレード手順を整備する。`octavia-driver/tempest/` に Tempest プラグイン smoke test の骨子と実行前提/対象を追加。導入・アップグレード・ロールバック手順を [Octavia 互換性と運用](docs/octavia-compatibility.ja.md) に記載。Tempest は OpenStack 環境が必要なため Kubernetes のみのラボでは未実行。
 
 ### セキュリティ
 
-- [ ] RBAC、コンテナの権限・Capabilities、VPP API ソケットへのアクセスを必要最小限にする。
-- [ ] NetworkPolicy の例、SBOM、署名済みコンテナイメージを提供する。
-- [ ] `SECURITY.md` に脆弱性の報告窓口と対応手順を記載する。
+- [x] RBAC、コンテナの権限・Capabilities、VPP API ソケットへのアクセスを必要最小限にする。Operator/Agent RBAC の verb を削減（`config/rbac/role_test.go` で強制）、Agent を非 privileged・read-only rootfs・全 capability drop・RuntimeDefault seccomp・明示的な `/run/vpp` `/run/frr` `/var/lib/arca-lb` mount に変更し Proxmox ラボで検証。
+- [x] NetworkPolicy の例、SBOM、署名済みコンテナイメージを提供する。`deploy/kubernetes/networkpolicy-examples.yaml` と Helm 任意ポリシー、リリースワークフローでの CycloneDX SBOM 生成と keyless Cosign 署名を追加し、検証コマンドを [セキュリティ強化](docs/security.ja.md) に記載。
+- [x] `SECURITY.md` に脆弱性の報告窓口と対応手順を記載する。
 
 **完了条件：** サポート対象の構成と機能範囲を明示し、対象環境で導入・更新・ロールバックを再現できる。
 

@@ -169,6 +169,17 @@ DURATION_SECONDS=600 ./test/e2e/proxmox/endurance-tests.sh
 手順・実測値・ボトルネック・検証済み範囲は
 [性能とスケーラビリティの検証](./performance.ja.md) を参照してください。
 
+v0.12.0 の HA Operator フェイルオーバー（leader Lease の切替、VIP 通信継続、
+status reconcile）と Helm chart 検証は次で実行します。
+
+```bash
+./test/e2e/proxmox/ha-operator-tests.sh
+./test/helm/chart-test.sh
+```
+
+Helm の導入/アップグレード/ロールバックは [インストールガイド](./installation.ja.md)、
+強化 Agent の検証は [セキュリティ強化](./security.ja.md) を参照してください。
+
 ### ラボのデータプレーン補足
 
 - **GRE4 VIP**（`10.80.0.102`）を通信検証に使用します。VPP がクライアント
@@ -225,5 +236,7 @@ REMOVE_BRIDGE=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.s
 | `test/e2e/proxmox/endurance-tests.sh` | v0.11.0 長時間連続稼働試験 |
 | `test/e2e/proxmox/set-lb-cores.sh` | LB VM の vCPU コア数変更用スクリプト |
 | `test/e2e/proxmox/perf-server/` | 固定長応答用の軽量 Go HTTP サーバー |
+| `test/e2e/proxmox/ha-operator-tests.sh` | HA Operator leader フェイルオーバーと status 復旧テスト |
+| `test/helm/chart-test.sh` | Helm chart の lint/render/HA/セキュリティ検証 |
 | `test/e2e/proxmox/conn_probe.py` | 障害テスト用 keep-alive 接続プローブ |
 | `test/e2e/proxmox/destroy-lab.sh` | ラボ VM の削除 |

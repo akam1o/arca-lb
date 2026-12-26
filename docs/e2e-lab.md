@@ -173,6 +173,17 @@ DURATION_SECONDS=600 ./test/e2e/proxmox/endurance-tests.sh
 See [Performance and Scalability Verification](./performance.md) for
 procedures, measurements, bottlenecks, and verified ranges.
 
+For v0.12.0 HA Operator failover (leader Lease handoff, VIP traffic continuity,
+and status reconciliation) and Helm chart validation:
+
+```bash
+./test/e2e/proxmox/ha-operator-tests.sh
+./test/helm/chart-test.sh
+```
+
+See [Installation Guide](./installation.md) for Helm install/upgrade/rollback
+and [Security Hardening](./security.md) for the hardened Agent verification.
+
 ### Notes on the lab data plane
 
 - **GRE4 VIP** (`10.80.0.102`) is used for traffic verification: VPP
@@ -232,5 +243,7 @@ REMOVE_BRIDGE=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.s
 | `test/e2e/proxmox/endurance-tests.sh` | v0.11.0 soak/endurance test |
 | `test/e2e/proxmox/set-lb-cores.sh` | Change LB VM vCPU cores for comparison runs |
 | `test/e2e/proxmox/perf-server/` | Lightweight Go HTTP server for deterministic payload tests |
+| `test/e2e/proxmox/ha-operator-tests.sh` | HA Operator leader failover and status recovery test |
+| `test/helm/chart-test.sh` | Helm chart lint/render/HA/security validation |
 | `test/e2e/proxmox/conn_probe.py` | Keep-alive connection probe used by failure tests |
 | `test/e2e/proxmox/destroy-lab.sh` | Destroy lab VMs |

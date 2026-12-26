@@ -91,6 +91,35 @@ kubectl apply -f config/samples/virtualip_sample.yaml
 kubectl get vip
 ```
 
+### 方法 1b: Helm Chart（HA Operator、推奨）
+
+`deploy/helm/arca-lb/` に Helm chart を用意しています。
+
+```bash
+helm install arca-lb deploy/helm/arca-lb \
+  --namespace arca-lb-system --create-namespace \
+  --set operator.image.tag=v0.12.0 \
+  --set agent.image.tag=v0.12.0
+```
+
+chart は VirtualIP CRD（`crds/arca.io_virtualips.yaml`）、RBAC、ServiceAccount、
+Agent ConfigMap/DaemonSet、Operator Deployment、Operator PodDisruptionBudget
+（`minAvailable: 1`）を導入します。既定値は高可用 Operator（`replicas: 2`、
+leader election 有効、preferred pod anti-affinity）と強化 Agent（`privileged: false`、
+read-only root filesystem、全 capability drop）を提供します。Operator 用
+NetworkPolicy は `networkPolicy.enabled=true` と環境別 CIDR で有効化できます。
+
+ローカル検証:
+
+```bash
+./test/helm/chart-test.sh
+```
+
+同等の HA Operator 構成（2 replica + leader election）は Proxmox ラボの
+`test/e2e/proxmox/ha-operator-tests.sh` で検証しました。leader Operator Pod を
+削除すると leader Lease が standby に移動し、VIP 通信を継続したまま約 15 秒で
+status reconcile が復旧しました。
+
 ### 方法 2: Docker イメージのビルド
 
 #### 1. イメージのビルド
@@ -199,6 +228,54 @@ kubectl get vip test-vip -o yaml
 # クリーンアップ
 kubectl delete vip test-vip
 ```
+
+## アップグレードとロールバック
+
+### Helm によるアップグレード
+
+1. リリースノートを確認し、先に CRD を更新します（Helm は `crds/` 配下を自動更新
+   しません）。
+
+   ```bash
+   kubectl apply -f deploy/helm/arca-lb/crds/
+   ```
+
+2. 新しいイメージタグで release を upgrade します。
+
+   ```bash
+   helm upgrade arca-lb deploy/helm/arca-lb \
+     --namespace arca-lb-system \
+     --set operator.image.tag=v0.12.0 \
+     --set agent.image.tag=v0.12.0 \
+     --wait
+   ```
+
+3. Operator/Agent の rollout、VIP の status/conditions、通信を確認します。Operator の
+   ローリング更新は PDB と leader election で保護され、Agent DaemonSet の rollout は
+   Agent Pod 入れ替え後も VPP 状態を維持します。
+
+### Manifest によるアップグレード
+
+RBAC、CRD、Operator、Agent の順に更新 manifest を適用し、rollout を待ちます。
+
+```bash
+kubectl apply -f config/rbac/
+kubectl apply -f config/crd/bases/
+kubectl apply -f config/manager/
+kubectl apply -f config/agent/
+kubectl rollout status deployment/arca-lb-operator -n arca-lb-system
+kubectl rollout status daemonset/arca-lb-agent -n arca-lb-system
+```
+
+### ロールバック
+
+- Helm: `helm history arca-lb -n arca-lb-system` の後
+  `helm rollback arca-lb <revision> -n arca-lb-system --wait`。
+- Manifest: 前バージョンの manifest とイメージタグを再適用。
+- CRD/API ロールバック: v0.12.0 は `arca.io/v1alpha1` を維持します。将来 storage
+  version を変更するリリースでは、ロールバック前に文書化された conversion/migration
+  手順に従ってください。VirtualIP オブジェクトはデータプレーンの source of truth の
+  ため削除しないでください。
 
 ## 次のステップ
 

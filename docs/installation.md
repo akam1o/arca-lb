@@ -96,6 +96,36 @@ Verify:
 kubectl get vip
 ```
 
+### Method 1b: Helm chart (HA Operator, recommended)
+
+A Helm chart is available under `deploy/helm/arca-lb/`:
+
+```bash
+helm install arca-lb deploy/helm/arca-lb \
+  --namespace arca-lb-system --create-namespace \
+  --set operator.image.tag=v0.12.0 \
+  --set agent.image.tag=v0.12.0
+```
+
+The chart installs the VirtualIP CRD (`crds/arca.io_virtualips.yaml`), RBAC,
+ServiceAccounts, Agent ConfigMap/DaemonSet, Operator Deployment, and an
+Operator PodDisruptionBudget (`minAvailable: 1`). Defaults provide a highly
+available Operator (`replicas: 2`, leader election enabled, preferred pod
+anti-affinity) and a hardened Agent (`privileged: false`, read-only root
+filesystem, all capabilities dropped). Optional Operator NetworkPolicy can be
+enabled with `networkPolicy.enabled=true` and environment-specific CIDRs.
+
+Validate the chart locally:
+
+```bash
+./test/helm/chart-test.sh
+```
+
+The equivalent HA Operator configuration (2 replicas + leader election) was
+verified in the Proxmox lab with `test/e2e/proxmox/ha-operator-tests.sh`:
+deleting the leader Operator pod moved the leader Lease to the standby and
+restored status reconciliation in ~15 s while VIP traffic continued.
+
 ### Method 2: Build Docker images
 
 #### 1. Build images
@@ -205,6 +235,55 @@ kubectl get vip test-vip -o yaml
 # Clean up
 kubectl delete vip test-vip
 ```
+
+## Upgrade and Rollback
+
+### Helm-based upgrade
+
+1. Review release notes and update CRDs first (Helm does not automatically
+   upgrade files under `crds/`):
+
+   ```bash
+   kubectl apply -f deploy/helm/arca-lb/crds/
+   ```
+
+2. Upgrade the release with the new image tags:
+
+   ```bash
+   helm upgrade arca-lb deploy/helm/arca-lb \
+     --namespace arca-lb-system \
+     --set operator.image.tag=v0.12.0 \
+     --set agent.image.tag=v0.12.0 \
+     --wait
+   ```
+
+3. Verify Operator/Agent rollout, VIP status/conditions, and traffic. The
+   Operator rolling update is protected by the PDB and leader election; the
+   Agent DaemonSet rollout preserves VPP state across Agent Pod replacement.
+
+### Manifest-based upgrade
+
+Apply updated RBAC, CRDs, Operator, and Agent manifests in that order, then
+wait for rollouts:
+
+```bash
+kubectl apply -f config/rbac/
+kubectl apply -f config/crd/bases/
+kubectl apply -f config/manager/
+kubectl apply -f config/agent/
+kubectl rollout status deployment/arca-lb-operator -n arca-lb-system
+kubectl rollout status daemonset/arca-lb-agent -n arca-lb-system
+```
+
+### Rollback
+
+- Helm: `helm history arca-lb -n arca-lb-system` then
+  `helm rollback arca-lb <revision> -n arca-lb-system --wait`.
+- Manifests: re-apply the previous version's manifests and image tags.
+- CRD/API rollback: v0.12.0 keeps `arca.io/v1alpha1`; if a future release
+  changes storage versions, follow its documented conversion/migration steps
+  before rolling back. Do not delete VirtualIP objects during rollback; they
+  are the source of truth for the data plane.
 
 ## Next Steps
 

@@ -1,0 +1,16 @@
+apiVersion: v2
+name: arca-lb
+description: Kubernetes-native L4 load balancer control plane for VPP (Operator + Agent)
+type: application
+version: 0.12.0
+appVersion: "v0.12.0"
+kubeVersion: ">=1.28.0-0"
+home: https://github.com/akam1o/arca-lb
+sources:
+  - https://github.com/akam1o/arca-lb
+keywords:
+  - load-balancer
+  - vpp
+  - bgp
+  - frr
+  - kubernetes

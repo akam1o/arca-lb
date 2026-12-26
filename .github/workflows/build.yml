@@ -122,7 +122,7 @@ jobs:
 
       - name: Run Octavia driver lint
         working-directory: octavia-driver
-        run: uv run --locked --group dev ruff check octavia_arca_driver tests
+        run: uv run --locked --group dev ruff check octavia_arca_driver tests tempest
 
       - name: Run Octavia driver type check
         working-directory: octavia-driver
@@ -214,14 +214,33 @@ jobs:
               "$image"
           done
 
+  helm-chart:
+    name: Helm Chart Validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install Helm
+        run: |
+          set -euo pipefail
+          curl -fsSL https://get.helm.sh/helm-v3.19.0-linux-amd64.tar.gz -o /tmp/helm.tar.gz
+          tar -xzf /tmp/helm.tar.gz -C /tmp
+          sudo mv /tmp/linux-amd64/helm /usr/local/bin/helm
+          helm version --short
+
+      - name: Validate Helm chart
+        run: ./test/helm/chart-test.sh
+
   docker:
     name: Build Docker Images
     runs-on: ubuntu-latest
     if: github.event_name == 'release' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
-    needs: [lint, test, kubernetes-codegen, vulncheck, octavia-driver-test, build, proto, container-scan]
+    needs: [lint, test, kubernetes-codegen, vulncheck, octavia-driver-test, build, proto, container-scan, helm-chart]
     permissions:
       contents: write
       packages: write
+      id-token: write
     env:
       DOCKERHUB_ENABLED: ${{ secrets.DOCKER_USERNAME != '' && secrets.DOCKER_PASSWORD != '' }}
     steps:
@@ -230,6 +249,9 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v3
 
       - name: Set variables
         id: vars
@@ -359,6 +381,35 @@ jobs:
             docker push "${dockerhub_tag}"
           done <<< "${{ steps.meta-agent.outputs.tags }}"
 
+      - name: Generate SBOMs (CycloneDX)
+        run: |
+          set -euo pipefail
+          mkdir -p dist/out
+          VERSION="${{ github.event.release.tag_name || github.ref_name }}"
+          OPERATOR_IMAGE="$(docker images --format '{{.Repository}}:{{.Tag}}' | grep '^ghcr.io/.*/arca-lb-operator:' | head -n1)"
+          AGENT_IMAGE="$(docker images --format '{{.Repository}}:{{.Tag}}' | grep '^ghcr.io/.*/arca-lb-agent:' | head -n1)"
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/dist/out:/out" \
+            aquasec/trivy:latest image --format cyclonedx \
+            --output "/out/arca-lb-operator-${VERSION}.cdx.json" "$OPERATOR_IMAGE"
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/dist/out:/out" \
+            aquasec/trivy:latest image --format cyclonedx \
+            --output "/out/arca-lb-agent-${VERSION}.cdx.json" "$AGENT_IMAGE"
+
+      - name: Sign pushed GHCR images (keyless)
+        env:
+          OPERATOR_TAGS: ${{ steps.meta-operator.outputs.tags }}
+          AGENT_TAGS: ${{ steps.meta-agent.outputs.tags }}
+        run: |
+          set -euo pipefail
+          for tags in "$OPERATOR_TAGS" "$AGENT_TAGS"; do
+            while IFS= read -r tag; do
+              [ -n "$tag" ] || continue
+              case "$tag" in
+                ghcr.io/*) cosign sign --yes "$tag" ;;
+              esac
+            done <<< "$tags"
+          done
+
       - name: Package image archives
         run: |
           set -euo pipefail
@@ -382,6 +433,7 @@ jobs:
             deploy/docker/Dockerfile.agent
             dist/out/*.tar.gz
             dist/out/*.sha256
+            dist/out/*.cdx.json
 
   release-artifacts:
     name: Attach Binaries to Release

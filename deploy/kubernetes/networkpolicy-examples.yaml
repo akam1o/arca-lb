@@ -1,0 +1,57 @@
+# Example NetworkPolicy resources for arca-lb.
+#
+# IMPORTANT:
+# - The Agent DaemonSet uses hostNetwork: true. Kubernetes NetworkPolicy does
+#   not apply to hostNetwork Pods; restrict Agent traffic with node firewalls
+#   and host security groups instead.
+# - The Operator metrics listener binds to 127.0.0.1:8080; only the health
+#   probe port :8081 is exposed for kubelet probes.
+# - Adjust the CIDRs to match your cluster service CIDR and node network.
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: arca-lb-operator
+  namespace: arca-lb-system
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: arca-lb-operator
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # kubelet health/readiness probes
+    - from:
+        - ipBlock:
+            cidr: 192.168.1.0/24
+      ports:
+        - protocol: TCP
+          port: 8081
+  egress:
+    # Kubernetes API server (service IP / control-plane CIDR)
+    - to:
+        - ipBlock:
+            cidr: 10.43.0.0/16
+      ports:
+        - protocol: TCP
+          port: 443
+    # Cluster DNS
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# Example default-deny ingress for tenant namespaces that host VirtualIP
+# resources. The Operator/Agent are cluster-scoped and do not run in tenant
+# namespaces, so tenant workloads only need their own application policies.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tenant-default-deny-ingress
+  namespace: tenant-example
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress

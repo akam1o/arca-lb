@@ -1,0 +1,15 @@
+{{- if .Values.operator.podDisruptionBudget.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: arca-lb-operator
+  namespace: {{ include "arca-lb.namespace" . }}
+  labels:
+    app.kubernetes.io/name: arca-lb-operator
+    {{- include "arca-lb.labels" . | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.operator.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: arca-lb-operator
+{{- end }}

@@ -192,6 +192,11 @@ make clean         # ビルド成果物を削除
 - [高可用性と障害復旧の検証](docs/ha-recovery.ja.md) - 障害シナリオ、実測値、制約
 - [可観測性と運用手順](docs/observability.ja.md) - メトリクス、アラート、ダッシュボード、復旧手順、診断
 - [性能とスケーラビリティの検証](docs/performance.ja.md) - 負荷試験手順、実測値、ボトルネック、検証済み範囲
+- [セキュリティ強化](docs/security.ja.md) - RBAC、コンテナ強化、NetworkPolicy、SBOM、署名済みイメージ
+- [CRD 検証の評価](docs/crd-validation.ja.md) - v1beta1 移行判断と CEL/webhook の責務
+- [マルチテナント分離ポリシー](docs/tenant-isolation.ja.md) - テナント RBAC、アドレスプール、データプレーン境界
+- [IPv6 と Dual Stack の対応範囲](docs/ipv6-dual-stack.ja.md) - IPv6/dual-stack の対応範囲と制約
+- [Octavia 互換性と運用](docs/octavia-compatibility.ja.md) - API 一覧、冪等性、復旧、Tempest、アップグレード
 - [コントリビューションガイド](docs/contributing.ja.md) - プロジェクトへの貢献方法
 
 ## コントリビュート

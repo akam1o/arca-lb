@@ -1,0 +1,120 @@
+# セキュリティ強化 (v0.12.0)
+
+[English](./security.md) | [日本語](./security.ja.md)
+
+このドキュメントは v0.12.0 の arca-lb のセキュリティ方針（最小権限 RBAC、
+コンテナ強化、VPP/FRR ソケットアクセス、NetworkPolicy 例、SBOM、署名済み
+イメージ、検証コマンド）を説明します。脆弱性報告は
+[SECURITY.md](../SECURITY.md) を参照してください。
+
+## 最小権限 RBAC
+
+Operator / Agent の ClusterRole は `config/rbac/role.yaml` と Helm chart
+（`deploy/helm/arca-lb/templates/rbac.yaml`）で定義されています。
+
+| コンポーネント | リソース | Verb | 理由 |
+| --- | --- | --- | --- |
+| Operator | `arca.io/virtualips` | get, list, watch, update | reconcile と finalizer 管理 |
+| Operator | `arca.io/virtualips/status` | get, update | Ready と集約 status の更新 |
+| Operator | `arca.io/virtualips/finalizers` | update | 削除保護の cleanup |
+| Operator | `coordination.k8s.io/leases` | get, list, watch, create, update, patch, delete | leader election |
+| Operator | `events` | create, patch | Condition 変化 Event |
+| Agent | `arca.io/virtualips` | get, list, watch | informer watch |
+| Agent | `arca.io/virtualips/status` | get, update | Agent 別の health/status 観測 |
+| Agent | `coordination.k8s.io/leases` | get, create, update | 破壊的 rollout の直列化 |
+| Agent | `events` | create, patch | Condition 変化 Event |
+
+`config/rbac/role_test.go` で、Agent が status に対する `create`/`patch`/`delete`、
+lease に対する `delete`/`patch`、events に対する read/delete verb を持たないことを
+検証しています。ワイルドカード verb/resource は追加しないでください。
+
+## コンテナ強化
+
+### Operator
+
+- 非 root UID/GID 1000 で実行。
+- `allowPrivilegeEscalation: false`、`readOnlyRootFilesystem: true`。
+- 全 Linux capability を drop、`RuntimeDefault` seccomp。
+- metrics は既定で `127.0.0.1:8080` に bind。health probe の `:8081` のみ公開。
+
+### Agent
+
+同梱の Agent DaemonSet と Helm chart は以下で実行します。
+
+```yaml
+securityContext:
+  privileged: false
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+```
+
+Pod レベルの `seccompProfile: RuntimeDefault` と `/tmp` 用の書き込み可能な
+`emptyDir` も設定します。Agent はノードローカルのソケット権限のためにコンテナ内
+root UID で実行されますが、Linux capability は持たず権限昇格もできません。
+
+ホストパスはデータプレーンに必要なノードローカルのランタイムディレクトリのみです。
+
+- `/run/vpp`（VPP API/CLI ソケット。VPP 再起動でソケット inode が再作成される
+  ためディレクトリ mount）
+- `/run/frr`（FRR `vtysh` ソケット）
+- `/var/lib/arca-lb`（bbolt ローカル状態）
+
+Agent イメージには FRR クライアントツール（`vtysh`）と `iputils` を含みますが、
+VPP/FRR デーモンは含みません。
+
+### VPP API ソケットアクセス
+
+Agent は各 LB ノードの VPP API/CLI ソケットと FRR vty ソケットへの read/write
+アクセスが必要です。VPP 再起動でソケット inode が変わるため、個別ファイルではなく
+ディレクトリを hostPath mount しています。ノードのアクセス権を root/vpp/frr
+グループに限定し、Agent Pod は専用 LB ノードにのみスケジュールしてください
+（例: ノードラベル/taint と Helm の `agent.nodeSelector`）。
+
+## NetworkPolicy の例
+
+`deploy/kubernetes/networkpolicy-examples.yaml` に以下を用意しています。
+
+- Operator の health probe `:8081` と Kubernetes API/DNS への egress のみ許可する
+  NetworkPolicy
+- テナント namespace の default-deny ingress 例
+
+**重要:** Agent は `hostNetwork: true` のため Kubernetes NetworkPolicy は適用
+されません。Agent の通信はノード firewall、security group、専用 LB ノードネットワーク
+で制限してください。例の CIDR（`10.43.0.0/16`、`192.168.1.0/24`）は環境に合わせて
+変更してください。Helm chart では `networkPolicy.enabled=true` で Operator 用
+ポリシーを描画できます。
+
+## SBOM と署名済みイメージ
+
+リリースビルド（`.github/workflows/build.yml`）は以下を生成・添付します。
+
+- Trivy による CycloneDX SBOM:
+  `arca-lb-operator-<version>.cdx.json`、`arca-lb-agent-<version>.cdx.json`
+- GHCR に push したイメージタグへの keyless Sigstore Cosign 署名
+  （GitHub Actions OIDC、transparency log）
+- バイナリ/イメージアーカイブの SHA-256 チェックサム
+
+リリースイメージの署名検証:
+
+```bash
+cosign verify \
+  --certificate-identity-regexp 'https://github.com/akam1o/arca-lb/.github/workflows/build.yml@refs/tags/v.*' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  ghcr.io/akam1o/arca-lb-agent:v0.12.0
+```
+
+SBOM の確認:
+
+```bash
+trivy sbom arca-lb-agent-v0.12.0.cdx.json
+```
+
+CI では `govulncheck ./...` と、修正可能な CRITICAL/HIGH で失敗する Trivy
+イメージスキャンも実行します。
+
+## 脆弱性報告と対応
+
+非公開の GitHub Security Advisory による報告窓口、サポートバージョン、対応目標、
+開示プロセス、対象外項目は [SECURITY.md](../SECURITY.md) を参照してください。

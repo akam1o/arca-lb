@@ -80,7 +80,7 @@ log:
 | `agent.id` | Agent の一意な識別子（agent ID として検証され、空の場合はホスト名を使用） | ホスト名 |
 | `agent.storePath` | bbolt データベースファイルのパス | `/var/lib/arca-lb/agent.db` |
 | `agent.reconcileInterval` | 安全網の Reconcile と route 検証の間隔（イベント発生時は即座に Reconcile） | `30s` |
-| `agent.statusTTL` | VirtualIP status に書き込むこの Agent の観測値の TTL。正の値が必要。`1h` を超える値は status updater で `1h` に丸められます。 | `2m` |
+| `agent.statusTTL` | VirtualIP status に書き込むこの Agent の観測値の TTL。正の値が必要。`1h` を超える値は status updater で `1h` に丸められます。変化しない観測は TTL の半分で更新し、重複書き込みをスキップします。 | `2m` |
 
 ### Kubernetes 設定
 

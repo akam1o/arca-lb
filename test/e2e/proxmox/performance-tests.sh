@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# v0.11.0 performance and scalability tests for the Proxmox lab.
+# v0.11.0-v0.14.0 performance and scalability tests for the Proxmox lab.
 #
 # Modes:
 #   RUN_BULK=1 (default): create/update/delete VIP_COUNT VirtualIPs and measure
@@ -27,7 +27,11 @@ BACKEND2="${BACKEND2:-10.80.0.12}"
 VIP_COUNT="${VIP_COUNT:-100}"
 BACKENDS_PER_VIP="${BACKENDS_PER_VIP:-2}"
 BULK_TIMEOUT="${BULK_TIMEOUT:-600}"
+BULK_CYCLES="${BULK_CYCLES:-1}"
+BULK_MAX_CONVERGENCE="${BULK_MAX_CONVERGENCE:-120}"
+BULK_ENFORCE="${BULK_ENFORCE:-1}"
 BULK_PHASES="${BULK_PHASES:-create update delete}"
+BULK_TTL_HOLD_SECONDS="${BULK_TTL_HOLD_SECONDS:-0}"
 RUN_BULK="${RUN_BULK:-1}"
 RUN_TRAFFIC="${RUN_TRAFFIC:-1}"
 LOAD_DURATION="${LOAD_DURATION:-5}"
@@ -130,6 +134,7 @@ api_metrics_line() {
 import sys
 total = 0.0
 vips = 0.0
+status_writes = 0.0
 for line in sys.stdin:
   if not line.startswith("apiserver_request_total{"):
     continue
@@ -143,8 +148,58 @@ for line in sys.stdin:
   total += value
   if "resource=\"virtualips\"" in parts[0]:
     vips += value
-print(f"{total:.6f} {vips:.6f}")
+    if "subresource=\"status\"" in parts[0] and ("verb=\"PUT\"" in parts[0] or "verb=\"PATCH\"" in parts[0]):
+      status_writes += value
+print(f"{total:.6f} {vips:.6f} {status_writes:.6f}")
 '
+}
+
+agent_restart_info() {
+  kubectl get pods -n arca-lb-system -l app.kubernetes.io/name=arca-lb-agent -o json 2>/dev/null | python3 -c '
+import json, sys
+try:
+    items = json.load(sys.stdin).get("items", [])
+except Exception:
+    print("0 unknown")
+    sys.exit(0)
+restarts = 0
+reasons = []
+for pod in items:
+    for cs in pod.get("status", {}).get("containerStatuses", []):
+        restarts += int(cs.get("restartCount", 0))
+        last = (cs.get("lastState") or {}).get("terminated") or {}
+        if last.get("reason"):
+            reasons.append(last.get("reason"))
+print(restarts, ",".join(reasons) if reasons else "none")
+'
+}
+
+start_agent_sampler() {
+  local phase="$1"
+  SAMPLER_FILE="$RESULTS_DIR/sampler-${RESULT_LABEL}-${phase}.txt"
+  : >"$SAMPLER_FILE"
+  (
+    while true; do
+      value=$(run_lb "$LB1" "curl -sf http://127.0.0.1:9090/metrics | awk '/^process_resident_memory_bytes /{printf \"%.0f\", \$2}'" 2>/dev/null || true)
+      [ -n "$value" ] && echo "$value" >>"$SAMPLER_FILE"
+      sleep 5
+    done
+  ) &
+  SAMPLER_PID=$!
+}
+
+stop_agent_sampler() {
+  kill "$SAMPLER_PID" >/dev/null 2>&1 || true
+  wait "$SAMPLER_PID" 2>/dev/null || true
+  PEAK_RSS_MB=$(python3 - "$SAMPLER_FILE" <<'PY'
+import sys
+try:
+    vals = [float(x.strip()) for x in open(sys.argv[1]) if x.strip()]
+except Exception:
+    vals = []
+print(f"{max(vals)/(1024*1024):.1f}" if vals else "0.0")
+PY
+)
 }
 
 collect_environment() {
@@ -234,6 +289,37 @@ for vip in items:
 ' "$want"
 }
 
+observations_fresh() {
+  kubectl get virtualips -l arcalb-perf=bulk -o json 2>/dev/null | python3 -c '
+import datetime, json, sys
+items = json.load(sys.stdin).get("items", [])
+if not items:
+    sys.exit(1)
+now = datetime.datetime.now(datetime.timezone.utc)
+for vip in items:
+    gen = vip["metadata"].get("generation", 0)
+    st = vip.get("status", {})
+    if st.get("observedGeneration") != gen:
+        sys.exit(1)
+    conds = {c.get("type"): c.get("status") for c in st.get("conditions", [])}
+    if conds.get("ConfigInSync") != "True":
+        sys.exit(1)
+    agents = st.get("agentStatuses", [])
+    if not agents:
+        sys.exit(1)
+    for agent in agents:
+        if agent.get("observedGeneration") != gen:
+            sys.exit(1)
+        raw = agent.get("lastUpdateTime")
+        ttl = int(agent.get("ttlSeconds") or 120)
+        if not raw:
+            sys.exit(1)
+        ts = datetime.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if (now - ts).total_seconds() > ttl:
+            sys.exit(1)
+'
+}
+
 bulk_empty() {
   local count
   count=$(kubectl get virtualips -l arcalb-perf=bulk -o json 2>/dev/null | python3 -c 'import json,sys; print(len(json.load(sys.stdin).get("items",[])))' 2>/dev/null || echo 1)
@@ -241,8 +327,8 @@ bulk_empty() {
 }
 
 emit_delta() {
-  local phase="$1" elapsed="$2" before_agent="$3" after_agent="$4" before_api="$5" after_api="$6"
-  python3 - "$phase" "$elapsed" "$before_agent" "$after_agent" "$before_api" "$after_api" "$VIP_COUNT" "$BACKENDS_PER_VIP" "$RESULT_LABEL" <<'PY' | tee -a "$SUMMARY"
+  local phase="$1" elapsed="$2" before_agent="$3" after_agent="$4" before_api="$5" after_api="$6" peak_rss="$7" restarts_before="$8" restarts_after="$9" restart_reasons="${10}"
+  python3 - "$phase" "$elapsed" "$before_agent" "$after_agent" "$before_api" "$after_api" "$VIP_COUNT" "$BACKENDS_PER_VIP" "$RESULT_LABEL" "$peak_rss" "$restarts_before" "$restarts_after" "$restart_reasons" <<'PY' | tee -a "$SUMMARY"
 import sys
 phase, elapsed = sys.argv[1], float(sys.argv[2])
 b = list(map(float, sys.argv[3].split()))
@@ -251,6 +337,9 @@ api_b = list(map(float, sys.argv[5].split()))
 api_a = list(map(float, sys.argv[6].split()))
 vips, be = int(sys.argv[7]), int(sys.argv[8])
 label = sys.argv[9]
+peak_rss = float(sys.argv[10])
+restarts_before, restarts_after = int(sys.argv[11]), int(sys.argv[12])
+restart_reasons = sys.argv[13]
 elapsed = max(elapsed, 0.001)
 cpu_cores = (a[0] - b[0]) / elapsed
 rss_mb = a[1] / (1024 * 1024)
@@ -262,53 +351,70 @@ failures_delta = a[4] - b[4]
 mismatch = a[5]
 api_total_rate = (api_a[0] - api_b[0]) / elapsed
 api_vip_rate = (api_a[1] - api_b[1]) / elapsed
-print(f"RESULT phase={phase} label={label} vips={vips} backends={vips*be} elapsed_s={elapsed:.2f} agent_cpu_cores={cpu_cores:.3f} agent_rss_mb={rss_mb:.1f} agent_rss_delta_mb={rss_delta_mb:.1f} goroutines={goroutines:.0f} goroutines_delta={goroutines_delta:.0f} open_fds={fds:.0f} failures_delta={failures_delta:.0f} mismatch_series_sum={mismatch:.0f} api_requests_per_s={api_total_rate:.1f} api_virtualip_requests_per_s={api_vip_rate:.1f}")
+api_status_writes = api_a[2] - api_b[2]
+api_status_write_rate = api_status_writes / elapsed
+print(f"RESULT phase={phase} label={label} vips={vips} backends={vips*be} elapsed_s={elapsed:.2f} agent_cpu_cores={cpu_cores:.3f} agent_rss_mb={rss_mb:.1f} agent_peak_rss_mb={peak_rss:.1f} agent_rss_delta_mb={rss_delta_mb:.1f} goroutines={goroutines:.0f} goroutines_delta={goroutines_delta:.0f} open_fds={fds:.0f} failures_delta={failures_delta:.0f} mismatch_series_sum={mismatch:.0f} api_requests_per_s={api_total_rate:.1f} api_virtualip_requests_per_s={api_vip_rate:.1f} api_status_writes={api_status_writes:.0f} api_status_writes_per_s={api_status_write_rate:.2f} restarts_before={restarts_before} restarts_after={restarts_after} restart_reasons={restart_reasons}")
 PY
 }
 
+run_bulk_phase() {
+  local phase="$1" cycle="$2" manifest="$3" timeout="$4"
+  local before_agent after_agent before_api after_api start elapsed peak_rss="0.0"
+  local restarts_before restarts_after restart_reasons_before restart_reasons_after
+  read -r restarts_before restart_reasons_before <<<"$(agent_restart_info)"
+  before_agent="$(agent_metrics_line)"
+  before_api="$(api_metrics_line)"
+  start_agent_sampler "${phase}-c${cycle}"
+  start=$(date +%s)
+  if [ "$phase" = "delete" ]; then
+    kubectl delete -f "$manifest" >/dev/null
+    wait_until "bulk VIP delete convergence (cycle ${cycle}, ${VIP_COUNT} VIPs)" "$timeout" bulk_empty
+  else
+    kubectl apply -f "$manifest" >/dev/null
+    wait_until "bulk VIP ${phase} convergence (cycle ${cycle}, ${VIP_COUNT} VIPs)" "$timeout" bulk_converged "$VIP_COUNT"
+  fi
+  elapsed=$(( $(date +%s) - start ))
+  stop_agent_sampler
+  peak_rss="$PEAK_RSS_MB"
+  after_agent="$(agent_metrics_line)"
+  after_api="$(api_metrics_line)"
+  read -r restarts_after restart_reasons_after <<<"$(agent_restart_info)"
+  if [ "$BULK_ENFORCE" = "1" ] && [ "$elapsed" -gt "$BULK_MAX_CONVERGENCE" ]; then
+    echo "error: ${phase} convergence ${elapsed}s exceeded ${BULK_MAX_CONVERGENCE}s" >&2
+    exit 1
+  fi
+  if [ "$BULK_ENFORCE" = "1" ] && [ "$restarts_after" != "$restarts_before" ]; then
+    echo "error: Agent restarted during ${phase} (${restarts_before} -> ${restarts_after}, reasons=${restart_reasons_after})" >&2
+    exit 1
+  fi
+  emit_delta "${phase}-cycle${cycle}" "$elapsed" "$before_agent" "$after_agent" "$before_api" "$after_api" "$peak_rss" "$restarts_before" "$restarts_after" "$restart_reasons_after"
+}
+
 run_bulk_tests() {
-  log_section "control-plane bulk test (VIP_COUNT=${VIP_COUNT}, BACKENDS_PER_VIP=${BACKENDS_PER_VIP})"
+  log_section "control-plane bulk test (VIP_COUNT=${VIP_COUNT}, BACKENDS_PER_VIP=${BACKENDS_PER_VIP}, CYCLES=${BULK_CYCLES})"
   local manifest1="$RESULTS_DIR/bulk-create.yaml"
   local manifest2="$RESULTS_DIR/bulk-update.yaml"
   generate_bulk_manifests 1 "$manifest1"
   generate_bulk_manifests 2 "$manifest2"
 
-  local before_agent before_api after_agent after_api start elapsed
-  if [[ " $BULK_PHASES " == *" create "* ]]; then
-    before_agent="$(agent_metrics_line)"
-    before_api="$(api_metrics_line)"
-    start=$(date +%s)
-    kubectl apply -f "$manifest1" >/dev/null
-    wait_until "bulk VIP create convergence (${VIP_COUNT} VIPs)" "$BULK_TIMEOUT" bulk_converged "$VIP_COUNT"
-    elapsed=$(( $(date +%s) - start ))
-    after_agent="$(agent_metrics_line)"
-    after_api="$(api_metrics_line)"
-    emit_delta create "$elapsed" "$before_agent" "$after_agent" "$before_api" "$after_api"
-  fi
-
-  if [[ " $BULK_PHASES " == *" update "* ]]; then
-    before_agent="$(agent_metrics_line)"
-    before_api="$(api_metrics_line)"
-    start=$(date +%s)
-    kubectl apply -f "$manifest2" >/dev/null
-    wait_until "bulk VIP update convergence (weight change)" "$BULK_TIMEOUT" bulk_converged "$VIP_COUNT"
-    elapsed=$(( $(date +%s) - start ))
-    after_agent="$(agent_metrics_line)"
-    after_api="$(api_metrics_line)"
-    emit_delta update "$elapsed" "$before_agent" "$after_agent" "$before_api" "$after_api"
-  fi
-
-  if [[ " $BULK_PHASES " == *" delete "* ]]; then
-    before_agent="$(agent_metrics_line)"
-    before_api="$(api_metrics_line)"
-    start=$(date +%s)
-    kubectl delete -f "$manifest2" >/dev/null
-    wait_until "bulk VIP deletion convergence" "$BULK_TIMEOUT" bulk_empty
-    elapsed=$(( $(date +%s) - start ))
-    after_agent="$(agent_metrics_line)"
-    after_api="$(api_metrics_line)"
-    emit_delta delete "$elapsed" "$before_agent" "$after_agent" "$before_api" "$after_api"
-  fi
+  local cycle
+  for cycle in $(seq 1 "$BULK_CYCLES"); do
+    log "--- cycle ${cycle}/${BULK_CYCLES} ---"
+    if [[ " $BULK_PHASES " == *" create "* ]]; then
+      run_bulk_phase create "$cycle" "$manifest1" "$BULK_TIMEOUT"
+      if [ "$cycle" = "1" ] && [ "$BULK_TTL_HOLD_SECONDS" -gt 0 ]; then
+        log "--- holding ${BULK_TTL_HOLD_SECONDS}s to verify observations stay within TTL ---"
+        sleep "$BULK_TTL_HOLD_SECONDS"
+        wait_until "all agent observations remain fresh within TTL after ${BULK_TTL_HOLD_SECONDS}s" 30 observations_fresh
+      fi
+    fi
+    if [[ " $BULK_PHASES " == *" update "* ]]; then
+      run_bulk_phase update "$cycle" "$manifest2" "$BULK_TIMEOUT"
+    fi
+    if [[ " $BULK_PHASES " == *" delete "* ]]; then
+      run_bulk_phase delete "$cycle" "$manifest2" "$BULK_TIMEOUT"
+    fi
+  done
 }
 
 find_go() {

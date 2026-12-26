@@ -168,6 +168,8 @@ packet sizes, CPU core comparison, and endurance):
 
 ```bash
 RUN_BULK=0 RUN_TRAFFIC=1 ./test/e2e/proxmox/performance-tests.sh
+RUN_BULK=1 RUN_TRAFFIC=0 VIP_COUNT=200 BULK_CYCLES=3 ./test/e2e/proxmox/performance-tests.sh
+./test/e2e/proxmox/restart-recovery-tests.sh
 ./test/e2e/proxmox/set-lb-cores.sh 1
 DURATION_SECONDS=600 ./test/e2e/proxmox/endurance-tests.sh
 ```
@@ -246,6 +248,7 @@ REMOVE_BRIDGE=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.s
 | `test/e2e/proxmox/set-lb-cores.sh` | Change LB VM vCPU cores for comparison runs |
 | `test/e2e/proxmox/perf-server/` | Lightweight Go HTTP server for deterministic payload tests |
 | `test/e2e/proxmox/ha-operator-tests.sh` | HA Operator leader failover and status recovery test |
+| `test/e2e/proxmox/restart-recovery-tests.sh` | v0.14.0 stale route/VPP cleanup timing on Agent restart |
 | `test/helm/chart-test.sh` | Helm chart lint/render/HA/security validation |
 | `test/e2e/proxmox/conn_probe.py` | Keep-alive connection probe used by failure tests |
 | `test/e2e/proxmox/destroy-lab.sh` | Destroy lab VMs |

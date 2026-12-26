@@ -223,6 +223,69 @@ DPDK プラグインも未ロードです。そのためラボで有意な NUMA/
 観測されませんでした。より長時間・高負荷の soak は対象ハードウェアで再実施して
 ください。
 
+## v0.14.0 大量更新と復旧時間
+
+### 重複する status 書き込みの削減
+
+Agent の status updater は、望ましい AgentStatus（generation、backend
+正常性/bitmap、Conditions）が保存済みのものと等価で、最後の観測が
+`agent.statusTTL` の半分（既定 2m なら 60 秒）より新しい場合、`VirtualIP`
+status の書き込みをスキップします。等価な更新では Condition の transition time を
+保持します。`UpdateHealthCheckCondition` も重複する `HealthCheckReady` 書き込みを
+スキップします。これにより正常な観測を TTL 内に保ちつつ、safety-net reconcile ごとの
+status churn を避けます。
+
+- 100 VIP を 130 秒（2m TTL 超）アイドル: 全 VIP が `ConfigInSync=True` を維持し、
+  全 Agent 観測が TTL 内に留まりました。
+- 100 VIP 作成: 36 秒、status 書き込み 922 回。削除: 20 秒、**status 書き込み 0 回**。
+- 200 VIP サイクル: 作成 64-72 秒で初期 status 書き込み 6.3-7.4k（初期観測/health
+  遷移）、更新 16-33 秒で 1.5-3.3k、削除 42-43 秒で 116-134 回。定常更新はスキップ。
+
+### 200 VIP 3 サイクル受入試験（2 vCPU / 4 GiB LB、Agent limit 512 MiB）
+
+`RUN_BULK=1 RUN_TRAFFIC=0 VIP_COUNT=200 BULK_CYCLES=3 BULK_PHASES="create update delete"`:
+
+| サイクル | フェーズ | 収束 | ピーク RSS | Agent restart | API status 書き込み | 結果 |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| 1 | create | 64s | 71.5 MB | 0 | 6,329 | PASS |
+| 1 | update | 18s | 77.4 MB | 0 | 1,684 | PASS |
+| 1 | delete | 42s | 78.7 MB | 0 | 121 | PASS |
+| 2 | create | 72s | 77.1 MB | 0 | 7,370 | PASS |
+| 2 | update | 16s | 78.2 MB | 0 | 1,480 | PASS |
+| 2 | delete | 42s | 79.5 MB | 0 | 116 | PASS |
+| 3 | create | 64s | 75.8 MB | 0 | 6,508 | PASS |
+| 3 | update | 33s | 85.7 MB | 0 | 3,301 | PASS |
+| 3 | delete | 43s | 84.0 MB | 0 | 134 | PASS |
+
+全操作が **120 秒目標**以内（最大 72 秒）に収束し、**予期しない Agent restart は
+0 回**（restart reason: none）、config mismatch 0、Agent ピーク RSS 85.7 MB、
+最大 goroutine 446（作成中）・削除後 43 でした。`failures_delta` は初期作成で 7-10
+（health probe 遷移）、更新で 0-1、削除では series 削除に伴い負値でした。
+
+### 再起動時の古い経路撤回時間
+
+`test/e2e/proxmox/restart-recovery-tests.sh` は一時 VIP を作成し、LB1 の Agent
+runtime を停止、LB1 停止中に Kubernetes から VIP を削除してから LB1 を再起動し、
+ローカル store に残った古い VPP VIP/FRR 経路のクリーンアップ時間を計測します。
+
+| 一時 VIP 数 | 経過時間（k3s-agent 起動 → クリーンアップ完了） | 残存経路 / VPP VIP |
+| ---: | ---: | --- |
+| 50 | 10 秒 | 0 / 0 |
+| 200 | 11 秒 | 0 / 0 |
+
+Agent は Ready になる前に起動時の stale クリーンアップで全 retained 経路を撤回し
+古い VPP VIP を削除しました。手動クリーンアップは不要でした。
+
+### 500 / 1,000 VIP のベンチマークとサポート上限
+
+- 500 VIP（2 vCPU / 4 GiB LB、Agent limit 512 MiB）: 作成が 240 秒以内に収束せず、
+  Agent restart は 0。この構成では合格規模ではありません。
+- 1,000 VIP: v0.11 の実行で 256/512 MiB 時に OOMKilled。この構成では合格規模では
+  なく、control-plane/Agent の増強と別途検証が必要です。
+- **このラボ構成で公開するサポート範囲:** 2 vCPU/4 GiB LB VM、Agent memory limit
+  512 MiB、`kubernetes.qps=50`、`burst=100` で 100 および 200 VIP（それぞれ
+  200 / 400 backend）。それ以上の規模は構成別ベンチマーク合格後に公開します。
+
 ## 生結果と再現手順の補足
 
 テストスクリプトは `RESULTS_DIR` に生出力とサマリーを保存します。

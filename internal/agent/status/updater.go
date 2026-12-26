@@ -13,6 +13,7 @@ import (
 	v1alpha1 "github.com/akam1o/arca-lb/api/v1alpha1"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -86,6 +87,7 @@ type Updater struct {
 	agentID        string
 	agentStatusTTL time.Duration
 	logger         *slog.Logger
+	now            func() time.Time
 }
 
 // NewUpdater creates a Kubernetes-backed status updater.
@@ -122,6 +124,7 @@ func NewUpdater(cfg Config, logger *slog.Logger) (*Updater, error) {
 		agentID:        normalizeAgentID(cfg.AgentID),
 		agentStatusTTL: normalizeAgentStatusTTL(cfg.AgentStatusTTL),
 		logger:         logger.With("component", "status-updater"),
+		now:            time.Now,
 	}, nil
 }
 
@@ -159,7 +162,13 @@ func (u *Updater) UpdateVIPStatus(ctx context.Context, vip *v1alpha1.VirtualIP, 
 
 		agentID := normalizeAgentID(u.agentID)
 		statusTTL := u.effectiveAgentStatusTTL()
-		now := metav1.Now()
+		nowTime := u.currentTime()
+		now := metav1.NewTime(nowTime)
+		existing := findAgentStatus(current.Status.AgentStatuses, agentID)
+		var preservedConditions []metav1.Condition
+		if existing != nil && existing.ObservedGeneration == vip.Generation {
+			preservedConditions = append([]metav1.Condition(nil), existing.Conditions...)
+		}
 		agentStatus := v1alpha1.AgentStatus{
 			AgentID:            agentID,
 			ObservedGeneration: vip.Generation,
@@ -169,6 +178,7 @@ func (u *Updater) UpdateVIPStatus(ctx context.Context, vip *v1alpha1.VirtualIP, 
 			HealthyBackendBitmap: buildHealthyBackendBitmap(
 				vip.Spec.Backends, healthySet,
 			),
+			Conditions:     preservedConditions,
 			LastUpdateTime: &now,
 			TTLSeconds:     durationSeconds(statusTTL),
 		}
@@ -177,11 +187,16 @@ func (u *Updater) UpdateVIPStatus(ctx context.Context, vip *v1alpha1.VirtualIP, 
 			meta.SetStatusCondition(&agentStatus.Conditions, condition)
 		}
 
+		if existing != nil && agentStatusEquivalent(existing, &agentStatus) &&
+			agentStatusFresh(existing, nowTime, statusRefreshInterval(statusTTL)) {
+			return nil
+		}
+
 		oldConditions := append([]metav1.Condition(nil), current.Status.Conditions...)
 		current.Status.AgentStatuses = upsertAgentStatus(
 			current.Status.AgentStatuses, agentStatus, vip.Generation,
 		)
-		RefreshAggregateStatus(&current, vip.Generation, now.Time, statusTTL)
+		RefreshAggregateStatus(&current, vip.Generation, nowTime, statusTTL)
 		current.Status = SanitizeVirtualIPStatus(current.Status)
 
 		if err := u.client.Status().Update(ctx, &current); err != nil {
@@ -218,9 +233,16 @@ func (u *Updater) UpdateHealthCheckCondition(ctx context.Context, vip *v1alpha1.
 			return nil
 		}
 
-		oldConditions := append([]metav1.Condition(nil), current.Status.Conditions...)
 		condition.Type = ConditionHealthCheckReady
 		condition.ObservedGeneration = vip.Generation
+		if existing := meta.FindStatusCondition(current.Status.Conditions, ConditionHealthCheckReady); existing != nil &&
+			existing.Status == condition.Status &&
+			existing.Reason == condition.Reason &&
+			existing.Message == condition.Message &&
+			existing.ObservedGeneration == condition.ObservedGeneration {
+			return nil
+		}
+		oldConditions := append([]metav1.Condition(nil), current.Status.Conditions...)
 		meta.SetStatusCondition(&current.Status.Conditions, condition)
 		if condition.Status == metav1.ConditionFalse {
 			RefreshAggregateStatus(&current, vip.Generation, time.Now(), u.effectiveAgentStatusTTL())
@@ -235,6 +257,79 @@ func (u *Updater) UpdateHealthCheckCondition(ctx context.Context, vip *v1alpha1.
 		u.emitConditionEvents(&current, oldConditions, current.Status.Conditions)
 		return nil
 	})
+}
+
+func (u *Updater) currentTime() time.Time {
+	if u != nil && u.now != nil {
+		return u.now()
+	}
+	return time.Now()
+}
+
+func statusRefreshInterval(ttl time.Duration) time.Duration {
+	ttl = normalizeAgentStatusTTL(ttl)
+	interval := ttl / 2
+	if interval < time.Second {
+		interval = time.Second
+	}
+	return interval
+}
+
+func findAgentStatus(statuses []v1alpha1.AgentStatus, agentID string) *v1alpha1.AgentStatus {
+	for i := range statuses {
+		if statuses[i].AgentID == agentID {
+			return &statuses[i]
+		}
+	}
+	return nil
+}
+
+func agentStatusEquivalent(existing, desired *v1alpha1.AgentStatus) bool {
+	if existing == nil || desired == nil {
+		return false
+	}
+	if existing.AgentID != desired.AgentID ||
+		existing.ObservedGeneration != desired.ObservedGeneration ||
+		existing.TotalBackends != desired.TotalBackends ||
+		existing.HealthyBackends != desired.HealthyBackends ||
+		existing.HealthyBackendBitmap != desired.HealthyBackendBitmap ||
+		existing.TTLSeconds != desired.TTLSeconds {
+		return false
+	}
+	if !equality.Semantic.DeepEqual(existing.Backends, desired.Backends) {
+		return false
+	}
+	return conditionsEquivalent(existing.Conditions, desired.Conditions)
+}
+
+func conditionsEquivalent(left, right []metav1.Condition) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	byType := make(map[string]metav1.Condition, len(left))
+	for _, condition := range left {
+		byType[condition.Type] = condition
+	}
+	for _, condition := range right {
+		prev, ok := byType[condition.Type]
+		if !ok {
+			return false
+		}
+		if prev.Status != condition.Status ||
+			prev.Reason != condition.Reason ||
+			prev.Message != condition.Message ||
+			prev.ObservedGeneration != condition.ObservedGeneration {
+			return false
+		}
+	}
+	return true
+}
+
+func agentStatusFresh(existing *v1alpha1.AgentStatus, now time.Time, refreshInterval time.Duration) bool {
+	if existing == nil || existing.LastUpdateTime == nil {
+		return false
+	}
+	return now.Sub(existing.LastUpdateTime.Time) < refreshInterval
 }
 
 func (u *Updater) emitConditionEvents(vip *v1alpha1.VirtualIP, oldConditions, newConditions []metav1.Condition) {

@@ -103,6 +103,10 @@ func run() int {
 		}
 	}()
 
+	if cfg.Agent.Source == "controller" {
+		return runControllerMode(ctx, cfg, logger)
+	}
+
 	// Open local store
 	st, err := store.Open(cfg.Agent.StorePath)
 	if err != nil {

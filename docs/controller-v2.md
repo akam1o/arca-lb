@@ -235,8 +235,9 @@ configuration and history persist across reconnects.
 
 ## Limitations
 
-- Agents still use CRD watches and the local bbolt store; v0.18 migrates them
-  to the Controller stream and removes the local database.
+- v0.18 adds a stateless Controller-stream Agent source (`agent.source: controller`);
+  the CRD watch source remains available for incremental node migration. See
+  [Stateless Controller-Stream Agent](./stateless-agent.md).
 - Active-active Controllers and delta synchronization are planned for v0.19.
 - Dedicated etcd backup/restore and certificate rotation procedures are
   expanded in v0.23.

@@ -78,9 +78,28 @@ log:
 | パラメータ | 説明 | デフォルト |
 |-----------|------|-----------|
 | `agent.id` | Agent の一意な識別子（agent ID として検証され、空の場合はホスト名を使用） | ホスト名 |
+| `agent.source` | 設定取得元：`kubernetes`（CRD watch）または `controller`（ステートレス mTLS Controller ストリーム） | `kubernetes` |
 | `agent.storePath` | bbolt データベースファイルのパス | `/var/lib/arca-lb/agent.db` |
 | `agent.reconcileInterval` | 安全網の Reconcile と route 検証の間隔（イベント発生時は即座に Reconcile） | `30s` |
 | `agent.statusTTL` | VirtualIP status に書き込むこの Agent の観測値の TTL。正の値が必要。`1h` を超える値は status updater で `1h` に丸められます。変化しない観測は TTL の半分で更新し、重複書き込みをスキップします。 | `2m` |
+
+### Controller ソース設定
+
+`agent.source` が `controller` の場合、Agent は Kubernetes API 資格情報とローカル DB を使用しません。mTLS で Controller に登録し、全量スナップショットを受信してリビジョン別 ACK/NACK とハートビートを送信し、直前の正常設定だけをメモリに保持します。
+
+| パラメータ | 説明 | デフォルト |
+|-----------|------|-----------|
+| `controller.endpoint` | Controller の gRPC エンドポイント | なし（必須） |
+| `controller.certFile` / `controller.keyFile` | mTLS 用 Agent クライアント証明書・鍵 | なし（必須） |
+| `controller.caFile` | Controller サーバを検証する CA バンドル | なし（必須） |
+| `controller.agentUUID` | 任意の不変 Agent UUID。空の場合は証明書識別子による冪等登録 | `""` |
+| `controller.targetRef` | 登録する DeploymentTarget 名 | なし（必須） |
+| `controller.clusterRef` | 登録する LBCluster 名 | なし（必須） |
+| `controller.nodeName` | 登録するノード名。既定は `agent.id` | `agent.id` |
+| `controller.version` | 登録・hello で送る Agent バージョン | `0.18.0` |
+| `controller.capabilities` | Controller と交渉する capability | `[controller-source, full-snapshot, ack-nack, stateless]` |
+| `controller.heartbeatInterval` | ハートビート間隔。正の値が必要 | `10s` |
+| `controller.reconnectMin` / `controller.reconnectMax` | 指数バックオフ再接続の下限・上限 | `1s` / `30s` |
 
 ### Kubernetes 設定
 
@@ -314,6 +333,13 @@ spec:
 |---------|-----------|------|
 | `ARCA_AGENT_CONFIG` | 設定ファイルパス | `cmd/arcalb-agent` が `--config` 空のときに読み込み。`--config` が優先。デフォルト `/etc/arca-lb/agent.yaml` |
 | `ARCA_AGENT_ID` | `agent.id` | |
+| `ARCA_AGENT_SOURCE` | `agent.source` | `kubernetes` または `controller` |
+| `ARCA_CONTROLLER_ENDPOINT` | `controller.endpoint` | |
+| `ARCA_CONTROLLER_CERT_FILE` / `ARCA_CONTROLLER_KEY_FILE` / `ARCA_CONTROLLER_CA_FILE` | `controller.certFile` / `keyFile` / `caFile` | |
+| `ARCA_CONTROLLER_AGENT_UUID` | `controller.agentUUID` | |
+| `ARCA_CONTROLLER_TARGET_REF` | `controller.targetRef` | |
+| `ARCA_CONTROLLER_CLUSTER_REF` | `controller.clusterRef` | |
+| `ARCA_CONTROLLER_NODE_NAME` | `controller.nodeName` | |
 | `ARCA_AGENT_STATUS_TTL` | `agent.statusTTL` | Go duration 文字列 |
 | `ARCA_KUBECONFIG` | `kubernetes.kubeconfig` | |
 | `ARCA_NAMESPACE` | `kubernetes.namespace` | |

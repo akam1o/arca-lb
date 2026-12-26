@@ -24,6 +24,7 @@ const (
 	ManagementService_ImportSnapshot_FullMethodName          = "/arcalb.controller.v1.ManagementService/ImportSnapshot"
 	ManagementService_GetAgentReport_FullMethodName          = "/arcalb.controller.v1.ManagementService/GetAgentReport"
 	ManagementService_GetSnapshot_FullMethodName             = "/arcalb.controller.v1.ManagementService/GetSnapshot"
+	ManagementService_ListAgentRegistrations_FullMethodName  = "/arcalb.controller.v1.ManagementService/ListAgentRegistrations"
 )
 
 // ManagementServiceClient is the client API for ManagementService service.
@@ -35,6 +36,7 @@ type ManagementServiceClient interface {
 	ImportSnapshot(ctx context.Context, in *ImportSnapshotRequest, opts ...grpc.CallOption) (*ImportSnapshotResponse, error)
 	GetAgentReport(ctx context.Context, in *GetAgentReportRequest, opts ...grpc.CallOption) (*GetAgentReportResponse, error)
 	GetSnapshot(ctx context.Context, in *GetSnapshotRequest, opts ...grpc.CallOption) (*GetSnapshotResponse, error)
+	ListAgentRegistrations(ctx context.Context, in *ListAgentRegistrationsRequest, opts ...grpc.CallOption) (*ListAgentRegistrationsResponse, error)
 }
 
 type managementServiceClient struct {
@@ -95,6 +97,16 @@ func (c *managementServiceClient) GetSnapshot(ctx context.Context, in *GetSnapsh
 	return out, nil
 }
 
+func (c *managementServiceClient) ListAgentRegistrations(ctx context.Context, in *ListAgentRegistrationsRequest, opts ...grpc.CallOption) (*ListAgentRegistrationsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListAgentRegistrationsResponse)
+	err := c.cc.Invoke(ctx, ManagementService_ListAgentRegistrations_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ManagementServiceServer is the server API for ManagementService service.
 // All implementations must embed UnimplementedManagementServiceServer
 // for forward compatibility.
@@ -104,6 +116,7 @@ type ManagementServiceServer interface {
 	ImportSnapshot(context.Context, *ImportSnapshotRequest) (*ImportSnapshotResponse, error)
 	GetAgentReport(context.Context, *GetAgentReportRequest) (*GetAgentReportResponse, error)
 	GetSnapshot(context.Context, *GetSnapshotRequest) (*GetSnapshotResponse, error)
+	ListAgentRegistrations(context.Context, *ListAgentRegistrationsRequest) (*ListAgentRegistrationsResponse, error)
 	mustEmbedUnimplementedManagementServiceServer()
 }
 
@@ -128,6 +141,9 @@ func (UnimplementedManagementServiceServer) GetAgentReport(context.Context, *Get
 }
 func (UnimplementedManagementServiceServer) GetSnapshot(context.Context, *GetSnapshotRequest) (*GetSnapshotResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetSnapshot not implemented")
+}
+func (UnimplementedManagementServiceServer) ListAgentRegistrations(context.Context, *ListAgentRegistrationsRequest) (*ListAgentRegistrationsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListAgentRegistrations not implemented")
 }
 func (UnimplementedManagementServiceServer) mustEmbedUnimplementedManagementServiceServer() {}
 func (UnimplementedManagementServiceServer) testEmbeddedByValue()                           {}
@@ -240,6 +256,24 @@ func _ManagementService_GetSnapshot_Handler(srv interface{}, ctx context.Context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ManagementService_ListAgentRegistrations_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListAgentRegistrationsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ManagementServiceServer).ListAgentRegistrations(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ManagementService_ListAgentRegistrations_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ManagementServiceServer).ListAgentRegistrations(ctx, req.(*ListAgentRegistrationsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // ManagementService_ServiceDesc is the grpc.ServiceDesc for ManagementService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -266,6 +300,10 @@ var ManagementService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetSnapshot",
 			Handler:    _ManagementService_GetSnapshot_Handler,
+		},
+		{
+			MethodName: "ListAgentRegistrations",
+			Handler:    _ManagementService_ListAgentRegistrations_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

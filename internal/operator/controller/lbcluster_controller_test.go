@@ -7,6 +7,8 @@ import (
 
 	v1alpha1 "github.com/akam1o/arca-lb/api/v1alpha1"
 	"github.com/akam1o/arca-lb/internal/lbcluster"
+	pb "github.com/akam1o/arca-lb/pkg/controllerapi/v1"
+	"google.golang.org/grpc"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -211,4 +213,55 @@ func metaFind(conditions []metav1.Condition, conditionType string) *metav1.Condi
 		}
 	}
 	return nil
+}
+
+type staticAgentListClient struct {
+	pb.ManagementServiceClient
+	agents []*pb.AgentRegistration
+}
+
+func (c *staticAgentListClient) ListAgentRegistrations(_ context.Context, _ *pb.ListAgentRegistrationsRequest, _ ...grpc.CallOption) (*pb.ListAgentRegistrationsResponse, error) {
+	return &pb.ListAgentRegistrationsResponse{Agents: c.agents}, nil
+}
+
+func TestLBClusterUsesControllerAgentRegistrationDuringMigration(t *testing.T) {
+	scheme := newClusterTestScheme(t)
+	cluster := &v1alpha1.LBCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "internal", Finalizers: []string{lbClusterFinalizerName}},
+		Spec:       v1alpha1.LBClusterSpec{TargetRef: "k8s-a", Nodes: []string{"lb03"}},
+	}
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).
+		WithStatusSubresource(&v1alpha1.LBCluster{}).
+		WithObjects(cluster, readyNode("lb03"), agentPod("lb03")).Build()
+	controllerClient := &staticAgentListClient{agents: []*pb.AgentRegistration{{
+		AgentUuid: "11111111-1111-1111-1111-111111111111", TargetRef: "k8s-a", ClusterRef: "internal",
+		NodeName: "lb03", AuthIdentity: "spiffe://arca/agent/lb03", Version: "0.18.0",
+		Capabilities: []string{"controller-source", "stateless"},
+	}}}
+	reconciler := &LBClusterReconciler{
+		Client: k8sClient, Scheme: scheme, Controller: controllerClient, ControllerTargetName: "k8s-a",
+	}
+	if _, err := reconciler.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "internal"}}); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	var got v1alpha1.LBCluster
+	if err := k8sClient.Get(context.Background(), types.NamespacedName{Name: "internal"}, &got); err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if !got.Status.Active || got.Status.ReadyNodes != 1 || !got.Status.NodeStatuses[0].AgentReady || got.Status.NodeStatuses[0].AgentVersion != "0.18.0" {
+		t.Fatalf("status with Controller-registered Agent = %+v, want active/ready", got.Status)
+	}
+
+	// Same node name on another target must not satisfy this cluster.
+	controllerClient.agents[0].TargetRef = "other-target"
+	controllerClient.agents[0].ClusterRef = "other-cluster"
+	if _, err := reconciler.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "internal"}}); err != nil {
+		t.Fatalf("Reconcile other target: %v", err)
+	}
+	if err := k8sClient.Get(context.Background(), types.NamespacedName{Name: "internal"}, &got); err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.Status.ReadyNodes != 0 || got.Status.NodeStatuses[0].AgentReady {
+		t.Fatalf("status with Agent on another target = %+v, want not ready", got.Status)
+	}
 }

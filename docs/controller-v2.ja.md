@@ -148,6 +148,6 @@ POSTGRES_DSN='postgres://arcalb:arcalb@127.0.0.1:15432/arcalb_test?sslmode=disab
 
 ## 制限事項
 
-- Agent は引き続き CRD watch とローカル bbolt store を使用します。v0.18 で Controller ストリームへ移行し、ローカル DB を廃止します。
+- v0.18 でステートレスな Controller ストリーム Agent ソース（`agent.source: controller`）を追加しました。段階移行のため CRD watch ソースも利用できます。[ステートレス Controller ストリーム Agent](./stateless-agent.ja.md) を参照してください。
 - アクティブ・アクティブ Controller と差分同期は v0.19 で予定しています。
 - 専用 etcd のバックアップ・リストアと証明書ローテーション手順は v0.23 で拡充します。

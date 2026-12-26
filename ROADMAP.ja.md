@@ -106,10 +106,10 @@ P0 は最優先の作業とリリースの必須条件、P1 は本番運用に�
 
 ## v0.18.0：ステートレス Agent への移行
 
-- [ ] Agent UUID を mTLS 証明書の識別子に紐付け、登録済みの展開先と LB クラスタへの所属を照合する。ノード名が同じでも別の展開先の設定を取得できず、状態報告も混在しないことを確認する。
-- [ ] ノードごとに設定取得元を 1 つに限定して段階移行する。Agent の CRD 監視、Status 直接更新、capability Lease を Controller 経由の配布・状態報告・機能通知に置き換える。移行中の二重適用や `LBCluster` の誤った無効化を防ぐ。
-- [ ] ローカル DB を廃止し、VPP・FRR への適用成功後に ACK する。失敗時は理由付きで NACK し、部分適用からメモリ上の直前の正常状態へ戻す。Agent 起動時は必ず全量同期する。
-- [ ] **完了条件：** DB・Kubernetes API 資格情報なしで稼働する。Controller 不通時に Agent だけが再起動した場合は既存の VPP・FRR 状態を確認し、一括削除せず待機する。ノード再起動で設定を失った場合は全量取得・正常性確認まで新規広報を抑止する。
+- [x] Agent UUID を mTLS 証明書の識別子に紐付け、登録済みの展開先と LB クラスタへの所属を照合する。ノード名が同じでも別の展開先の設定を取得できず、状態報告も混在しないことを確認する。Controller の登録は UUID を証明書識別子に結び付け、同一識別子の登録を再利用。ステートレス Agent 設定は UUID/証明書識別子を使用。異なる target 上の同名ノードが別スナップショット/UUID/レポートになり、別 target の UUID なりすましが拒否されることをサーバテストで確認。
+- [x] ノードごとに設定取得元を 1 つに限定して段階移行する。Agent の CRD 監視、Status 直接更新、capability Lease を Controller 経由の配布・状態報告・機能通知に置き換える。移行中の二重適用や `LBCluster` の誤った無効化を防ぐ。`agent.source: kubernetes|controller` を追加。Controller ソースは Kubernetes クライアント、status updater、Lease、watcher を開かず、Enrollment/Hello で capability を交渉。Operator の LBCluster controller は移行中、capability Lease に加えて `controller-source` capability を持つ Controller の AgentRegistration も受け入れる。
+- [x] ローカル DB を廃止し、VPP・FRR への適用成功後に ACK する。失敗時は理由付きで NACK し、部分適用からメモリ上の直前の正常状態へ戻す。Agent 起動時は必ず全量同期する。Controller ソースは bbolt DB を開かず、直前の正常スナップショットをメモリに保持し、検証・適用・ロールバックの後にリビジョン付き ACK/NACK を送信し、起動時に全量スナップショットを要求。
+- [x] **完了条件：** DB・Kubernetes API 資格情報なしで稼働する。Controller 不通時に Agent だけが再起動した場合は既存の VPP・FRR 状態を確認し、一括削除せず待機する。ノード再起動で設定を失った場合は全量取得・正常性確認まで新規広報を抑止する。Controller 不通時のステートレス起動がデータプレーン/ルーターを変更せず状態を保持すること、ヘルスチェック付き VIP がプローブ成功まで経路を広報しないこと、再起動/全量同期経路が空のメモリ状態から開始することをテストで確認。[ステートレス Controller ストリーム Agent](docs/stateless-agent.ja.md) を参照。
 
 ## v0.19.0：Controller の高可用性と差分同期
 

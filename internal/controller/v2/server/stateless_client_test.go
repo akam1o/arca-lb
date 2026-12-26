@@ -1,0 +1,179 @@
+package server
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	v1alpha1 "github.com/akam1o/arca-lb/api/v1alpha1"
+	"github.com/akam1o/arca-lb/internal/agent/dataplane"
+	"github.com/akam1o/arca-lb/internal/agent/routing"
+	"github.com/akam1o/arca-lb/internal/agent/stateless"
+	"github.com/akam1o/arca-lb/internal/controller/store/memory"
+	pb "github.com/akam1o/arca-lb/pkg/controllerapi/v1"
+)
+
+func TestStatelessAgentClientStreamsAppliesAndReports(t *testing.T) {
+	pki := newTestPKI(t)
+	st := memory.New()
+	tc := startTestController(t, pki, st)
+	mgmt := pb.NewManagementServiceClient(tc.dial(t, "operator"))
+	importInitial(t, mgmt, testVIP("default", "web", "public", "10.80.0.100"))
+
+	certFile, keyFile := pki.clientFiles(t, "spiffe://arca/agent/lb1")
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	applier := stateless.NewApplier(dataplane.NewNoop(), routing.NewNoop(), nil, logger)
+	client, err := stateless.NewClient(stateless.ClientConfig{
+		Endpoint:          tc.addr,
+		CertFile:          certFile,
+		KeyFile:           keyFile,
+		CAFile:            pki.caFile,
+		TargetRef:         "k8s-a",
+		ClusterRef:        "public",
+		NodeName:          "lb1",
+		Version:           "0.18.0",
+		Capabilities:      []string{"controller-source", "full-snapshot", "ack-nack", "stateless"},
+		HeartbeatInterval: 20 * time.Millisecond,
+		ReconnectMin:      10 * time.Millisecond,
+		ReconnectMax:      50 * time.Millisecond,
+	}, applier, logger)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	defer func() { _ = client.Close() }()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	synced := make(chan int64, 4)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = client.Run(ctx, func() { synced <- client.LastAppliedRevision() })
+	}()
+
+	select {
+	case rev := <-synced:
+		if rev != 1 {
+			t.Fatalf("first applied revision = %d, want 1", rev)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for first stateless snapshot")
+	}
+	agentUUID := client.AgentUUID()
+	if agentUUID == "" {
+		t.Fatal("client did not retain enrolled UUID")
+	}
+	waitReport := func(wantRev int64, wantStatus pb.ApplyStatus) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			resp, err := mgmt.GetAgentReport(context.Background(), &pb.GetAgentReportRequest{AgentUuid: agentUUID})
+			if err == nil && resp.GetFound() && resp.GetReport().GetRevision() == wantRev && resp.GetReport().GetStatus() == wantStatus {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("report = %+v err=%v, want revision %d status %v", resp, err, wantRev, wantStatus)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	waitReport(1, pb.ApplyStatus_APPLY_STATUS_APPLIED)
+
+	// Commit revision 2 and verify the stateless client applies and ACKs it.
+	if _, err := mgmt.ImportSnapshot(context.Background(), &pb.ImportSnapshotRequest{
+		Source: "kubernetes", Target: testTarget(),
+		Clusters: []*pb.LBClusterConfig{testCluster("public", "k8s-a", "lb1", "lb2"), testCluster("internal", "k8s-a", "lb3", "lb4")},
+		Vips:     []*pb.VirtualIPConfig{testVIP("default", "web", "public", "10.80.0.100"), testVIP("default", "web2", "public", "10.80.0.101")},
+		Prune:    true,
+	}); err != nil {
+		t.Fatalf("revision 2 import: %v", err)
+	}
+	select {
+	case rev := <-synced:
+		if rev != 2 {
+			t.Fatalf("second applied revision = %d, want 2", rev)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for revision 2 snapshot")
+	}
+	waitReport(2, pb.ApplyStatus_APPLY_STATUS_APPLIED)
+	if applier.LastGoodCount() != 2 {
+		t.Fatalf("applier last good count = %d, want 2", applier.LastGoodCount())
+	}
+
+	// Capability negotiation is persisted on the AgentRegistration.
+	agentsResp, err := mgmt.ListAgentRegistrations(context.Background(), &pb.ListAgentRegistrationsRequest{})
+	if err != nil || len(agentsResp.GetAgents()) != 1 || !hasString(agentsResp.GetAgents()[0].GetCapabilities(), "stateless") {
+		t.Fatalf("ListAgentRegistrations = %+v err=%v", agentsResp, err)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stateless client did not stop after context cancellation")
+	}
+}
+
+type trackingDP struct {
+	dataplane.DataPlane
+	calls atomic.Int64
+}
+
+func (d *trackingDP) ApplyVIP(ctx context.Context, vip *v1alpha1.VirtualIP, healthy []v1alpha1.BackendSpec) error {
+	d.calls.Add(1)
+	return d.DataPlane.ApplyVIP(ctx, vip, healthy)
+}
+func (d *trackingDP) RemoveVIP(ctx context.Context, vip *v1alpha1.VirtualIP) error {
+	d.calls.Add(1)
+	return d.DataPlane.RemoveVIP(ctx, vip)
+}
+
+type trackingRouter struct {
+	routing.Router
+	calls atomic.Int64
+}
+
+func (r *trackingRouter) AnnounceVIP(ctx context.Context, address string) error {
+	r.calls.Add(1)
+	return r.Router.AnnounceVIP(ctx, address)
+}
+func (r *trackingRouter) WithdrawVIP(ctx context.Context, address string) error {
+	r.calls.Add(1)
+	return r.Router.WithdrawVIP(ctx, address)
+}
+
+func TestStatelessAgentStartupWithUnreachableControllerPreservesRetainedState(t *testing.T) {
+	pki := newTestPKI(t)
+	certFile, keyFile := pki.clientFiles(t, "spiffe://arca/agent/lb1")
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	dp := &trackingDP{DataPlane: dataplane.NewNoop()}
+	router := &trackingRouter{Router: routing.NewNoop()}
+	applier := stateless.NewApplier(dp, router, nil, logger)
+	client, err := stateless.NewClient(stateless.ClientConfig{
+		Endpoint: "127.0.0.1:1", CertFile: certFile, KeyFile: keyFile, CAFile: pki.caFile,
+		TargetRef: "k8s-a", ClusterRef: "public", NodeName: "lb1", Version: "0.18.0",
+		Capabilities: []string{"controller-source"}, HeartbeatInterval: 20 * time.Millisecond,
+		ReconnectMin: 10 * time.Millisecond, ReconnectMax: 20 * time.Millisecond,
+	}, applier, logger)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	defer func() { _ = client.Close() }()
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	_ = client.Run(ctx, nil)
+	if dp.calls.Load() != 0 || router.calls.Load() != 0 || applier.LastGoodCount() != 0 {
+		t.Fatalf("unreachable Controller touched retained state: dp=%d router=%d good=%d", dp.calls.Load(), router.calls.Load(), applier.LastGoodCount())
+	}
+}
+
+func hasString(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}

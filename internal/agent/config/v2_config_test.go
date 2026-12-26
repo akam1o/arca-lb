@@ -845,3 +845,60 @@ func TestLoadV2Config_InvalidYAML(t *testing.T) {
 		t.Fatal("expected error for invalid YAML")
 	}
 }
+
+func TestLoadV2ConfigControllerSourceRequiresOnlyControllerCredentials(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "controller-agent.yaml")
+	data := []byte(`agent:
+  id: lb01
+  source: controller
+  storePath: /nonexistent/agent.db
+controller:
+  endpoint: controller.example.test:9443
+  certFile: /etc/arca-lb/agent/client.crt
+  keyFile: /etc/arca-lb/agent/client.key
+  caFile: /etc/arca-lb/agent/ca.crt
+  targetRef: k8s-a
+  clusterRef: public
+  nodeName: lb01
+dataplane:
+  type: noop
+routing:
+  type: noop
+`)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	cfg, err := LoadV2Config(path)
+	if err != nil {
+		t.Fatalf("LoadV2Config: %v", err)
+	}
+	if cfg.Agent.Source != "controller" || cfg.Controller.Endpoint != "controller.example.test:9443" {
+		t.Fatalf("controller config = source=%q endpoint=%q", cfg.Agent.Source, cfg.Controller.Endpoint)
+	}
+	if cfg.Controller.Version != "0.18.0" || cfg.Controller.HeartbeatInterval != 10*time.Second {
+		t.Fatalf("controller defaults = version=%q heartbeat=%s", cfg.Controller.Version, cfg.Controller.HeartbeatInterval)
+	}
+	if len(cfg.Controller.Capabilities) == 0 {
+		t.Fatal("controller capabilities default not applied")
+	}
+
+	badPath := filepath.Join(dir, "bad-controller-agent.yaml")
+	bad := []byte(`agent:
+  id: lb01
+  source: controller
+controller:
+  targetRef: k8s-a
+  clusterRef: public
+dataplane:
+  type: noop
+routing:
+  type: noop
+`)
+	if err := os.WriteFile(badPath, bad, 0600); err != nil {
+		t.Fatalf("write bad config: %v", err)
+	}
+	if _, err := LoadV2Config(badPath); err == nil {
+		t.Fatal("LoadV2Config accepted controller source without endpoint/credentials")
+	}
+}

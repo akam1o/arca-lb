@@ -1,0 +1,72 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: arca-lb-operator
+  labels:
+    {{- include "arca-lb.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["arca.io"]
+    resources: ["virtualips"]
+    verbs: ["get", "list", "watch", "update"]
+  - apiGroups: ["arca.io"]
+    resources: ["virtualips/status"]
+    verbs: ["get", "update"]
+  - apiGroups: ["arca.io"]
+    resources: ["virtualips/finalizers"]
+    verbs: ["update"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: arca-lb-operator
+  labels:
+    {{- include "arca-lb.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: arca-lb-operator
+subjects:
+  - kind: ServiceAccount
+    name: arca-lb-operator
+    namespace: {{ include "arca-lb.namespace" . }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: arca-lb-agent
+  labels:
+    {{- include "arca-lb.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["arca.io"]
+    resources: ["virtualips"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["arca.io"]
+    resources: ["virtualips/status"]
+    verbs: ["get", "update"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "create", "update"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: arca-lb-agent
+  labels:
+    {{- include "arca-lb.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: arca-lb-agent
+subjects:
+  - kind: ServiceAccount
+    name: arca-lb-agent
+    namespace: {{ include "arca-lb.namespace" . }}

@@ -211,6 +211,11 @@ For detailed documentation, see the `docs/` directory:
 - [High Availability and Recovery Verification](docs/ha-recovery.md) - failure scenarios, measurements, and limitations
 - [Observability and Operations](docs/observability.md) - metrics, alerts, dashboards, runbooks, and diagnostics
 - [Performance and Scalability Verification](docs/performance.md) - load test procedures, measurements, bottlenecks, and verified ranges
+- [Security Hardening](docs/security.md) - RBAC, container hardening, NetworkPolicy, SBOMs, and signed images
+- [CRD Validation Assessment](docs/crd-validation.md) - v1beta1 migration decision and CEL/webhook responsibilities
+- [Tenant Isolation Policy](docs/tenant-isolation.md) - multi-tenant RBAC, address pool, and data-plane boundaries
+- [IPv6 and Dual-Stack Support](docs/ipv6-dual-stack.md) - supported IPv6/dual-stack scope and limitations
+- [Octavia Compatibility and Operations](docs/octavia-compatibility.md) - API matrix, idempotency, recovery, Tempest, upgrades
 - [Contribution Guide](docs/contributing.md) - How to contribute to the project
 
 ## Contributing

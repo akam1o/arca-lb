@@ -16,5 +16,7 @@ Do not deploy an `arcalb-controller` Service or port 50051 stack for v2.
 - `deploy/observability/prometheus-rules.yaml` defines Prometheus alerts and runbook links.
 - `deploy/observability/grafana-dashboard.json` is the Grafana overview dashboard.
 - `scripts/collect-diagnostics.sh` collects a kubectl-only diagnostic bundle.
+- `deploy/kubernetes/networkpolicy-examples.yaml` provides Operator/tenant NetworkPolicy examples.
+- `deploy/helm/arca-lb/` is the Helm chart (HA Operator, hardened Agent, optional NetworkPolicy).
 
-See `docs/observability.md` for metrics, alert runbooks, and cardinality guidance.
+See `docs/observability.md`, `docs/security.md`, and `docs/installation.md` for metrics, security, and Helm install/upgrade guidance.

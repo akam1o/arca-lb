@@ -21,7 +21,6 @@ rules:
     verbs:
       - get
       - update
-      - patch
   - apiGroups:
       - arca.io
     resources:
@@ -70,7 +69,6 @@ rules:
     verbs:
       - get
       - update
-      - patch
   # Rollout coordination
   - apiGroups:
       - coordination.k8s.io
@@ -80,7 +78,6 @@ rules:
       - get
       - create
       - update
-      - patch
   # Condition change events
   - apiGroups:
       - ""

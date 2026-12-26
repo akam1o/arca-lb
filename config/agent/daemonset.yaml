@@ -76,6 +76,9 @@ spec:
     spec:
       serviceAccountName: arca-lb-agent
       hostNetwork: true
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: agent
           image: arcalb-agent:latest
@@ -133,6 +136,8 @@ spec:
               mountPath: /run/frr
             - name: agent-state
               mountPath: /var/lib/arca-lb
+            - name: tmp
+              mountPath: /tmp
           resources:
             limits:
               cpu: "1"
@@ -141,7 +146,12 @@ spec:
               cpu: 200m
               memory: 256Mi
           securityContext:
-            privileged: true
+            privileged: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
       volumes:
         - name: config
           configMap:
@@ -159,3 +169,5 @@ spec:
           hostPath:
             path: /var/lib/arca-lb
             type: DirectoryOrCreate
+        - name: tmp
+          emptyDir: {}

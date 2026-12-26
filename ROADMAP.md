@@ -105,21 +105,21 @@ These are proposed load test sizes. Measurements will determine supported limits
 
 ### Kubernetes
 
-- [ ] Validate the Helm chart and a highly available Operator configuration.
-- [ ] Assess CRD migration to `v1beta1` and define validation responsibilities for CEL and admission webhooks.
-- [ ] Define tenant isolation policies and verify IPv6 and dual-stack support.
+- [x] Validate the Helm chart and a highly available Operator configuration. Added `deploy/helm/arca-lb/` (HA Operator replicas=2, leader election, PDB, anti-affinity, hardened Agent, optional NetworkPolicy) validated by `test/helm/chart-test.sh`/CI; HA Operator failover verified in Proxmox lab with `test/e2e/proxmox/ha-operator-tests.sh` (~15 s failover, traffic continued).
+- [x] Assess CRD migration to `v1beta1` and define validation responsibilities for CEL and admission webhooks. Decision: keep `v1alpha1` for v0.12/v1.0; migration path and CEL/webhook/Operator responsibility matrix documented in [CRD Validation Assessment](docs/crd-validation.md).
+- [x] Define tenant isolation policies and verify IPv6 and dual-stack support. Policies in [Tenant Isolation Policy](docs/tenant-isolation.md) (namespace RBAC, disjoint VIP pools, shared VPP/FRR limitations); IPv6/dual-stack scope and validation matrix in [IPv6 and Dual-Stack Support](docs/ipv6-dual-stack.md) (IPv4 lab-verified; IPv6 API/validation/FRR supported, E2E requires IPv6 lab).
 
 ### OpenStack Octavia
 
-- [ ] Publish an Octavia API compatibility matrix and verify provider driver idempotency.
-- [ ] Verify provisioning and operating status consistency and recovery from state divergence between Octavia and Kubernetes.
-- [ ] Add Tempest integration tests and document installation and upgrades.
+- [x] Publish an Octavia API compatibility matrix and verify provider driver idempotency. Matrix and behavior in [Octavia Compatibility and Operations](docs/octavia-compatibility.md); idempotent conflict retry and status recovery covered by `octavia-driver/tests/test_idempotency_recovery.py` and CI driver tests.
+- [x] Verify provisioning and operating status consistency and recovery from state divergence between Octavia and Kubernetes. Status mapping, stale-generation handling, periodic sync, callback retry, orphan reconciliation, and recovery procedures documented in [Octavia Compatibility and Operations](docs/octavia-compatibility.md) and tested in driver tests.
+- [x] Add Tempest integration tests and document installation and upgrades. Added Tempest plugin smoke test skeleton under `octavia-driver/tempest/` with run prerequisites/coverage; installation, upgrade, and rollback procedures documented in [Octavia Compatibility and Operations](docs/octavia-compatibility.md). Tempest requires an OpenStack environment and is not executed in the Kubernetes-only lab.
 
 ### Security
 
-- [ ] Minimize RBAC permissions, container privileges and capabilities, and VPP API socket access.
-- [ ] Provide NetworkPolicy examples, software bills of materials (SBOMs), and signed container images.
-- [ ] Document vulnerability reporting contacts and response procedures in `SECURITY.md`.
+- [x] Minimize RBAC permissions, container privileges and capabilities, and VPP API socket access. Tightened Operator/Agent RBAC verbs (enforced by `config/rbac/role_test.go`), Agent now runs non-privileged with read-only rootfs, all capabilities dropped, RuntimeDefault seccomp and explicit `/run/vpp` `/run/frr` `/var/lib/arca-lb` mounts; verified in Proxmox lab.
+- [x] Provide NetworkPolicy examples, software bills of materials (SBOMs), and signed container images. Added `deploy/kubernetes/networkpolicy-examples.yaml` and Helm optional policy, CycloneDX SBOM generation and keyless Cosign signing in release workflow, with verification commands in [Security Hardening](docs/security.md).
+- [x] Document vulnerability reporting contacts and response procedures in `SECURITY.md`.
 
 **Exit criteria:** Document supported configurations and features. Verify reproducible installation, upgrade, and rollback procedures in supported environments.
 

@@ -44,6 +44,33 @@ func TestOperatorVirtualIPRBACUsesLeastPrivilegeVerbs(t *testing.T) {
 	}
 }
 
+func TestAgentRBACUsesLeastPrivilegeVerbs(t *testing.T) {
+	data, err := os.ReadFile("role.yaml")
+	if err != nil {
+		t.Fatalf("ReadFile role.yaml: %v", err)
+	}
+	docs := decodeRoleManifests(t, data)
+
+	statusRule := findRule(t, docs, "arca-lb-agent", "arca.io", "virtualips/status")
+	for _, disallowed := range []string{"create", "patch", "delete"} {
+		if contains(statusRule.Verbs, disallowed) {
+			t.Fatalf("agent virtualips/status verbs = %#v, must not include %q", statusRule.Verbs, disallowed)
+		}
+	}
+	leaseRule := findRule(t, docs, "arca-lb-agent", "coordination.k8s.io", "leases")
+	for _, disallowed := range []string{"delete", "patch"} {
+		if contains(leaseRule.Verbs, disallowed) {
+			t.Fatalf("agent leases verbs = %#v, must not include %q", leaseRule.Verbs, disallowed)
+		}
+	}
+	eventRule := findRule(t, docs, "arca-lb-agent", "", "events")
+	for _, disallowed := range []string{"get", "list", "watch", "delete"} {
+		if contains(eventRule.Verbs, disallowed) {
+			t.Fatalf("agent events verbs = %#v, must not include %q", eventRule.Verbs, disallowed)
+		}
+	}
+}
+
 func findRule(t *testing.T, docs []roleManifest, name, group, resource string) roleRule {
 	t.Helper()
 

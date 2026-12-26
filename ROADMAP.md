@@ -4,40 +4,86 @@ English | [日本語](ROADMAP.ja.md)
 
 arca-lb aims to provide high-performance Layer 4 load balancing for bare-metal and private cloud environments. Its core components are VPP for packet processing, BGP and ECMP for horizontal scaling, Kubernetes CRDs for configuration, and OpenStack Octavia integration.
 
-**Our top priority for v1.0.0 is to measure how configuration changes affect traffic and how long recovery takes after failures in production-like environments.**
+**After v0.12.0, prioritize traffic still routed to failed nodes and Agent restarts during bulk changes.**
 
-This proposed release plan starts after `v0.7.2`. Release dates are open. The checklists include verification of existing features. We will document completion with measurements, tests, and operational procedures.
+Dates are open and numerical targets are proposed acceptance criteria. Required tests use IPv4 GRE4, VPP, FRR and two nodes per LB cluster.
+
+## v1.0.0 management and deployment model
+
+- **Control plane:** One management Kubernetes cluster hosts the Operator and CRDs. An `LBCluster` represents a group of forwarding nodes selected by `VirtualIP.spec.clusterRef`. A Kubernetes-free control plane is out of scope.
+- **Data plane:** Agents run as a DaemonSet on local or remote Kubernetes clusters and under systemd on bare metal and VMs. Deployment type and region belong to the LB cluster so VIP definitions work across environments.
+- **Communication:** Agents initiate connections to pull configuration for their LB cluster and report status. The control plane stores no remote Kubernetes administrator credentials. During management outages, forwarding and local health checks continue with the last applied configuration.
 
 ## Release plan
 
 | Version | Priority | Goal |
 | --- | --- | --- |
-| v0.8.0 | P0 | Document active code paths and establish regression testing |
-| v0.9.0 | P0 | Measure traffic disruption and verify automatic recovery during changes and failures |
-| v0.10.0 | P1 | Help operators detect and diagnose failures |
-| v0.11.0 | P1 | Publish sizing guidance and operating limits based on reproducible measurements |
-| v0.12.0 | P1 | Standardize installation and upgrades on Kubernetes and OpenStack |
+| v0.13.0 | P0 | Detect data-plane partitions and safely exclude failed paths |
+| v0.14.0 | P0 | Stabilize bulk changes at 200 VIPs and measure operating limits |
+| v0.15.0 | P0 | Manage multiple LB clusters and isolate VIP placement and routes |
+| v0.16.0 | P0 | Package the Agent for systemd on bare metal and VMs |
+| v0.17.0 | P0 | Manage LB clusters across multiple Kubernetes clusters |
+| v0.18.0 | P0 | Verify authentication, authorization, isolation, compatibility and upgrades |
+| v1.0.0-rc.1 | P0 | Repeat endurance and recovery tests with release artifacts |
 | v1.0.0 | P0 | Meet the production release criteria |
 | v1.x and beyond | P2 | Extend functionality based on user demand and validation results |
 
 P0 covers top priorities and mandatory release criteria. P1 covers production readiness work. P2 covers future candidates.
 
-## Upcoming work (proposed issues)
+## v0.13.0: Data-plane partitions
 
-Items 4–8 share an end-to-end (E2E) environment. Record the configuration, observations, and pass/fail criteria for each test. Sizes are relative estimates.
+In [failure test 10](docs/ha-recovery.md), the route through LB1 remained advertised when the client dropped traffic to LB1. First establish where the failure is visible.
 
-| Order | Version | Task | Priority | Size |
-| --- | --- | --- | --- | --- |
-| 1 | v0.8.0 | Identify callers and users of the legacy Controller and VPP Syncer | P0 | S |
-| 2 | v0.8.0 | Investigate Dependabot update failures and stabilize CI | P0 | S |
-| 3 | v0.8.0 | Build an E2E environment with Kubernetes, VPP, and FRR | P0 | L |
-| 4 | v0.9.0 | Check whether backend changes recreate VIPs and affect existing connections | P0 | M |
-| 5 | v0.9.0 | Verify state recovery after an Agent restart | P0 | M |
-| 6 | v0.9.0 | Verify automatic resynchronization after a VPP restart | P0 | M |
-| 7 | v0.9.0 | Test BGP route withdrawal and re-advertisement when all backends fail and recover | P0 | M |
-| 8 | v0.9.0 | Test ECMP failover across multiple load balancer nodes | P0 | L |
-| 9 | v0.10.0 | Provide Grafana dashboards and Prometheus alert rules | P1 | M |
-| 10 | v0.11.0 | Establish reproducible performance benchmarks | P1 | L |
+- [ ] Add a second vantage point to `failure-tests.sh` to distinguish client isolation from node-wide forwarding failure. Record per-path reachability, BGP paths and the duration of new connection failures.
+- [ ] Compare external probes with node forwarding state. Define automatic withdrawal and recovery criteria, document manual exclusion and check which failures BFD can detect.
+- [ ] Verify that only LB1 is excluded when its forwarding fails, new connections succeed through LB2 and LB1 re-advertises after recovery. Add regression tests ensuring isolated client or monitoring failures alone never trigger withdrawal.
+
+## v0.14.0: Bulk changes and recovery time
+
+[v0.11.0 measurements](docs/performance.md) showed an Agent restart at 200 VIPs, delayed status updates at 500 and an OOM kill at 1,000.
+
+- [ ] Repeat the 100 and 200 VIP runs in the same lab. Record restart reasons, peak RSS, API writes and convergence time.
+- [ ] Reduce redundant status writes, verify that healthy observations stay within their TTL and measure stale route withdrawal time on restart.
+- [ ] Run three create/update/delete cycles with 2 vCPUs and 4 GiB per LB, 200 VIPs and two backends per VIP. Target zero unexpected restarts and convergence within 120 seconds per operation. Benchmark 500 and 1,000 VIPs separately by configuration and publish only passing sizes as supported limits.
+
+## v0.15.0: Managing multiple LB clusters
+
+For example, one Operator manages `public` and `internal` LB clusters with explicit placement per VIP. Start within one Kubernetes cluster and restrict each node and each VIP to one LB cluster.
+
+- [ ] Design the API alongside v0.13.0. Proposed: an `LBCluster` CRD defines node membership, allowed namespaces and VIP ranges; `VirtualIP.spec.clusterRef` selects the cluster. Reject unknown references, unauthorized placement, overlapping node membership and conflicting VIP addresses.
+- [ ] Map existing VIPs without a reference exclusively to `default`, representing the original nodes. Block multi-cluster activation until all Agents are upgraded to prevent legacy Agents from applying unrelated VIPs.
+- [ ] Scope Agent VPP configuration, FRR advertisements, health checks and Operator status aggregation to cluster membership. Expose ready nodes, VIP counts and failures per cluster. Define Octavia placement and defaults.
+- [ ] Reject deletion of in-use clusters and direct VIP reassignment. Test migration by confirming withdrawal and VPP cleanup before advertising at the destination.
+- [ ] **Acceptance:** Run concurrent VIP creation, updates and deletion across two clusters of two nodes each. Require zero foreign VPP entries or BGP advertisements. Verify traffic, routes and status remain healthy in one cluster throughout total failure and recovery of the other.
+
+## v0.16.0: Bare metal and VM deployments
+
+- [ ] Build on [out-of-cluster access](docs/installation.md) to distribute Agent packages, a systemd unit and sample configuration. Document VPP and FRR prerequisites, socket permissions, startup order and persistent storage.
+- [ ] Authenticate each node. Enforce access on the control plane so nodes can only read their cluster's configuration and report their own status. Reject cross-cluster reads and status writes.
+- [ ] **Acceptance:** On both physical hosts and VMs outside Kubernetes, reproduce installation, VIP creation, updates and deletion, automatic recovery after OS reboot, package upgrades and rollback.
+
+## v0.17.0: Management across Kubernetes clusters
+
+- [ ] Provide Agent-only Helm installation instructions for remote Kubernetes clusters. Register the mapping between deployment targets and LB clusters and distinguish identically named nodes in different Kubernetes clusters.
+- [ ] Show last synchronization time and status freshness during management outages. On reconnection, reconcile against current configuration and remove routes and VPP entries for VIPs deleted during the outage.
+- [ ] **Acceptance:** Manage two independent remote Kubernetes clusters from one control plane. Disconnect one management link, verify continued traffic there and successful updates in the other cluster, then confirm automatic convergence after reconnection.
+
+## v0.18.0: Authentication, authorization, isolation, compatibility and upgrades
+
+- [ ] Test Agent enrollment, certificate rotation and revocation, and node retirement across all deployment types. Reject reconnects with revoked credentials, impersonation of another cluster, unauthorized configuration reads and status writes.
+- [ ] Specify supported Operator and Agent versions, upgrade order and the allowed version skew period. Test staged upgrades and rollback with a mix of DaemonSet and systemd Agents.
+
+- [ ] Keep `v1alpha1` per the [CRD policy](docs/crd-validation.md). Document compatibility for existing manifests, defaults, status and Helm values, including deprecation notice periods.
+- [ ] Upgrade sequentially from v0.12.0 using Helm and test rollback to the previous version at each step. Record CRD and VIP retention, traffic disruption and missing or stale routes.
+- [ ] P1: Extend and run [Octavia](docs/octavia-compatibility.md) Tempest tests on OpenStack covering creation through deletion and status resynchronization. Test connectivity and route withdrawal for [IPv6 and dual stack](docs/ipv6-dual-stack.md) in a separate lab. Mark unverified combinations in the compatibility matrix and defer official support for them.
+
+## v1.0.0-rc.1: Production-like validation
+
+- [ ] Check signatures and SBOMs, then repeat clean installation, upgrade from the previous release and rollback with distributed artifacts.
+- [ ] Extend the [endurance run](docs/performance.md) from 600 seconds to 72 hours with continuous traffic and periodic changes at the verified limit. Require zero unexpected restarts or convergence failures and publish RSS, FD, goroutine and p99 trends.
+- [ ] Set downtime limits per scenario before repeating partition, VPP restart, total backend failure and Operator failover tests. Evaluate existing and new connections separately and document the response from alert to verified recovery. Fix mandatory failures and retest in the next RC.
+
+## Implementation history (v0.8.0–v0.12.0)
 
 ## v0.8.0: Development infrastructure
 
@@ -125,6 +171,8 @@ These are proposed load test sizes. Measurements will determine supported limits
 
 ## v1.0.0: Release criteria
 
+- [ ] Verify installation, upgrades and recovery on local and remote Kubernetes, bare metal and VMs. Test authorization across clusters, forwarding during management outages and synchronization after reconnection.
+- [ ] Verify migration from a single cluster, isolation between LB clusters and consolidation into `default` before downgrading to a legacy release.
 - [ ] Publish API backward compatibility and deprecation policies.
 - [ ] Pass the main recovery tests and document extended operation in a production-like environment.
 - [ ] Publish benchmarks, recommended configurations, and verified operating limits.
@@ -138,10 +186,13 @@ These are proposed load test sizes. Measurements will determine supported limits
 
 Evaluate each candidate against user demand, overlap with existing functionality, and VPP support.
 
-| Priority | Candidates |
+| Proposed version | Candidates |
 | --- | --- |
-| High | Kubernetes `LoadBalancer` Services, Gateway API (TCPRoute and UDPRoute), IPAM, BFD |
-| Medium | Weighted backends, extended session persistence, multi-VRF, topology-aware routing, Terraform provider |
-| Low | Web dashboard, multi-cluster management |
+| v1.1 | IPAM and automatic address allocation from pools |
+| v1.2 | Kubernetes `LoadBalancer` Services and Gateway API (TCPRoute and UDPRoute) |
+| v1.3 | Automatic failover between LB clusters |
+| v1.4 | Multi-VRF and stronger tenant isolation |
+| v1.5 | Multi-region routing and Anycast |
+| Unscheduled | BFD, weighted backends, extended session persistence, topology-aware routing, Terraform provider and web dashboard |
 
 Through v1.0.0, development focuses on Layer 4 reliability and operations. Layer 7 proxying, TLS termination, and a custom web UI are out of scope for these releases.

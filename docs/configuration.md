@@ -80,7 +80,7 @@ log:
 | `agent.id` | Unique identifier for the Agent (validated as an agent ID; falls back to the hostname when empty) | Hostname |
 | `agent.storePath` | Path to the bbolt database file | `/var/lib/arca-lb/agent.db` |
 | `agent.reconcileInterval` | Safety-net reconciliation and route verification interval (events trigger immediate reconciliation) | `30s` |
-| `agent.statusTTL` | TTL for this Agent's status observations written to VirtualIP status; must be positive. Values above `1h` are capped to `1h` by the status updater. | `2m` |
+| `agent.statusTTL` | TTL for this Agent's status observations written to VirtualIP status; must be positive. Values above `1h` are capped to `1h` by the status updater. Unchanged observations refresh at half the TTL and redundant status writes are skipped. | `2m` |
 
 ### Kubernetes settings
 

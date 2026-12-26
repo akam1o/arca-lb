@@ -234,6 +234,73 @@ purpose is stability/leak detection. No resource leak, health degradation, or
 failure accumulation was observed over 10 minutes. Longer soak runs and
 higher-rate loads should be repeated on target hardware.
 
+## v0.14.0 bulk changes and recovery time
+
+### Redundant status write reduction
+
+The Agent status updater now skips a `VirtualIP` status write when the desired
+AgentStatus (generation, backend health/bitmap, conditions) is equivalent to
+the stored one and the last observation is fresher than half of
+`agent.statusTTL` (60s for the default 2m TTL). Condition transition times are
+preserved across equivalent updates. `UpdateHealthCheckCondition` also skips
+duplicate `HealthCheckReady` writes. This keeps healthy observations within
+their TTL while avoiding status churn on every safety-net reconcile.
+
+- 100 VIPs idle for 130s (>2m TTL): all VIPs stayed `ConfigInSync=True` and
+  every Agent observation remained within its TTL.
+- 100 VIP create: 36s, 922 status writes; delete: 20s, **0 status writes**.
+- 200 VIP cycles: create 64-72s with 6.3-7.4k initial status writes (initial
+  observations/health transitions); update 16-33s with 1.5-3.3k writes;
+  delete 42-43s with 116-134 writes. Steady-state refreshes are skipped.
+
+### 200 VIP three-cycle acceptance run (2 vCPU / 4 GiB LB, 512 MiB Agent limit)
+
+`RUN_BULK=1 RUN_TRAFFIC=0 VIP_COUNT=200 BULK_CYCLES=3 BULK_PHASES="create update delete"`:
+
+| Cycle | Phase | Convergence | Peak RSS | Agent restarts | API status writes | Result |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| 1 | create | 64s | 71.5 MB | 0 | 6,329 | PASS |
+| 1 | update | 18s | 77.4 MB | 0 | 1,684 | PASS |
+| 1 | delete | 42s | 78.7 MB | 0 | 121 | PASS |
+| 2 | create | 72s | 77.1 MB | 0 | 7,370 | PASS |
+| 2 | update | 16s | 78.2 MB | 0 | 1,480 | PASS |
+| 2 | delete | 42s | 79.5 MB | 0 | 116 | PASS |
+| 3 | create | 64s | 75.8 MB | 0 | 6,508 | PASS |
+| 3 | update | 33s | 85.7 MB | 0 | 3,301 | PASS |
+| 3 | delete | 43s | 84.0 MB | 0 | 134 | PASS |
+
+All operations converged within the **120s target** (max 72s), with **zero
+unexpected Agent restarts** (restart reasons: none), zero config mismatch,
+peak Agent RSS 85.7 MB, max goroutines 446 during create and 43 after delete.
+`failures_delta` was 7-10 during initial create (health probe transitions),
+0-1 during update, and negative during delete as series were removed.
+
+### Stale route withdrawal on restart
+
+`test/e2e/proxmox/restart-recovery-tests.sh` creates temporary VIPs, stops the
+LB1 Agent runtime, deletes the VIPs from Kubernetes while LB1 is down, then
+restarts LB1 and measures cleanup of stale retained VPP VIPs/FRR routes:
+
+| Temporary VIPs | Elapsed (k3s-agent start → cleanup done) | Remaining routes / VPP VIPs |
+| ---: | ---: | --- |
+| 50 | 10s | 0 / 0 |
+| 200 | 11s | 0 / 0 |
+
+The Agent's startup stale cleanup withdrew all retained routes and removed
+stale VPP VIPs before becoming Ready; no manual cleanup was required.
+
+### 500 / 1,000 VIP benchmark and supported limit
+
+- 500 VIPs (2 vCPU / 4 GiB LB, 512 MiB Agent limit): create did not converge
+  within 240s; zero Agent restarts. Not a passing size for this configuration.
+- 1,000 VIPs: earlier v0.11 runs OOMKilled at 256/512 MiB; not a passing size
+  for this configuration (needs larger control-plane/Agent sizing and separate
+  validation).
+- **Published supported range for this lab configuration:** 100 and 200 VIPs
+  (200 backends / 400 backends respectively) on 2 vCPU/4 GiB LB VMs with
+  Agent memory limit 512 MiB, `kubernetes.qps=50`, `burst=100`. Larger sizes
+  require a separate configuration benchmark before being published.
+
 ## Raw results and reproduction notes
 
 The test scripts write raw command output and summaries to `RESULTS_DIR`:

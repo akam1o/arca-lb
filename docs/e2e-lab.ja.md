@@ -164,6 +164,8 @@ CPU コア比較、長時間連続稼働）は次で実行します。
 
 ```bash
 RUN_BULK=0 RUN_TRAFFIC=1 ./test/e2e/proxmox/performance-tests.sh
+RUN_BULK=1 RUN_TRAFFIC=0 VIP_COUNT=200 BULK_CYCLES=3 ./test/e2e/proxmox/performance-tests.sh
+./test/e2e/proxmox/restart-recovery-tests.sh
 ./test/e2e/proxmox/set-lb-cores.sh 1
 DURATION_SECONDS=600 ./test/e2e/proxmox/endurance-tests.sh
 ```
@@ -239,6 +241,7 @@ REMOVE_BRIDGE=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.s
 | `test/e2e/proxmox/set-lb-cores.sh` | LB VM の vCPU コア数変更用スクリプト |
 | `test/e2e/proxmox/perf-server/` | 固定長応答用の軽量 Go HTTP サーバー |
 | `test/e2e/proxmox/ha-operator-tests.sh` | HA Operator leader フェイルオーバーと status 復旧テスト |
+| `test/e2e/proxmox/restart-recovery-tests.sh` | v0.14.0 Agent 再起動時の古い経路/VPP クリーンアップ時間計測 |
 | `test/helm/chart-test.sh` | Helm chart の lint/render/HA/セキュリティ検証 |
 | `test/e2e/proxmox/conn_probe.py` | 障害テスト用 keep-alive 接続プローブ |
 | `test/e2e/proxmox/destroy-lab.sh` | ラボ VM の削除 |

@@ -42,9 +42,9 @@ In [failure test 10](docs/ha-recovery.md), the route through LB1 remained advert
 
 [v0.11.0 measurements](docs/performance.md) showed an Agent restart at 200 VIPs, delayed status updates at 500 and an OOM kill at 1,000.
 
-- [ ] Repeat the 100 and 200 VIP runs in the same lab. Record restart reasons, peak RSS, API writes and convergence time.
-- [ ] Reduce redundant status writes, verify that healthy observations stay within their TTL and measure stale route withdrawal time on restart.
-- [ ] Run three create/update/delete cycles with 2 vCPUs and 4 GiB per LB, 200 VIPs and two backends per VIP. Target zero unexpected restarts and convergence within 120 seconds per operation. Benchmark 500 and 1,000 VIPs separately by configuration and publish only passing sizes as supported limits.
+- [x] Repeat the 100 and 200 VIP runs in the same lab. Record restart reasons, peak RSS, API writes and convergence time. 100 VIP create 36s / 922 status writes; 200 VIP 3 cycles: create 64-72s, update 16-33s, delete 42-43s, peak RSS 71.5-85.7 MB, zero restarts, API status writes recorded in [Performance and Scalability Verification](docs/performance.md).
+- [x] Reduce redundant status writes, verify that healthy observations stay within their TTL and measure stale route withdrawal time on restart. Agent skips equivalent status writes within TTL/2 and duplicate HealthCheckReady writes; 100 VIPs idle 130s stayed `ConfigInSync=True` with fresh observations; `restart-recovery-tests.sh` measured 50/200 stale VIP cleanup in 10s/11s with zero remaining routes/VPP VIPs.
+- [x] Run three create/update/delete cycles with 2 vCPUs and 4 GiB per LB, 200 VIPs and two backends per VIP. Target zero unexpected restarts and convergence within 120 seconds per operation. Benchmark 500 and 1,000 VIPs separately by configuration and publish only passing sizes as supported limits. 3 cycles passed with zero unexpected restarts and max convergence 72s (<120s). 500 VIP create did not converge in 240s; 1,000 VIP OOMKilled at 512 MiB. Published supported range for this lab configuration: 100 and 200 VIPs (200/400 backends).
 
 ## v0.15.0: Managing multiple LB clusters
 

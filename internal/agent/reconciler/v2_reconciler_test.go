@@ -1343,6 +1343,7 @@ func TestV2ReconcilerCoalescesBurstUpdatesToLatestSpec(t *testing.T) {
 		nil,
 		nil,
 		nil,
+		nil,
 		time.Hour,
 		TuningDriftConfig{},
 		logger,

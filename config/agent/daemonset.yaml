@@ -49,6 +49,8 @@ data:
       enabled: true
       address: "127.0.0.1:9090"
       path: /metrics
+      vppStatsInterval: 10s
+      vppCliSocket: /run/vpp/cli.sock
     log:
       level: info
       format: json

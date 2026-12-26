@@ -46,6 +46,12 @@ routing:
 	if cfg.Metrics.Address != "127.0.0.1:9090" {
 		t.Errorf("Metrics.Address = %q, want 127.0.0.1:9090", cfg.Metrics.Address)
 	}
+	if cfg.Metrics.VPPStatsInterval != 10*time.Second {
+		t.Errorf("Metrics.VPPStatsInterval = %s, want 10s", cfg.Metrics.VPPStatsInterval)
+	}
+	if cfg.Metrics.VPPCLISocket != "/run/vpp/cli.sock" {
+		t.Errorf("Metrics.VPPCLISocket = %q, want /run/vpp/cli.sock", cfg.Metrics.VPPCLISocket)
+	}
 	if cfg.Rollout.LeaseDuration == 0 {
 		t.Error("Rollout.LeaseDuration should default")
 	}
@@ -786,6 +792,18 @@ func TestLoadV2Config_InvalidVPPSettings(t *testing.T) {
 				t.Fatalf("LoadV2Config error = %q, want it to contain %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestLoadV2Config_InvalidMetricsVPPStatsInterval(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.yaml")
+	content := "agent:\n  id: test-agent\ndataplane:\n  type: noop\nrouting:\n  type: noop\nmetrics:\n  vppStatsInterval: -1s\n"
+	if err := os.WriteFile(cfgPath, []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadV2Config(cfgPath); err == nil || !strings.Contains(err.Error(), "metrics.vppStatsInterval") {
+		t.Fatalf("LoadV2Config error = %v, want metrics.vppStatsInterval validation error", err)
 	}
 }
 

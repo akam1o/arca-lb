@@ -75,11 +75,11 @@ Observe established TCP connections and new connections separately. Record traff
 
 ## v0.10.0: Observability and operations
 
-- [ ] Monitor per-VIP traffic, backend health and latency, VPP packet drops, and BGP advertisement status.
-- [ ] Expose configuration propagation time, failure counts, and differences between desired and actual state. Control metric cardinality.
-- [ ] Help operators locate failures using VirtualIP status, conditions, and Kubernetes events.
-- [ ] Provide Grafana dashboards, PrometheusRule resources, and recovery instructions for each alert.
-- [ ] Document diagnostic data collection and assess the need for a `kubectl` plugin.
+- [x] Monitor per-VIP traffic, backend health and latency, VPP packet drops, and BGP advertisement status. Implemented in the v2 Agent metrics endpoint (`arca_lb_vip_packets_total`, `arca_lb_vip_backend_flows`, `arca_lb_backend_up`, health check latency, `arca_lb_vpp_interface_drops_total`, `arca_lb_vip_route_advertised`); verified in `test/e2e/proxmox/observability-tests.sh` and documented in [Observability and Operations](docs/observability.md).
+- [x] Expose configuration propagation time, failure counts, and differences between desired and actual state. Control metric cardinality. Added `arca_lb_config_propagation_seconds`, `arca_lb_failures_total`, desired/applied generation and `arca_lb_vip_config_mismatch` metrics; documented label/cardinality rules in [Observability and Operations](docs/observability.md).
+- [x] Help operators locate failures using VirtualIP status, conditions, and Kubernetes events. Added `ConfigInSync` condition, Agent/Operator condition-change Kubernetes Events, and diagnosis guidance in [Observability and Operations](docs/observability.md).
+- [x] Provide Grafana dashboards, PrometheusRule resources, and recovery instructions for each alert. Added `deploy/observability/grafana-dashboard.json`, `deploy/observability/prometheus-rules.yaml`, and per-alert runbooks in [Observability and Operations](docs/observability.md).
+- [x] Document diagnostic data collection and assess the need for a `kubectl` plugin. Added `scripts/collect-diagnostics.sh` and documented the kubectl-only workflow and plugin assessment in [Observability and Operations](docs/observability.md).
 
 **Exit criteria:** When representative v0.9.0 failures recur, operators can use alerts and runbooks to identify the cause and verify recovery.
 

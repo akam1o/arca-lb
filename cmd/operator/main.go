@@ -7,10 +7,14 @@ import (
 	"os"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	typedcorev1 "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
@@ -89,10 +93,20 @@ func runOperator(fs *flag.FlagSet, rt operatorRuntime) int {
 		return 1
 	}
 
+	eventClient, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		logger.Error("unable to create event client", "error", err)
+		return 1
+	}
+	eventBroadcaster := record.NewBroadcaster()
+	eventBroadcaster.StartRecordingToSink(&typedcorev1.EventSinkImpl{Interface: eventClient.CoreV1().Events("")})
+	eventRecorder := eventBroadcaster.NewRecorder(scheme, corev1.EventSource{Component: "arca-lb-operator"})
+
 	// Register VirtualIP controller
 	if err := (&controller.VirtualIPReconciler{
 		Client:                  mgr.GetClient(),
 		Scheme:                  mgr.GetScheme(),
+		Recorder:                eventRecorder,
 		AgentStatusTTL:          opts.agentStatusTTL,
 		AgentStatusRequeueAfter: opts.agentStatusPruneInterval,
 	}).SetupWithManager(mgr); err != nil {

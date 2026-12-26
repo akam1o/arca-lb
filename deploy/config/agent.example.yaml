@@ -80,6 +80,10 @@ metrics:
   enabled: true
   address: "127.0.0.1:9090"  # (ARCA_METRICS_ADDRESS)
   path: /metrics
+  # Poll interval for VPP CLI per-VIP traffic and interface drop metrics. 0 disables polling.
+  vppStatsInterval: 10s
+  # VPP CLI unix socket used by the metrics poller.
+  vppCliSocket: /run/vpp/cli.sock
 
 telemetry:
   # OTLP gRPC endpoint for traces. Empty disables tracing. (ARCA_OTLP_ENDPOINT)

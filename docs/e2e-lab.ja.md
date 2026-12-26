@@ -148,6 +148,14 @@ Kubernetes API サーバ停止は次で実行します。
 ./test/e2e/proxmox/chaos-tests.sh
 ```
 
+v0.10.0 の可観測性検証（Agent メトリクス、VIP 別トラフィック/フロー、VPP
+インターフェースドロップ、ConfigInSync、Condition Event、診断バンドル）は
+次で実行します。
+
+```bash
+./test/e2e/proxmox/observability-tests.sh
+```
+
 ### ラボのデータプレーン補足
 
 - **GRE4 VIP**（`10.80.0.102`）を通信検証に使用します。VPP がクライアント
@@ -199,5 +207,6 @@ REMOVE_BRIDGE=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.s
 | `test/e2e/proxmox/smoke-test.sh` | VirtualIP ライフサイクル、VPP/FRR/BGP、通信、ECMP の検証 |
 | `test/e2e/proxmox/failure-tests.sh` | v0.9.0 高可用性/障害テスト（drain/再作成、再起動、フェイルオーバー、経路撤回、flapping、分断、API 切断） |
 | `test/e2e/proxmox/chaos-tests.sh` | Agent ローカル DB 破損、ディスク枯渇、Operator 停止、Kubernetes API サーバ停止の検証 |
+| `test/e2e/proxmox/observability-tests.sh` | v0.10.0 メトリクス、Conditions/Events、診断バンドルの検証 |
 | `test/e2e/proxmox/conn_probe.py` | 障害テスト用 keep-alive 接続プローブ |
 | `test/e2e/proxmox/destroy-lab.sh` | ラボ VM の削除 |

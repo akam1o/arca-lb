@@ -60,6 +60,16 @@ type StatusUpdater interface {
 	UpdateVIPStatus(ctx context.Context, vip *v1alpha1.VirtualIP, healthyBackends []v1alpha1.BackendSpec, conditions ...metav1.Condition) error
 }
 
+// ReconcileMetricsRecorder receives reconcile lifecycle metrics.
+type ReconcileMetricsRecorder interface {
+	ObserveDesiredVIP(vip, address string, port int, protocol string, generation int64)
+	ObserveAppliedVIP(vip string, generation int64)
+	ObserveVIPState(vip string, healthy, total int, serving, routeAdvertised bool)
+	ObserveReconcile(vip string, duration time.Duration)
+	ObserveFailure(vip, component string)
+	DeleteVIP(vip string)
+}
+
 // RolloutCoordinator serializes disruptive VIP changes across agents.
 type RolloutCoordinator interface {
 	RunExclusive(ctx context.Context, key string, fn func(context.Context) error) error
@@ -72,6 +82,7 @@ type Manager struct {
 	healthTracker HealthTracker
 	statusUpdater StatusUpdater
 	rollouts      RolloutCoordinator
+	metrics       ReconcileMetricsRecorder
 	routes        *routeCoordinator
 	logger        *slog.Logger
 
@@ -120,6 +131,17 @@ func (m *Manager) SetStatusUpdater(updater StatusUpdater) {
 	m.statusUpdater = updater
 	for _, vr := range m.vips {
 		vr.statusUpdater = updater
+	}
+}
+
+// SetReconcileMetricsRecorder wires reconcile metrics recording.
+func (m *Manager) SetMetricsRecorder(recorder ReconcileMetricsRecorder) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	m.metrics = recorder
+	for _, vr := range m.vips {
+		vr.metrics = recorder
 	}
 }
 
@@ -543,6 +565,9 @@ func (m *Manager) Stop() {
 func (m *Manager) OnVIPUpdate(vip *v1alpha1.VirtualIP) {
 	key := vip.Namespace + "/" + vip.Name
 	desired := vip.DeepCopy()
+	if m.metrics != nil {
+		m.metrics.ObserveDesiredVIP(key, desired.Spec.Address, desired.Spec.Port, string(desired.Spec.Protocol), desired.Generation)
+	}
 
 	m.mu.Lock()
 	if _, deleting := m.deleting[key]; deleting {
@@ -553,7 +578,7 @@ func (m *Manager) OnVIPUpdate(vip *v1alpha1.VirtualIP) {
 
 	vr, exists := m.vips[key]
 	if !exists {
-		vr = newVIPReconciler(key, m.dp, m.routes, m.store, m.healthTracker, m.statusUpdater, m.rollouts, m.safetyInterval, m.tuningDrift, m.logger, m.onVIPReconcilerStopped)
+		vr = newVIPReconciler(key, m.dp, m.routes, m.store, m.healthTracker, m.statusUpdater, m.rollouts, m.metrics, m.safetyInterval, m.tuningDrift, m.logger, m.onVIPReconcilerStopped)
 		m.vips[key] = vr
 		go vr.run(m.ctx)
 	}
@@ -594,7 +619,7 @@ func (m *Manager) onVIPReconcilerStopped(key string, stopped *vipReconciler) {
 		delete(m.deleting, key)
 		if pending := m.pendingRecreates[key]; pending != nil {
 			delete(m.pendingRecreates, key)
-			recreated = newVIPReconciler(key, m.dp, m.routes, m.store, m.healthTracker, m.statusUpdater, m.rollouts, m.safetyInterval, m.tuningDrift, m.logger, m.onVIPReconcilerStopped)
+			recreated = newVIPReconciler(key, m.dp, m.routes, m.store, m.healthTracker, m.statusUpdater, m.rollouts, m.metrics, m.safetyInterval, m.tuningDrift, m.logger, m.onVIPReconcilerStopped)
 			m.vips[key] = recreated
 			pendingVIP = pending
 		}
@@ -646,6 +671,7 @@ type vipReconciler struct {
 	healthTracker  HealthTracker
 	statusUpdater  StatusUpdater
 	rollouts       RolloutCoordinator
+	metrics        ReconcileMetricsRecorder
 	safetyInterval time.Duration
 	logger         *slog.Logger
 
@@ -672,6 +698,7 @@ func newVIPReconciler(
 	ht HealthTracker,
 	statusUpdater StatusUpdater,
 	rollouts RolloutCoordinator,
+	metrics ReconcileMetricsRecorder,
 	safetyInterval time.Duration,
 	tuningDrift TuningDriftConfig,
 	logger *slog.Logger,
@@ -685,6 +712,7 @@ func newVIPReconciler(
 		healthTracker:       ht,
 		statusUpdater:       statusUpdater,
 		rollouts:            rollouts,
+		metrics:             metrics,
 		safetyInterval:      safetyInterval,
 		tuningDrift:         normalizeTuningDriftConfig(tuningDrift),
 		logger:              logger.With("vip", key),
@@ -837,6 +865,12 @@ func (vr *vipReconciler) run(ctx context.Context) {
 }
 
 func (vr *vipReconciler) reconcile(ctx context.Context) {
+	start := time.Now()
+	defer func() {
+		if vr.metrics != nil {
+			vr.metrics.ObserveReconcile(vr.key, time.Since(start))
+		}
+	}()
 	vr.mu.RLock()
 	vip := vr.current
 	vr.mu.RUnlock()
@@ -992,6 +1026,18 @@ func rolloutKeyForAddress(address string) string {
 	return "vip-address/" + address
 }
 
+func (vr *vipReconciler) recordFailure(component string) {
+	if vr.metrics != nil {
+		vr.metrics.ObserveFailure(vr.key, component)
+	}
+}
+
+func (vr *vipReconciler) observeVIPState(vip *v1alpha1.VirtualIP, healthy int, serving, routeAdvertised bool) {
+	if vr.metrics != nil && vip != nil {
+		vr.metrics.ObserveVIPState(vr.key, healthy, len(vip.Spec.Backends), serving, routeAdvertised)
+	}
+}
+
 func (vr *vipReconciler) reconcileApplied(
 	ctx context.Context,
 	span trace.Span,
@@ -1002,6 +1048,7 @@ func (vr *vipReconciler) reconcileApplied(
 	drainBeforeApply bool,
 ) {
 	if err := vr.persistPendingConfig(vip); err != nil {
+		vr.recordFailure("store")
 		vr.logger.Error("failed to persist pending config before reconcile", "error", err)
 		span.RecordError(err)
 		if vr.statusUpdater != nil {
@@ -1018,6 +1065,8 @@ func (vr *vipReconciler) reconcileApplied(
 
 	routeAdvertised, routeErr := vr.routes.prepareAddressChange(ctx, vr.key, vip.Spec.Address)
 	if routeErr != nil {
+		vr.recordFailure("route")
+		vr.observeVIPState(vip, len(healthyBackends), false, routeAdvertised)
 		vr.logger.Error("failed to prepare VIP address route change", "error", routeErr)
 		span.RecordError(routeErr)
 		if vr.statusUpdater != nil {
@@ -1037,6 +1086,8 @@ func (vr *vipReconciler) reconcileApplied(
 		vr.logger.Info("draining VIP address before disruptive dataplane update", "address", vip.Spec.Address)
 		drained, err := vr.routes.BeginAddressDrain(ctx, vr.key, vip.Spec.Address)
 		if err != nil {
+			vr.recordFailure("route")
+			vr.observeVIPState(vip, len(healthyBackends), false, false)
 			vr.logger.Error("failed to drain VIP address route before dataplane update", "error", err)
 			span.RecordError(err)
 			if vr.statusUpdater != nil {
@@ -1052,6 +1103,8 @@ func (vr *vipReconciler) reconcileApplied(
 		}
 		if !drained {
 			err := fmt.Errorf("VIP address %s is already draining for another VIP", vip.Spec.Address)
+			vr.recordFailure("route")
+			vr.observeVIPState(vip, len(healthyBackends), false, false)
 			vr.logger.Warn("skipping disruptive dataplane update until VIP address can drain", "address", vip.Spec.Address)
 			span.RecordError(err)
 			if vr.statusUpdater != nil {
@@ -1091,6 +1144,7 @@ func (vr *vipReconciler) reconcileApplied(
 
 	// Apply to data plane
 	if err := vr.dp.ApplyVIP(ctx, vip, healthyBackends); err != nil {
+		vr.recordFailure("dataplane")
 		vr.logger.Error("failed to apply VIP to data plane", "error", err)
 		span.RecordError(err)
 		if drainHeld {
@@ -1102,6 +1156,7 @@ func (vr *vipReconciler) reconcileApplied(
 			vr.logger.Error("failed to withdraw VIP address route after data plane apply failure", "error", routeErr)
 			span.RecordError(routeErr)
 		}
+		vr.observeVIPState(vip, len(healthyBackends), false, routeAdvertised)
 		if vr.statusUpdater != nil {
 			if statusErr := vr.statusUpdater.UpdateVIPStatus(ctx, vip, healthyBackends,
 				servingDataPlaneApplyFailedCondition(err),
@@ -1116,6 +1171,7 @@ func (vr *vipReconciler) reconcileApplied(
 	}
 
 	if err := vr.commitLastConfig(vip); err != nil {
+		vr.recordFailure("store")
 		vr.logger.Error("failed to commit last config after dataplane apply", "error", err)
 		span.RecordError(err)
 		if drainHeld {
@@ -1137,10 +1193,14 @@ func (vr *vipReconciler) reconcileApplied(
 		return
 	}
 	vr.setLastAppliedVIP(vip)
+	if vr.metrics != nil {
+		vr.metrics.ObserveAppliedVIP(vr.key, vip.Generation)
+	}
 
 	if drifts := dataplaneTuningDrifts(vr.dp, vr.key); len(drifts) > 0 {
 		repairResult, err := vr.repairTuningDrift(ctx, vip, healthyBackends, hasHealthy, drifts, rolloutHeld)
 		if repairResult.blocked {
+			vr.recordFailure("dataplane")
 			vr.logger.Warn("retained VIP tuning drift repair is blocked", "drifts", drifts)
 			if drainHeld && !repairResult.drainReleased {
 				routeAdvertised, routeErr = vr.releaseUpdateDrain(ctx, vip, hasHealthy)
@@ -1168,6 +1228,7 @@ func (vr *vipReconciler) reconcileApplied(
 			return
 		}
 		if err != nil {
+			vr.recordFailure("dataplane")
 			vr.logger.Error("failed to repair retained VIP tuning drift", "error", err, "drifts", drifts)
 			span.RecordError(err)
 			if repairResult.routeStateKnown {
@@ -1209,9 +1270,11 @@ func (vr *vipReconciler) reconcileApplied(
 		routeAdvertised, routeErr = vr.routes.FinishDrain(ctx, vr.key, vip.Spec.Address)
 	}
 	if routeErr != nil {
+		vr.recordFailure("route")
 		vr.logger.Error("failed to reconcile VIP address route", "error", routeErr)
 		span.RecordError(routeErr)
 	}
+	vr.observeVIPState(vip, len(healthyBackends), hasHealthy, routeAdvertised)
 
 	if vr.statusUpdater != nil {
 		if err := vr.statusUpdater.UpdateVIPStatus(ctx, vip, healthyBackends,
@@ -1620,6 +1683,9 @@ func (vr *vipReconciler) handleDelete(ctx context.Context, vip *v1alpha1.Virtual
 		return false
 	}
 
+	if vr.metrics != nil {
+		vr.metrics.DeleteVIP(vr.key)
+	}
 	vr.logger.Info("VIP deletion handled")
 	return true
 }

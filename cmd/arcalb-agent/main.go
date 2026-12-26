@@ -19,12 +19,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	v1alpha1 "github.com/akam1o/arca-lb/api/v1alpha1"
 	agentconfig "github.com/akam1o/arca-lb/internal/agent/config"
 	"github.com/akam1o/arca-lb/internal/agent/dataplane"
 	"github.com/akam1o/arca-lb/internal/agent/healthcheck"
+	"github.com/akam1o/arca-lb/internal/agent/observability"
 	"github.com/akam1o/arca-lb/internal/agent/reconciler"
 	agentrollout "github.com/akam1o/arca-lb/internal/agent/rollout"
 	"github.com/akam1o/arca-lb/internal/agent/routing"
@@ -184,8 +186,29 @@ func run() int {
 	reconMgr.SetStatusUpdater(statusUpdater)
 	reconMgr.SetTuningDriftConfig(retainedVIPTuningDriftConfig(cfg.DataPlane.VPPConfig))
 	reconMgr.SetRolloutCoordinator(rolloutCoordinator)
+	var agentMetrics *observability.Metrics
+	if cfg.Metrics.Enabled {
+		agentMetrics, err = observability.NewMetrics(prometheus.DefaultRegisterer, hcEngine, logger)
+		if err != nil {
+			logger.Error("failed to register agent metrics", "error", err)
+			return 1
+		}
+		reconMgr.SetMetricsRecorder(agentMetrics)
+		if cfg.DataPlane.Type == "vpp" && cfg.Metrics.VPPStatsInterval > 0 {
+			poller := observability.NewVPPStatsPoller(
+				observability.NewCLIVPPClient(cfg.Metrics.VPPCLISocket, 2*time.Second),
+				cfg.Metrics.VPPStatsInterval,
+				agentMetrics,
+				logger,
+			)
+			go poller.Run(ctx)
+		}
+	}
 	if notifier, ok := dp.(dataplane.ReconnectNotifier); ok {
 		notifier.SetReconnectHandler(func() {
+			if agentMetrics != nil {
+				agentMetrics.ObserveVPPReconnect()
+			}
 			logger.Info("data plane reconnected; triggering full VirtualIP resync")
 			reconMgr.ReconcileAll()
 		})

@@ -115,6 +115,11 @@ type MetricsSettings struct {
 	Enabled bool   `yaml:"enabled"`
 	Address string `yaml:"address"`
 	Path    string `yaml:"path"`
+	// VPPStatsInterval controls how often VPP CLI counters are polled for
+	// per-VIP traffic and interface drop metrics. Zero disables polling.
+	VPPStatsInterval time.Duration `yaml:"vppStatsInterval"`
+	// VPPCLISocket is the VPP CLI unix socket used for traffic metrics.
+	VPPCLISocket string `yaml:"vppCliSocket"`
 }
 
 // TelemetrySettings configures OpenTelemetry.
@@ -243,6 +248,12 @@ func applyV2Defaults(cfg *V2Config) {
 	if cfg.Metrics.Path == "" {
 		cfg.Metrics.Path = "/metrics"
 	}
+	if cfg.Metrics.VPPStatsInterval == 0 {
+		cfg.Metrics.VPPStatsInterval = 10 * time.Second
+	}
+	if cfg.Metrics.VPPCLISocket == "" {
+		cfg.Metrics.VPPCLISocket = "/run/vpp/cli.sock"
+	}
 	if cfg.Log.Level == "" {
 		cfg.Log.Level = "info"
 	}
@@ -317,6 +328,9 @@ func validateV2(cfg *V2Config) error {
 		return fmt.Errorf("rollout.retryInterval must be positive")
 	}
 
+	if cfg.Metrics.VPPStatsInterval < 0 {
+		return fmt.Errorf("metrics.vppStatsInterval must not be negative")
+	}
 	if cfg.Metrics.Enabled {
 		if !strings.HasPrefix(cfg.Metrics.Path, "/") {
 			return fmt.Errorf("metrics.path must be an absolute HTTP path")

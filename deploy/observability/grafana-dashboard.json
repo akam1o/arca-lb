@@ -1,0 +1,134 @@
+{
+  "annotations": {"list": []},
+  "editable": true,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0, "max": 1}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0},
+      "id": 1,
+      "targets": [
+        {"expr": "arca_lb_vip_serving", "legendFormat": "serving {{vip}} {{instance}}", "refId": "A"},
+        {"expr": "arca_lb_vip_route_advertised", "legendFormat": "route {{vip}} {{instance}}", "refId": "B"}
+      ],
+      "title": "VirtualIP Serving and Route Advertised",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0},
+      "id": 2,
+      "targets": [
+        {"expr": "arca_lb_vip_healthy_backends", "legendFormat": "healthy {{vip}} {{instance}}", "refId": "A"},
+        {"expr": "arca_lb_vip_total_backends", "legendFormat": "total {{vip}} {{instance}}", "refId": "B"}
+      ],
+      "title": "Backends Healthy / Total",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"unit": "short", "mappings": [{"type": "value", "options": {"0": {"text": "down"}, "1": {"text": "up"}}}], "min": 0, "max": 1}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8},
+      "id": 3,
+      "targets": [{"expr": "arca_lb_backend_up", "legendFormat": "{{vip}} {{backend}} {{instance}}", "refId": "A"}],
+      "title": "Backend Health",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8},
+      "id": 4,
+      "targets": [
+        {"expr": "histogram_quantile(0.95, sum by (le, vip, backend, instance) (rate(arca_healthcheck_probe_duration_seconds_bucket[5m])))", "legendFormat": "p95 {{vip}} {{backend}} {{instance}}", "refId": "A"},
+        {"expr": "sum by (vip, backend, instance) (rate(arca_healthcheck_probes_total{success=\"false\"}[5m]))", "legendFormat": "fail/s {{vip}} {{backend}} {{instance}}", "refId": "B"}
+      ],
+      "title": "Health Check Latency and Failures",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 16},
+      "id": 5,
+      "targets": [
+        {"expr": "histogram_quantile(0.95, sum by (le, vip, instance) (rate(arca_lb_config_propagation_seconds_bucket[5m])))", "legendFormat": "p95 propagation {{vip}} {{instance}}", "refId": "A"},
+        {"expr": "histogram_quantile(0.95, sum by (le, vip, instance) (rate(arca_lb_reconcile_duration_seconds_bucket[5m])))", "legendFormat": "p95 reconcile {{vip}} {{instance}}", "refId": "B"}
+      ],
+      "title": "Configuration Propagation and Reconcile Latency",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 16},
+      "id": 6,
+      "targets": [
+        {"expr": "arca_lb_vip_config_mismatch", "legendFormat": "mismatch {{vip}} {{instance}}", "refId": "A"},
+        {"expr": "arca_lb_vip_desired_generation", "legendFormat": "desired {{vip}} {{instance}}", "refId": "B"},
+        {"expr": "arca_lb_vip_applied_generation", "legendFormat": "applied {{vip}} {{instance}}", "refId": "C"}
+      ],
+      "title": "Desired vs Applied Generation",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 24},
+      "id": 7,
+      "targets": [{"expr": "sum by (vip, component, instance) (increase(arca_lb_failures_total[5m]))", "legendFormat": "{{component}} {{vip}} {{instance}}", "refId": "A"}],
+      "title": "Reconcile Failures (5m increase)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"unit": "pps"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 24},
+      "id": 8,
+      "targets": [{"expr": "sum by (vip, kind) (rate(arca_lb_vip_packets_total[5m]))", "legendFormat": "{{kind}} {{vip}}", "refId": "A"}],
+      "title": "Per-VIP Packet Rate by Counter Kind",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 32},
+      "id": 9,
+      "targets": [
+        {"expr": "sum by (interface, instance) (rate(arca_lb_vpp_interface_drops_total[5m]))", "legendFormat": "drops/s {{interface}} {{instance}}", "refId": "A"},
+        {"expr": "sum by (interface, instance) (rate(arca_lb_vpp_interface_rx_packets_total[5m]))", "legendFormat": "rx pps {{interface}} {{instance}}", "refId": "B"}
+      ],
+      "title": "VPP Interface Drops and RX",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 32},
+      "id": 10,
+      "targets": [
+        {"expr": "increase(arca_lb_vpp_reconnects_total[10m])", "legendFormat": "reconnects {{instance}}", "refId": "A"},
+        {"expr": "sum by (vip, backend) (arca_lb_vip_backend_flows)", "legendFormat": "flows {{vip}} {{backend}}", "refId": "B"}
+      ],
+      "title": "VPP Reconnects and Backend Flows",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": ["arca-lb"],
+  "templating": {
+    "list": [
+      {"current": {}, "hide": 0, "includeAll": false, "label": "Prometheus", "multi": false, "name": "DS_PROMETHEUS", "options": [], "query": "prometheus", "refresh": 1, "regex": "", "skipUrlSync": false, "type": "datasource"}
+    ]
+  },
+  "time": {"from": "now-1h", "to": "now"},
+  "timezone": "browser",
+  "title": "arca-lb Overview",
+  "uid": "arca-lb-overview",
+  "version": 1
+}

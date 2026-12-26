@@ -12,13 +12,17 @@ import (
 
 	v1alpha1 "github.com/akam1o/arca-lb/api/v1alpha1"
 
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes"
+	typedcorev1 "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
+	"k8s.io/client-go/tools/record"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -52,6 +56,10 @@ const (
 	// applied to the local data plane.
 	ConditionDataPlaneReady = "DataPlaneReady"
 
+	// ConditionConfigInSync reports whether fresh agent observations exist for
+	// the current VirtualIP generation.
+	ConditionConfigInSync = "ConfigInSync"
+
 	reasonAgentStatusExpired = "AgentStatusExpired"
 )
 
@@ -71,6 +79,7 @@ type Config struct {
 // Updater writes agent-observed backend health to VirtualIP status.
 type Updater struct {
 	client         client.Client
+	recorder       record.EventRecorder
 	agentID        string
 	agentStatusTTL time.Duration
 	logger         *slog.Logger
@@ -93,12 +102,20 @@ func NewUpdater(cfg Config, logger *slog.Logger) (*Updater, error) {
 		return nil, fmt.Errorf("failed to create status client: %w", err)
 	}
 
+	var recorder record.EventRecorder
+	if kubeClient, err := kubernetes.NewForConfig(restCfg); err == nil {
+		broadcaster := record.NewBroadcaster()
+		broadcaster.StartRecordingToSink(&typedcorev1.EventSinkImpl{Interface: kubeClient.CoreV1().Events("")})
+		recorder = broadcaster.NewRecorder(scheme, corev1.EventSource{Component: "arca-lb-agent"})
+	}
+
 	if logger == nil {
 		logger = slog.Default()
 	}
 
 	return &Updater{
 		client:         k8sClient,
+		recorder:       recorder,
 		agentID:        normalizeAgentID(cfg.AgentID),
 		agentStatusTTL: normalizeAgentStatusTTL(cfg.AgentStatusTTL),
 		logger:         logger.With("component", "status-updater"),
@@ -157,13 +174,18 @@ func (u *Updater) UpdateVIPStatus(ctx context.Context, vip *v1alpha1.VirtualIP, 
 			meta.SetStatusCondition(&agentStatus.Conditions, condition)
 		}
 
+		oldConditions := append([]metav1.Condition(nil), current.Status.Conditions...)
 		current.Status.AgentStatuses = upsertAgentStatus(
 			current.Status.AgentStatuses, agentStatus, vip.Generation,
 		)
 		RefreshAggregateStatus(&current, vip.Generation, now.Time, statusTTL)
 		current.Status = SanitizeVirtualIPStatus(current.Status)
 
-		return u.client.Status().Update(ctx, &current)
+		if err := u.client.Status().Update(ctx, &current); err != nil {
+			return err
+		}
+		u.emitConditionEvents(&current, oldConditions, current.Status.Conditions)
+		return nil
 	})
 }
 
@@ -193,6 +215,7 @@ func (u *Updater) UpdateHealthCheckCondition(ctx context.Context, vip *v1alpha1.
 			return nil
 		}
 
+		oldConditions := append([]metav1.Condition(nil), current.Status.Conditions...)
 		condition.Type = ConditionHealthCheckReady
 		condition.ObservedGeneration = vip.Generation
 		meta.SetStatusCondition(&current.Status.Conditions, condition)
@@ -203,8 +226,35 @@ func (u *Updater) UpdateHealthCheckCondition(ctx context.Context, vip *v1alpha1.
 		}
 		current.Status = SanitizeVirtualIPStatus(current.Status)
 
-		return u.client.Status().Update(ctx, &current)
+		if err := u.client.Status().Update(ctx, &current); err != nil {
+			return err
+		}
+		u.emitConditionEvents(&current, oldConditions, current.Status.Conditions)
+		return nil
 	})
+}
+
+func (u *Updater) emitConditionEvents(vip *v1alpha1.VirtualIP, oldConditions, newConditions []metav1.Condition) {
+	if u == nil || u.recorder == nil || vip == nil {
+		return
+	}
+	oldByType := make(map[string]metav1.Condition, len(oldConditions))
+	for _, condition := range oldConditions {
+		oldByType[condition.Type] = condition
+	}
+	for _, next := range newConditions {
+		prev, existed := oldByType[next.Type]
+		if existed && prev.Status == next.Status && prev.Reason == next.Reason && prev.Message == next.Message {
+			continue
+		}
+		eventType := corev1.EventTypeNormal
+		if next.Status != metav1.ConditionTrue {
+			eventType = corev1.EventTypeWarning
+		}
+		reason := next.Type + "Changed"
+		message := fmt.Sprintf("Agent %s: %s=%s (%s): %s", normalizeAgentID(u.agentID), next.Type, next.Status, next.Reason, next.Message)
+		u.recorder.Event(vip, eventType, reason, message)
+	}
 }
 
 func countConfiguredHealthyBackends(backends []v1alpha1.BackendSpec, healthySet map[string]struct{}) int {
@@ -464,6 +514,7 @@ func applyAggregateStatus(vip *v1alpha1.VirtualIP, generation int64, freshStatus
 	if dataPlane, ok := aggregateDataPlaneReadyCondition(vip, freshStatuses, expiredStatuses); ok {
 		meta.SetStatusCondition(&conditions, dataPlane)
 	}
+	meta.SetStatusCondition(&conditions, aggregateConfigInSyncCondition(vip, freshStatuses, expiredStatuses))
 	vip.Status.Conditions = conditions
 }
 
@@ -528,7 +579,7 @@ func preserveNonAgentConditions(conditions []metav1.Condition) []metav1.Conditio
 	out := make([]metav1.Condition, 0, len(conditions))
 	for _, condition := range conditions {
 		switch condition.Type {
-		case ConditionServing, ConditionRouteAdvertised, ConditionDataPlaneReady:
+		case ConditionServing, ConditionRouteAdvertised, ConditionDataPlaneReady, ConditionConfigInSync:
 			continue
 		default:
 			out = append(out, condition)
@@ -726,6 +777,35 @@ func aggregateRouteAdvertisedCondition(vip *v1alpha1.VirtualIP, statuses []v1alp
 	condition.Status = metav1.ConditionFalse
 	condition.Reason = "NotAdvertised"
 	condition.Message = fmt.Sprintf("VIP address %s is not advertised by any reporting agent", vip.Spec.Address)
+	return condition
+}
+
+func aggregateConfigInSyncCondition(vip *v1alpha1.VirtualIP, statuses []v1alpha1.AgentStatus, expiredStatuses []v1alpha1.AgentStatus) metav1.Condition {
+	condition := metav1.Condition{
+		Type:               ConditionConfigInSync,
+		ObservedGeneration: vip.Generation,
+	}
+	if len(statuses) == 0 {
+		if len(expiredStatuses) > 0 {
+			condition.Status = metav1.ConditionUnknown
+			condition.Reason = reasonAgentStatusExpired
+			condition.Message = "Only expired agent observations are available; configuration sync is unknown"
+			return condition
+		}
+		condition.Status = metav1.ConditionUnknown
+		condition.Reason = "NoAgentStatus"
+		condition.Message = "No agent has reported the desired configuration generation"
+		return condition
+	}
+	if len(expiredStatuses) > 0 {
+		condition.Status = metav1.ConditionFalse
+		condition.Reason = reasonAgentStatusExpired
+		condition.Message = fmt.Sprintf("%d agent observation(s) are stale for generation %d", len(expiredStatuses), vip.Generation)
+		return condition
+	}
+	condition.Status = metav1.ConditionTrue
+	condition.Reason = "InSync"
+	condition.Message = fmt.Sprintf("%d agent(s) report desired generation %d", len(statuses), vip.Generation)
 	return condition
 }
 

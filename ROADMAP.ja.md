@@ -75,11 +75,11 @@ v0.8.0 で 1〜3、v0.9.0 で 4〜8、v0.10.0 で 9、v0.11.0 で 10 を進め�
 
 ## v0.10.0：可観測性と運用手順
 
-- [ ] VIP のトラフィック、Backend の正常性・応答時間、VPP のパケットドロップ、BGP 広報状態を監視する。
-- [ ] 設定の反映時間、失敗回数、期待状態と実状態の不一致を可視化し、メトリクスの系列数を管理する。
-- [ ] VirtualIP の Status・Conditions と Kubernetes Events から障害箇所を特定できるようにする。
-- [ ] Grafana ダッシュボード、PrometheusRule、アラートごとの復旧手順を提供する。
-- [ ] 診断情報の収集方法を整備し、`kubectl` プラグインの必要性を評価する。
+- [x] VIP のトラフィック、Backend の正常性・応答時間、VPP のパケットドロップ、BGP 広報状態を監視する。v2 Agent の metrics endpoint に `arca_lb_vip_packets_total`、`arca_lb_vip_backend_flows`、`arca_lb_backend_up`、ヘルスチェックレイテンシ、`arca_lb_vpp_interface_drops_total`、`arca_lb_vip_route_advertised` を実装し、`test/e2e/proxmox/observability-tests.sh` で検証。[可観測性と運用手順](docs/observability.ja.md) に記載。
+- [x] 設定の反映時間、失敗回数、期待状態と実状態の不一致を可視化し、メトリクスの系列数を管理する。`arca_lb_config_propagation_seconds`、`arca_lb_failures_total`、desired/applied generation、`arca_lb_vip_config_mismatch` を追加し、ラベル/カーディナリティ方針を [可観測性と運用手順](docs/observability.ja.md) に記載。
+- [x] VirtualIP の Status・Conditions と Kubernetes Events から障害箇所を特定できるようにする。`ConfigInSync` Condition、Agent/Operator の Condition 変化 Event、切り分け手順を [可観測性と運用手順](docs/observability.ja.md) に追加。
+- [x] Grafana ダッシュボード、PrometheusRule、アラートごとの復旧手順を提供する。`deploy/observability/grafana-dashboard.json`、`deploy/observability/prometheus-rules.yaml`、アラート別復旧手順を [可観測性と運用手順](docs/observability.ja.md) に追加。
+- [x] 診断情報の収集方法を整備し、`kubectl` プラグインの必要性を評価する。`scripts/collect-diagnostics.sh` を追加し、kubectl のみの収集手順とプラグイン不要の評価を [可観測性と運用手順](docs/observability.ja.md) に記載。
 
 **完了条件：** v0.9.0 で検証した代表的な障害を再現し、運用者がアラートと手順書から原因を特定して復旧を確認できる。
 

@@ -1,0 +1,110 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: arca-lb-alerts
+  namespace: arca-lb-system
+  labels:
+    app.kubernetes.io/part-of: arca-lb
+spec:
+  groups:
+    - name: arca-lb.rules
+      rules:
+        - alert: ArcaLBVirtualIPNotServing
+          expr: arca_lb_vip_serving == 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "VirtualIP {{ $labels.vip }} is not serving on agent {{ $labels.instance }}"
+            description: "No healthy backend is available for the VirtualIP on this agent. Check backend health, health check configuration, and Agent logs."
+            runbook_url: "https://github.com/akam1o/arca-lb/blob/main/docs/observability.md#arcalbvirtualipnotserving"
+        - alert: ArcaLBVirtualIPRouteNotAdvertised
+          expr: arca_lb_vip_route_advertised == 0 and arca_lb_vip_serving == 1
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "VirtualIP {{ $labels.vip }} is serving but route is not advertised on {{ $labels.instance }}"
+            description: "The data plane is serving the VIP but BGP route advertisement failed or was withdrawn. Check FRR, vtysh, and route reconciliation logs."
+            runbook_url: "https://github.com/akam1o/arca-lb/blob/main/docs/observability.md#arcalbvirtualiproutenotadvertised"
+        - alert: ArcaLBConfigMismatch
+          expr: arca_lb_vip_config_mismatch == 1
+          for: 2m
+          labels:
+            severity: warning
+          annotations:
+            summary: "VirtualIP {{ $labels.vip }} desired and applied generations differ on {{ $labels.instance }}"
+            description: "The Agent has not applied the latest VirtualIP generation to the data plane. Check reconcile failures, rollout drains, and VPP connectivity."
+            runbook_url: "https://github.com/akam1o/arca-lb/blob/main/docs/observability.md#arcalbconfigmismatch"
+        - alert: ArcaLBConfigPropagationSlow
+          expr: histogram_quantile(0.95, sum by (le, vip, instance) (rate(arca_lb_config_propagation_seconds_bucket[5m]))) > 30
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "VirtualIP {{ $labels.vip }} configuration propagation is slow on {{ $labels.instance }}"
+            description: "p95 configuration propagation from Kubernetes update to data plane apply exceeds 30s. Check drains, rollout Lease contention, VPP API timeouts, and Agent logs."
+            runbook_url: "https://github.com/akam1o/arca-lb/blob/main/docs/observability.md#arcalbconfigpropagationslow"
+        - alert: ArcaLBReconcileFailures
+          expr: sum by (vip, component, instance) (increase(arca_lb_failures_total[5m])) > 0
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: "VirtualIP {{ $labels.vip }} reconcile failures ({{ $labels.component }}) on {{ $labels.instance }}"
+            description: "The Agent reported reconcile failures. Inspect Agent logs and VirtualIP conditions/events for the failing component."
+            runbook_url: "https://github.com/akam1o/arca-lb/blob/main/docs/observability.md#arcalbreconcilefailures"
+        - alert: ArcaLBBackendUnhealthy
+          expr: arca_lb_backend_up == 0
+          for: 2m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Backend {{ $labels.backend }} for VirtualIP {{ $labels.vip }} is unhealthy on {{ $labels.instance }}"
+            description: "Health checks are failing for this backend. Check backend availability, network path, and health check settings."
+            runbook_url: "https://github.com/akam1o/arca-lb/blob/main/docs/observability.md#arcalbbackendunhealthy"
+        - alert: ArcaLBHealthCheckFailures
+          expr: sum by (vip, backend, instance) (increase(arca_healthcheck_probes_total{success="false"}[5m])) > 10
+          for: 2m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Health check probes failing for {{ $labels.vip }} backend {{ $labels.backend }}"
+            description: "Repeated health check probe failures were observed. Check backend response latency and probe timeouts."
+            runbook_url: "https://github.com/akam1o/arca-lb/blob/main/docs/observability.md#arcalbhealthcheckfailures"
+        - alert: ArcaLBVPPReconnects
+          expr: increase(arca_lb_vpp_reconnects_total[10m]) > 0
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Agent reconnected to VPP on {{ $labels.instance }}"
+            description: "VPP restarted or the API connection was lost. Verify VPP health, host-interface configuration, and data plane state."
+            runbook_url: "https://github.com/akam1o/arca-lb/blob/main/docs/observability.md#arcalbvppreconnects"
+        - alert: ArcaLBVPPInterfaceDrops
+          expr: sum by (interface, instance) (increase(arca_lb_vpp_interface_drops_total[5m])) > 100
+          for: 2m
+          labels:
+            severity: warning
+          annotations:
+            summary: "VPP interface {{ $labels.interface }} is dropping packets on {{ $labels.instance }}"
+            description: "VPP interface drops increased. Check interface state, GRE/encap configuration, and LB error counters."
+            runbook_url: "https://github.com/akam1o/arca-lb/blob/main/docs/observability.md#arcalbvppinterfacedrops"
+        - alert: ArcaLBVPPStatsPollFailures
+          expr: sum by (source, instance) (increase(arca_lb_vpp_stats_poll_failures_total[15m])) > 3
+          for: 2m
+          labels:
+            severity: warning
+          annotations:
+            summary: "VPP stats polling failed ({{ $labels.source }}) on {{ $labels.instance }}"
+            description: "The Agent could not read VPP CLI stats. Check the VPP CLI socket and VPP process health."
+            runbook_url: "https://github.com/akam1o/arca-lb/blob/main/docs/observability.md#arcalbvppstatspollfailures"
+        - alert: ArcaLBAgentDown
+          expr: up{job=~".*arca-lb-agent.*"} == 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Prometheus cannot scrape an arca-lb Agent ({{ $labels.instance }})"
+            description: "The Agent metrics target is down. Check the Agent Pod, node health, metrics listener, and scrape configuration. Adjust the job label regex for your Prometheus setup."
+            runbook_url: "https://github.com/akam1o/arca-lb/blob/main/docs/observability.md#arcalbagentdown"

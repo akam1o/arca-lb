@@ -163,6 +163,13 @@ This document covers common arca-lb issues and how to resolve them.
 3. **Metrics server not running**
    - Check Agent logs for metrics server errors.
 
+4. **VPP CLI-derived metrics missing**
+   - Verify `metrics.vppCliSocket` (default `/run/vpp/cli.sock`) exists and VPP is running.
+   - Check `arca_lb_vpp_stats_poll_failures_total` and Agent logs for polling errors.
+   - Per-VIP traffic and interface drop metrics are skipped when the CLI socket is unavailable; other metrics and traffic serving continue.
+
+See [Observability and Operations](./observability.md) for the full metric list, alerts, and recovery runbooks.
+
 ## Viewing Logs
 
 ### Operator logs

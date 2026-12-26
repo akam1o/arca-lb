@@ -209,6 +209,7 @@ For detailed documentation, see the `docs/` directory:
 - [Legacy Components](docs/legacy-components.md) - v1 compatibility and deprecation plan
 - [E2E Verification Environment](docs/e2e-lab.md) - kind and Proxmox VPP/FRR lab
 - [High Availability and Recovery Verification](docs/ha-recovery.md) - failure scenarios, measurements, and limitations
+- [Observability and Operations](docs/observability.md) - metrics, alerts, dashboards, runbooks, and diagnostics
 - [Contribution Guide](docs/contributing.md) - How to contribute to the project
 
 ## Contributing

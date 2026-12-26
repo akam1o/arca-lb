@@ -18,6 +18,7 @@ import copy
 import ipaddress
 import json
 import logging
+import re
 import threading
 
 from kubernetes import client as k8s_client
@@ -71,6 +72,10 @@ class ArcaLBDriver(driver_base.ProviderDriver):
         )
         self._default_encap_type = conf.default_encap_type
         self._default_dscp = conf.default_dscp
+        self._default_cluster_ref = getattr(
+            conf, "default_cluster_ref", "default"
+        )
+        self._validate_cluster_ref(self._default_cluster_ref)
         self._driver_lib = driver_lib.DriverLibrary()
         self._loadbalancer_vips = {}
         self._loadbalancer_flavors = {}
@@ -293,10 +298,13 @@ class ArcaLBDriver(driver_base.ProviderDriver):
         self.validate_flavor(flavor)
         encap_type = flavor.get("encap_type", self._default_encap_type)
         dscp = flavor.get("dscp", self._default_dscp)
+        cluster_ref = flavor.get("cluster_ref", self._default_cluster_ref)
+        self._validate_cluster_ref(cluster_ref)
         self._validate_vip_address_family(vip_address, encap_type)
 
         name = self._k8s._resource_name(lb_id, listener_id)
         spec = {
+            "clusterRef": cluster_ref,
             "address": vip_address,
             "port": port,
             "protocol": mapped_protocol,
@@ -1226,6 +1234,21 @@ class ArcaLBDriver(driver_base.ProviderDriver):
                     user_fault_string="DSCP must be an integer 1-63.",
                     operator_fault_string=f"Invalid dscp: {dscp}",
                 )
+        if "cluster_ref" in flavor_metadata:
+            self._validate_cluster_ref(flavor_metadata.get("cluster_ref"))
+
+    @staticmethod
+    def _validate_cluster_ref(value):
+        if not isinstance(value, str) or not re.fullmatch(
+            r"[a-z0-9]([-a-z0-9]*[a-z0-9])?", value
+        ) or len(value) > 63:
+            raise driver_exc.UnsupportedOptionError(
+                user_fault_string=(
+                    "cluster_ref must be a DNS label (lowercase letters, "
+                    "digits and '-', at most 63 characters)."
+                ),
+                operator_fault_string=f"Invalid cluster_ref: {value!r}",
+            )
 
     def get_supported_availability_zone_metadata(self):
         return {}
@@ -1494,6 +1517,24 @@ class ArcaLBDriver(driver_base.ProviderDriver):
                     ),
                 )
 
+            desired_cluster = desired_spec.get("clusterRef")
+            current_cluster = current_spec.get("clusterRef")
+            if desired_cluster is not None and current_cluster != desired_cluster:
+                if current_cluster is None and desired_cluster == "default":
+                    pass
+                else:
+                    raise driver_exc.UnsupportedOptionError(
+                        user_fault_string=(
+                            "An existing listener VirtualIP belongs to a "
+                            "different LBCluster and cannot be reassigned."
+                        ),
+                        operator_fault_string=(
+                            f"VirtualIP {name} clusterRef is "
+                            f"{current_cluster!r}, refusing to change to "
+                            f"{desired_cluster!r}"
+                        ),
+                    )
+
             for key in ("address", "port", "protocol", "encapType"):
                 if key in desired_spec:
                     current_spec[key] = copy.deepcopy(desired_spec[key])
@@ -1604,7 +1645,13 @@ class ArcaLBDriver(driver_base.ProviderDriver):
 
     @staticmethod
     def _listener_core_fields_changed(current_spec, desired_spec):
-        for key in ("address", "port", "protocol", "encapType", "dscp"):
+        for key in ("clusterRef", "address", "port", "protocol", "encapType", "dscp"):
+            current_cluster = current_spec.get("clusterRef", "default")
+            desired_cluster = desired_spec.get("clusterRef", "default")
+            if key == "clusterRef":
+                if current_cluster != desired_cluster:
+                    return True
+                continue
             if current_spec.get(key) != desired_spec.get(key):
                 return True
         return False

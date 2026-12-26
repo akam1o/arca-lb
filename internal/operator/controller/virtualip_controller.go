@@ -7,17 +7,22 @@ import (
 	"time"
 
 	agentstatus "github.com/akam1o/arca-lb/internal/agent/status"
+	"github.com/akam1o/arca-lb/internal/lbcluster"
 	vipvalidation "github.com/akam1o/arca-lb/internal/virtualip/validation"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	v1alpha1 "github.com/akam1o/arca-lb/api/v1alpha1"
 )
@@ -83,8 +88,13 @@ func (r *VirtualIPReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 		return ctrl.Result{RequeueAfter: time.Nanosecond}, nil
 	}
 
+	placement, allowedNodes, err := r.evaluatePlacement(ctx, &vip)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+
 	// Update status
-	if err := r.updateStatus(ctx, &vip); err != nil {
+	if err := r.updateStatusForPlacement(ctx, &vip, placement, allowedNodes); err != nil {
 		return ctrl.Result{}, err
 	}
 
@@ -104,10 +114,61 @@ func (r *VirtualIPReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 func (r *VirtualIPReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&v1alpha1.VirtualIP{}).
+		Watches(&v1alpha1.LBCluster{}, handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, obj client.Object) []reconcile.Request {
+			cluster, ok := obj.(*v1alpha1.LBCluster)
+			if !ok {
+				return nil
+			}
+			var vips v1alpha1.VirtualIPList
+			if err := r.List(ctx, &vips); err != nil {
+				return nil
+			}
+			requests := make([]reconcile.Request, 0)
+			for i := range vips.Items {
+				if lbcluster.EffectiveName(&vips.Items[i]) == cluster.Name {
+					requests = append(requests, reconcile.Request{NamespacedName: types.NamespacedName{
+						Namespace: vips.Items[i].Namespace,
+						Name:      vips.Items[i].Name,
+					}})
+				}
+			}
+			return requests
+		})).
 		Complete(r)
 }
 
+func (r *VirtualIPReconciler) evaluatePlacement(ctx context.Context, vip *v1alpha1.VirtualIP) (lbcluster.Placement, map[string]struct{}, error) {
+	var clusters v1alpha1.LBClusterList
+	if err := r.List(ctx, &clusters); err != nil {
+		return lbcluster.Placement{}, nil, fmt.Errorf("failed to list LBClusters: %w", err)
+	}
+	var vips v1alpha1.VirtualIPList
+	if err := r.List(ctx, &vips); err != nil {
+		return lbcluster.Placement{}, nil, fmt.Errorf("failed to list VirtualIPs: %w", err)
+	}
+	placement := lbcluster.EvaluatePlacement(vip, clusters.Items, vips.Items, true)
+	if placement.Cluster == v1alpha1.DefaultLBClusterName {
+		var nodes corev1.NodeList
+		if err := r.List(ctx, &nodes); err == nil {
+			allNodes := make([]string, 0, len(nodes.Items))
+			for i := range nodes.Items {
+				allNodes = append(allNodes, nodes.Items[i].Name)
+			}
+			return placement, lbcluster.ClusterNodes(clusters.Items, placement.Cluster, allNodes), nil
+		}
+	}
+	cluster := lbcluster.FindCluster(clusters.Items, placement.Cluster)
+	if cluster == nil {
+		return placement, nil, nil
+	}
+	return placement, lbcluster.ClusterNodes(clusters.Items, placement.Cluster, nil), nil
+}
+
 func (r *VirtualIPReconciler) updateStatus(ctx context.Context, vip *v1alpha1.VirtualIP) error {
+	return r.updateStatusForPlacement(ctx, vip, lbcluster.Placement{Cluster: lbcluster.EffectiveName(vip), Valid: true}, nil)
+}
+
+func (r *VirtualIPReconciler) updateStatusForPlacement(ctx context.Context, vip *v1alpha1.VirtualIP, placement lbcluster.Placement, allowedNodes map[string]struct{}) error {
 	oldConditions := append([]metav1.Condition(nil), vip.Status.Conditions...)
 	newStatus := v1alpha1.VirtualIPStatus{
 		// Backend health is observed by the agent. Do not advance this generation
@@ -123,18 +184,27 @@ func (r *VirtualIPReconciler) updateStatus(ctx context.Context, vip *v1alpha1.Vi
 	if newStatus.ObservedGeneration == vip.Generation {
 		aggregate := vip.DeepCopy()
 		aggregate.Status = newStatus
-		agentstatus.RefreshAggregateStatus(
+		agentstatus.RefreshAggregateStatusForNodes(
 			aggregate,
 			vip.Generation,
 			time.Now(),
 			r.effectiveAgentStatusTTL(),
+			allowedNodes,
 		)
 		newStatus = aggregate.Status
+	} else if allowedNodes != nil {
+		filtered := make([]v1alpha1.AgentStatus, 0, len(newStatus.AgentStatuses))
+		for _, status := range newStatus.AgentStatuses {
+			if _, ok := allowedNodes[status.AgentID]; ok {
+				filtered = append(filtered, status)
+			}
+		}
+		newStatus.AgentStatuses = filtered
 	}
 
 	newStatus = agentstatus.SanitizeVirtualIPStatus(newStatus)
 
-	// Set Ready condition based on configuration validity
+	// Set Ready condition based on configuration validity and placement.
 	readyCond := metav1.Condition{
 		Type:               "Ready",
 		ObservedGeneration: vip.Generation,
@@ -144,6 +214,10 @@ func (r *VirtualIPReconciler) updateStatus(ctx context.Context, vip *v1alpha1.Vi
 		readyCond.Status = metav1.ConditionFalse
 		readyCond.Reason = "InvalidSpec"
 		readyCond.Message = err.Error()
+	} else if !placement.Valid {
+		readyCond.Status = metav1.ConditionFalse
+		readyCond.Reason = placement.Reason
+		readyCond.Message = placement.Message
 	} else if newStatus.TotalBackends == 0 {
 		readyCond.Status = metav1.ConditionFalse
 		readyCond.Reason = "NoBackends"

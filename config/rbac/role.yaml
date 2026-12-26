@@ -27,6 +27,39 @@ rules:
       - virtualips/finalizers
     verbs:
       - update
+  # LBCluster reconcile and multi-cluster activation gate
+  - apiGroups:
+      - arca.io
+    resources:
+      - lbclusters
+    verbs:
+      - get
+      - list
+      - watch
+      - update
+  - apiGroups:
+      - arca.io
+    resources:
+      - lbclusters/status
+    verbs:
+      - get
+      - update
+      - patch
+  - apiGroups:
+      - arca.io
+    resources:
+      - lbclusters/finalizers
+    verbs:
+      - update
+  - apiGroups:
+      - ""
+    resources:
+      - pods
+      - nodes
+    verbs:
+      - get
+      - list
+      - watch
   # Leader election
   - apiGroups:
       - coordination.k8s.io
@@ -69,6 +102,14 @@ rules:
     verbs:
       - get
       - update
+  - apiGroups:
+      - arca.io
+    resources:
+      - lbclusters
+    verbs:
+      - get
+      - list
+      - watch
   # Rollout coordination
   - apiGroups:
       - coordination.k8s.io

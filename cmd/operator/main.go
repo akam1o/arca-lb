@@ -114,10 +114,24 @@ func runOperator(fs *flag.FlagSet, rt operatorRuntime) int {
 		return 1
 	}
 
+	// Register LBCluster controller
+	if err := (&controller.LBClusterReconciler{
+		Client:   mgr.GetClient(),
+		Scheme:   mgr.GetScheme(),
+		Recorder: eventRecorder,
+	}).SetupWithManager(mgr); err != nil {
+		logger.Error("unable to create controller", "controller", "LBCluster", "error", err)
+		return 1
+	}
+
 	// Register webhooks
 	if opts.enableWebhooks {
-		if err := (&webhook.VirtualIPValidator{}).SetupWithManager(mgr); err != nil {
+		if err := (&webhook.VirtualIPValidator{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
 			logger.Error("unable to create webhook", "webhook", "VirtualIP", "error", err)
+			return 1
+		}
+		if err := (&webhook.LBClusterValidator{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
+			logger.Error("unable to create webhook", "webhook", "LBCluster", "error", err)
 			return 1
 		}
 	}

@@ -88,6 +88,9 @@ default_encap_type = L3DSR
 # Default DSCP value for DSCP-based L3DSR mode (1-63).
 default_dscp = 10
 
+# Default LBCluster name for VirtualIP placement (flavor cluster_ref overrides).
+default_cluster_ref = default
+
 # Interval in seconds for syncing VirtualIP status back to Octavia.
 status_sync_interval = 10
 ```
@@ -266,6 +269,13 @@ Available flavor metadata:
 |-----|--------|---------|-------------|
 | `encap_type` | GRE4, GRE6, L3DSR, NAT4, NAT6 | L3DSR | Encapsulation type for return traffic |
 | `dscp` | 1-63 | 10 | DSCP marking value for DSCP-based L3DSR |
+| `cluster_ref` | existing `LBCluster` name | `driver_arca.default_cluster_ref` (`default`) | LBCluster that owns the created VirtualIP |
+
+Octavia-created `VirtualIP` resources include `spec.clusterRef`. Existing VIPs
+without the field remain in `default`. The field is immutable; changing
+`cluster_ref` on an existing listener is rejected. Migrate by deleting the
+source listener/VIP, confirming VPP/FRR cleanup, then recreating it in the
+destination cluster. See [Multiple LB Clusters](./multi-cluster.md).
 
 ## Limitations
 

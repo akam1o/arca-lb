@@ -12,6 +12,7 @@
 #   GATEWAY=192.168.1.1         Management network gateway
 #   DNS=1.1.1.1                 Management network DNS
 #   IP_PREFIX=192.168.1         Management subnet prefix
+#   ENABLE_MULTI_CLUSTER=0      Set to 1 to create lb03/lb04 for v0.15 multi-cluster tests
 set -euo pipefail
 
 TEMPLATE_VMID="${TEMPLATE_VMID:-9004}"
@@ -21,6 +22,7 @@ SSH_PUBKEY="${SSH_PUBKEY:-/root/akamio.pub}"
 GATEWAY="${GATEWAY:-192.168.1.1}"
 DNS="${DNS:-1.1.1.1}"
 IP_PREFIX="${IP_PREFIX:-192.168.1}"
+ENABLE_MULTI_CLUSTER="${ENABLE_MULTI_CLUSTER:-0}"
 
 if ! command -v qm >/dev/null 2>&1; then
   echo "error: this script must run on the Proxmox VE host" >&2
@@ -73,9 +75,17 @@ create_vm 132 arcalb-lb02      43 2 4096 20 yes
 create_vm 133 arcalb-backend01 44 1 1024  8 yes
 create_vm 134 arcalb-backend02 45 1 1024  8 yes
 create_vm 135 arcalb-client    46 1  768  8 yes
+if [ "$ENABLE_MULTI_CLUSTER" = "1" ]; then
+  create_vm 136 arcalb-lb03      47 2 2048 20 yes
+  create_vm 137 arcalb-lb04      48 2 2048 20 yes
+fi
 
 echo "==> waiting for SSH on the lab VMs"
-for ip in 41 42 43 44 45 46; do
+WAIT_IPS="41 42 43 44 45 46"
+if [ "$ENABLE_MULTI_CLUSTER" = "1" ]; then
+  WAIT_IPS="$WAIT_IPS 47 48"
+fi
+for ip in $WAIT_IPS; do
   for _ in $(seq 1 60); do
     if ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o ConnectTimeout=2 \
       "ubuntu@${IP_PREFIX}.${ip}" true >/dev/null 2>&1; then

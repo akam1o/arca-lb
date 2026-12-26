@@ -743,3 +743,111 @@ func TestValidateSpecRejectsInvalidHealthChecks(t *testing.T) {
 		})
 	}
 }
+
+func TestReconcileRejectsInvalidClusterPlacement(t *testing.T) {
+	scheme := newTestScheme(t)
+	if err := v1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme: %v", err)
+	}
+	cluster := &v1alpha1.LBCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "internal"},
+		Spec:       v1alpha1.LBClusterSpec{Nodes: []string{"lb03"}, AllowedNamespaces: []string{"default"}, VIPRanges: []string{"10.82.0.0/24"}},
+		Status:     v1alpha1.LBClusterStatus{Active: true},
+	}
+	vip := newTestVirtualIP("default", "web")
+	vip.Finalizers = []string{finalizerName}
+	vip.Spec.Address = "10.83.0.10"
+	vip.Spec.ClusterRef = "internal"
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).
+		WithStatusSubresource(&v1alpha1.VirtualIP{}, &v1alpha1.LBCluster{}).
+		WithObjects(cluster, vip).Build()
+	reconciler := &VirtualIPReconciler{Client: k8sClient, Scheme: scheme}
+
+	if _, err := reconciler.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: "web"}}); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	var got v1alpha1.VirtualIP
+	if err := k8sClient.Get(context.Background(), types.NamespacedName{Namespace: "default", Name: "web"}, &got); err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	ready := meta.FindStatusCondition(got.Status.Conditions, "Ready")
+	if ready == nil || ready.Status != metav1.ConditionFalse || ready.Reason != "AddressOutOfRange" {
+		t.Fatalf("Ready = %+v, want False AddressOutOfRange", ready)
+	}
+}
+
+func TestReconcileRejectsUnknownClusterAndAddressConflict(t *testing.T) {
+	scheme := newTestScheme(t)
+	vip := newTestVirtualIP("default", "web")
+	vip.Finalizers = []string{finalizerName}
+	vip.Spec.ClusterRef = "missing"
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).
+		WithStatusSubresource(&v1alpha1.VirtualIP{}, &v1alpha1.LBCluster{}).
+		WithObjects(vip).Build()
+	reconciler := &VirtualIPReconciler{Client: k8sClient, Scheme: scheme}
+	if _, err := reconciler.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: "web"}}); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	var got v1alpha1.VirtualIP
+	if err := k8sClient.Get(context.Background(), types.NamespacedName{Namespace: "default", Name: "web"}, &got); err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if ready := meta.FindStatusCondition(got.Status.Conditions, "Ready"); ready == nil || ready.Reason != "UnknownCluster" {
+		t.Fatalf("Ready = %+v, want UnknownCluster", ready)
+	}
+
+	clusterA := &v1alpha1.LBCluster{ObjectMeta: metav1.ObjectMeta{Name: "a"}, Spec: v1alpha1.LBClusterSpec{Nodes: []string{"lb1"}}, Status: v1alpha1.LBClusterStatus{Active: true}}
+	clusterB := &v1alpha1.LBCluster{ObjectMeta: metav1.ObjectMeta{Name: "b"}, Spec: v1alpha1.LBClusterSpec{Nodes: []string{"lb2"}}, Status: v1alpha1.LBClusterStatus{Active: true}}
+	first := newTestVirtualIP("default", "first")
+	first.Finalizers = []string{finalizerName}
+	first.Spec.ClusterRef = "a"
+	second := newTestVirtualIP("default", "second")
+	second.Finalizers = []string{finalizerName}
+	second.Spec.ClusterRef = "b"
+	k8sClient = fake.NewClientBuilder().WithScheme(scheme).
+		WithStatusSubresource(&v1alpha1.VirtualIP{}, &v1alpha1.LBCluster{}).
+		WithObjects(clusterA, clusterB, first, second).Build()
+	reconciler = &VirtualIPReconciler{Client: k8sClient, Scheme: scheme}
+	if _, err := reconciler.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: "second"}}); err != nil {
+		t.Fatalf("Reconcile second: %v", err)
+	}
+	if err := k8sClient.Get(context.Background(), types.NamespacedName{Namespace: "default", Name: "second"}, &got); err != nil {
+		t.Fatalf("Get second: %v", err)
+	}
+	if ready := meta.FindStatusCondition(got.Status.Conditions, "Ready"); ready == nil || ready.Reason != "AddressConflict" {
+		t.Fatalf("Ready = %+v, want AddressConflict", ready)
+	}
+}
+
+func TestReconcileScopesAgentStatusAggregationToClusterNodes(t *testing.T) {
+	scheme := newTestScheme(t)
+	now := metav1.NewTime(time.Now())
+	cluster := &v1alpha1.LBCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "default"},
+		Spec:       v1alpha1.LBClusterSpec{Nodes: []string{"node-a"}},
+	}
+	vip := newTestVirtualIP("default", "web")
+	vip.Finalizers = []string{finalizerName}
+	vip.Generation = 1
+	vip.Status.ObservedGeneration = 1
+	vip.Status.AgentStatuses = []v1alpha1.AgentStatus{
+		{AgentID: "node-a", ObservedGeneration: 1, HealthyBackends: 1, TotalBackends: 1, LastUpdateTime: &now, TTLSeconds: 60,
+			Conditions: []metav1.Condition{{Type: agentstatus.ConditionServing, Status: metav1.ConditionTrue, Reason: "Healthy"}}},
+		{AgentID: "node-b", ObservedGeneration: 1, HealthyBackends: 1, TotalBackends: 1, LastUpdateTime: &now, TTLSeconds: 60,
+			Conditions: []metav1.Condition{{Type: agentstatus.ConditionServing, Status: metav1.ConditionTrue, Reason: "Healthy"}}},
+	}
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).
+		WithStatusSubresource(&v1alpha1.VirtualIP{}, &v1alpha1.LBCluster{}).
+		WithObjects(cluster, vip).Build()
+	reconciler := &VirtualIPReconciler{Client: k8sClient, Scheme: scheme}
+	if _, err := reconciler.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: "web"}}); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	var got v1alpha1.VirtualIP
+	if err := k8sClient.Get(context.Background(), types.NamespacedName{Namespace: "default", Name: "web"}, &got); err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if len(got.Status.AgentStatuses) != 1 || got.Status.AgentStatuses[0].AgentID != "node-a" {
+		t.Fatalf("AgentStatuses = %#v, want only node-a", got.Status.AgentStatuses)
+	}
+}

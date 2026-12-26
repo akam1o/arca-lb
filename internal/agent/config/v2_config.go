@@ -36,9 +36,10 @@ type AgentSettings struct {
 
 // KubernetesSettings configures K8s API access.
 type KubernetesSettings struct {
-	Kubeconfig     string        `yaml:"kubeconfig"`
-	Namespace      string        `yaml:"namespace"`
-	ResyncInterval time.Duration `yaml:"resyncInterval"`
+	Kubeconfig            string        `yaml:"kubeconfig"`
+	Namespace             string        `yaml:"namespace"`
+	RegistrationNamespace string        `yaml:"registrationNamespace"`
+	ResyncInterval        time.Duration `yaml:"resyncInterval"`
 	// QPS and Burst configure the client-side rate limit for Agent Kubernetes
 	// API clients (status updates, watcher, rollout coordination).
 	QPS   float32 `yaml:"qps"`
@@ -232,6 +233,12 @@ func applyV2Defaults(cfg *V2Config) {
 	}
 	if cfg.Agent.StatusTTL == 0 {
 		cfg.Agent.StatusTTL = agentstatus.DefaultAgentStatusTTL
+	}
+	if cfg.Kubernetes.RegistrationNamespace == "" {
+		cfg.Kubernetes.RegistrationNamespace = os.Getenv("POD_NAMESPACE")
+	}
+	if cfg.Kubernetes.RegistrationNamespace == "" {
+		cfg.Kubernetes.RegistrationNamespace = "arca-lb-system"
 	}
 	if cfg.Kubernetes.ResyncInterval == 0 {
 		cfg.Kubernetes.ResyncInterval = 30 * time.Second

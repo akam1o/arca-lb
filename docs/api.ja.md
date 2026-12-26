@@ -115,6 +115,7 @@ status:
 
 | フィールド | 型 | 必須 | 説明 |
 |----------|-----|------|------|
+| `clusterRef` | string (DNS ラベル) | いいえ | 所属する `LBCluster` 名。省略時は `default`。作成後は変更不可。 |
 | `address` | string (IP) | はい | 仮想 IP アドレス |
 | `port` | int (1-65535) | はい | 仮想ポート番号 |
 | `protocol` | string | はい | トランスポートプロトコル: `TCP` または `UDP` |
@@ -202,6 +203,49 @@ Condition の変化は Operator から reason `<ConditionType>Changed` の Event
 | Total | `status.totalBackends` |
 | Age | `metadata.creationTimestamp` |
 
+## LBCluster CRD API (v2)
+
+### リソース概要
+
+| フィールド | 値 |
+|----------|-----|
+| API Group | `arca.io` |
+| API Version | `v1alpha1` |
+| Kind | `LBCluster` |
+| Short Name | `lbc` |
+| Scope | Cluster |
+
+`LBCluster` は LB クラスタの所属ノード、許可 namespace、VIP 範囲を定義します。配置ルール、有効化ゲート、移行、Octavia からの配置指定は [複数 LB クラスタの一元管理](./multi-cluster.ja.md) を参照してください。
+
+### LBCluster Spec フィールド
+
+| フィールド | 型 | 必須 | 説明 |
+|----------|----|------|------|
+| `nodes` | []string | はい | このクラスタに所属する Kubernetes ノード名。各ノードは最大 1 つの LBCluster に所属。 |
+| `allowedNamespaces` | []string | いいえ | このクラスタに VIP を配置できる namespace。空はすべて許可。 |
+| `vipRanges` | []string (CIDR) | いいえ | 許可する VIP の IPv4/IPv6 CIDR プレフィックス。空はすべて許可。 |
+
+### LBCluster Status フィールド
+
+| フィールド | 型 | 説明 |
+|----------|----|------|
+| `active` | bool | VIP を受け付け可能か（非 default は Agent capability ゲート待ち）。 |
+| `totalNodes` / `readyNodes` | int | 設定ノード数と、Ready かつ新しいクラスタ対応 Agent Lease があるノード数。 |
+| `vipCount` / `failedVIPCount` | int | 配置済み VIP 数と、配置不正または Ready 失敗の VIP 数。 |
+| `nodeStatuses` | []LBClusterNodeStatus | ノードごとの Ready、Agent 登録/バージョン、最終確認時刻。 |
+| `conditions` | []Condition | `Active`、`AllAgentsUpgraded`、`NodesReady`。 |
+
+### 表示カラム
+
+`kubectl get lbcluster` は `Active`、`Ready`、`Nodes`、`VIPs`、`Failed`、`Age` を表示します。
+
+### バリデーションルール
+
+- `spec.nodes` は非空・重複なしで、他の `LBCluster` とノードが重複してはいけません。
+- `spec.allowedNamespaces` は有効な namespace 名で重複してはいけません。
+- `spec.vipRanges` は有効な CIDR プレフィックスで重複してはいけません。
+- `VirtualIP.spec.clusterRef` は不変で、存在して active なクラスタを参照し、namespace/範囲/競合ルールを満たす必要があります。
+
 ### バリデーションルール
 
 CRD スキーマと任意の Admission Webhook が以下を検証します：
@@ -218,6 +262,8 @@ CRD スキーマと任意の Admission Webhook が以下を検証します：
 - ヘルスチェックの `type` が `tcp` または `tls-hello` の場合、`tcp` が必須であること
 - ヘルスチェックの probe port は 1〜65535 の範囲であること
 - ヘルスチェックの `timeoutSeconds` は `intervalSeconds` より小さいこと
+- `clusterRef` は有効な DNS ラベルで、存在して active な `LBCluster` を参照し、namespace/範囲ポリシーを満たすこと。作成後は変更不可
+- 同じ VIP アドレスを異なる LB クラスタに配置できない
 
 ### 使用例
 

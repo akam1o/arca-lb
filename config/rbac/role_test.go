@@ -118,3 +118,23 @@ func contains(values []string, want string) bool {
 	}
 	return false
 }
+
+func TestOperatorLBClusterRBAC(t *testing.T) {
+	data, err := os.ReadFile("role.yaml")
+	if err != nil {
+		t.Fatalf("ReadFile role.yaml: %v", err)
+	}
+	docs := decodeRoleManifests(t, data)
+	for _, want := range []string{"get", "list", "watch", "update"} {
+		rule := findRule(t, docs, "arca-lb-operator", "arca.io", "lbclusters")
+		if !contains(rule.Verbs, want) {
+			t.Fatalf("operator lbclusters verbs = %#v, want %q", rule.Verbs, want)
+		}
+	}
+	agentRule := findRule(t, docs, "arca-lb-agent", "arca.io", "lbclusters")
+	for _, disallowed := range []string{"create", "update", "patch", "delete"} {
+		if contains(agentRule.Verbs, disallowed) {
+			t.Fatalf("agent lbclusters verbs = %#v, must not include %q", agentRule.Verbs, disallowed)
+		}
+	}
+}

@@ -116,6 +116,7 @@ status:
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
+| `clusterRef` | string (DNS label) | No | Owning `LBCluster` name. Omitted maps to `default`. Immutable after creation. |
 | `address` | string (IP) | Yes | Virtual IP address |
 | `port` | int (1-65535) | Yes | Virtual port number |
 | `protocol` | string | Yes | Transport protocol: `TCP` or `UDP` |
@@ -203,6 +204,54 @@ When using `kubectl get vip`:
 | Total | `status.totalBackends` |
 | Age | `metadata.creationTimestamp` |
 
+## LBCluster CRD API (v2)
+
+### Resource Overview
+
+| Field | Value |
+|-------|-------|
+| API Group | `arca.io` |
+| API Version | `v1alpha1` |
+| Kind | `LBCluster` |
+| Short Name | `lbc` |
+| Scope | Cluster |
+
+`LBCluster` defines an LB cluster's member nodes, allowed namespaces and VIP
+ranges. See [Multiple LB Clusters](./multi-cluster.md) for placement rules,
+activation gating, migration and Octavia placement.
+
+### LBCluster Spec Fields
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `nodes` | []string | Yes | Kubernetes node names belonging to this cluster; each node may belong to at most one LBCluster. |
+| `allowedNamespaces` | []string | No | Namespaces allowed to place VIPs in this cluster; empty allows all. |
+| `vipRanges` | []string (CIDR) | No | Allowed VIP IPv4/IPv6 CIDR prefixes; empty allows all. |
+
+### LBCluster Status Fields
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `active` | bool | Whether the cluster may receive VIPs (non-default clusters wait for the Agent capability gate). |
+| `totalNodes` / `readyNodes` | int | Configured nodes and Ready nodes with a fresh cluster-capable Agent lease. |
+| `vipCount` / `failedVIPCount` | int | Placed VIPs and VIPs with placement or readiness failures. |
+| `nodeStatuses` | []LBClusterNodeStatus | Per-node readiness, Agent registration/version and last-seen time. |
+| `conditions` | []Condition | `Active`, `AllAgentsUpgraded`, `NodesReady`. |
+
+### Print Columns
+
+`kubectl get lbcluster` prints `Active`, `Ready`, `Nodes`, `VIPs`, `Failed`, and
+`Age`.
+
+### Validation Rules
+
+- `spec.nodes` must be non-empty and unique; node membership must not overlap
+  another `LBCluster`.
+- `spec.allowedNamespaces` entries must be valid namespaces and unique.
+- `spec.vipRanges` entries must be valid CIDR prefixes and unique.
+- `VirtualIP.spec.clusterRef` is immutable and must reference an existing,
+  active cluster; placement must satisfy namespace/range/conflict rules.
+
 ### Validation Rules
 
 The CRD schema and optional admission webhook enforce:
@@ -219,6 +268,8 @@ The CRD schema and optional admission webhook enforce:
 - HealthCheck `tcp` is required when `type` is `tcp` or `tls-hello`
 - HealthCheck probe ports must be between 1 and 65535
 - HealthCheck `timeoutSeconds` must be less than `intervalSeconds`
+- `clusterRef` must be a valid DNS label, must reference an existing active `LBCluster`, must satisfy its namespace/range policy, and is immutable
+- The same VIP address cannot be placed in different LB clusters
 
 ### Examples
 

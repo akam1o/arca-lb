@@ -44,11 +44,13 @@ require 'NET_RAW' "Agent ping health check capability"
 require 'name: arca-lb-agent-config' "Agent ConfigMap"
 require 'vppStatsInterval: 10s' "Agent observability config"
 
-if ! grep -q 'arca.io_virtualips.yaml' <(find "$CHART/crds" -maxdepth 1 -type f -printf '%f\n' 2>/dev/null || ls "$CHART/crds"); then
-  echo "error: CRD missing from chart crds/" >&2
-  exit 1
-fi
-echo "    PASS: CRD included in chart crds/"
+for crd in arca.io_virtualips.yaml arca.io_lbclusters.yaml; do
+  if ! grep -q "$crd" <(find "$CHART/crds" -maxdepth 1 -type f -printf '%f\n' 2>/dev/null || ls "$CHART/crds"); then
+    echo "error: CRD $crd missing from chart crds/" >&2
+    exit 1
+  fi
+done
+echo "    PASS: CRDs included in chart crds/"
 
 if "$HELM_BIN" template arca-lb "$CHART" --namespace arca-lb-system --set operator.replicas=1 >"$OUT.ha"; then
   if grep -q 'replicas: 1' "$OUT.ha"; then

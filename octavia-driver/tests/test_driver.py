@@ -55,6 +55,11 @@ class TestDriverOptions(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.conf.set_override("default_dscp", 64, group="driver_arca")
 
+    def test_default_cluster_ref_option(self):
+        self.assertEqual(self.conf.driver_arca.default_cluster_ref, "default")
+        self.conf.set_override("default_cluster_ref", "internal", group="driver_arca")
+        self.assertEqual(self.conf.driver_arca.default_cluster_ref, "internal")
+
 
 def _make_vip(name, spec, annotations=None, status=None, generation=1,
               resource_version=None):
@@ -144,6 +149,7 @@ class TestBuildHealthCheck(unittest.TestCase):
         mock_conf.driver_arca.namespace = "arca-lb-system"
         mock_conf.driver_arca.default_encap_type = "L3DSR"
         mock_conf.driver_arca.default_dscp = 10
+        mock_conf.driver_arca.default_cluster_ref = "default"
         mock_conf.driver_arca.status_sync_interval = 10
         self.mock_driver_lib = mock_driver_lib_cls.return_value
         self.mock_driver_lib.get_pool.return_value = None
@@ -281,6 +287,7 @@ class TestDriverLifecycle(unittest.TestCase):
         mock_conf.driver_arca.namespace = "arca-lb-system"
         mock_conf.driver_arca.default_encap_type = "L3DSR"
         mock_conf.driver_arca.default_dscp = 10
+        mock_conf.driver_arca.default_cluster_ref = "default"
         mock_conf.driver_arca.status_sync_interval = 10
         self.mock_k8s = mock_client_cls.return_value
         self.mock_k8s._resource_name.side_effect = (
@@ -383,6 +390,7 @@ class TestDriverLifecycle(unittest.TestCase):
         self.assertEqual(spec["protocol"], "TCP")
         self.assertEqual(spec["encapType"], "L3DSR")
         self.assertEqual(spec["dscp"], 10)
+        self.assertEqual(spec["clusterRef"], "default")
 
     def test_listener_create_rejects_invalid_vip_address(self):
         listener = FakeObj({
@@ -772,7 +780,7 @@ class TestDriverLifecycle(unittest.TestCase):
         loadbalancer = FakeObj({
             "loadbalancer_id": lb_id,
             "vip_address": "203.0.113.10",
-            "flavor": {"encap_type": "GRE4", "dscp": "20"},
+            "flavor": {"encap_type": "GRE4", "dscp": "20", "cluster_ref": "internal"},
         })
         listener = FakeObj({
             "listener_id": listener_id,
@@ -790,6 +798,7 @@ class TestDriverLifecycle(unittest.TestCase):
         self.mock_k8s.create_virtualip.assert_called_once()
         spec = self.mock_k8s.create_virtualip.call_args[0][1]
         self.assertEqual(spec["encapType"], "GRE4")
+        self.assertEqual(spec["clusterRef"], "internal")
         self.assertNotIn("dscp", spec)
 
     def test_first_listener_can_fetch_vip_from_octavia_loadbalancer(self):

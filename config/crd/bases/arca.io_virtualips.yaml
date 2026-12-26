@@ -100,6 +100,16 @@ spec:
                 x-kubernetes-validations:
                 - message: spec.backends addresses must be unique
                   rule: self.all(b1, self.exists_one(b2, b2.address == b1.address))
+              clusterRef:
+                description: |-
+                  ClusterRef selects the LBCluster that owns this VirtualIP.
+                  When omitted, the VirtualIP belongs to the default cluster.
+                maxLength: 63
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                type: string
+                x-kubernetes-validations:
+                - message: spec.clusterRef is immutable
+                  rule: self == oldSelf
               dscp:
                 description: |-
                   DSCP is an optional DSCP override for DSCP-based L3DSR steering.

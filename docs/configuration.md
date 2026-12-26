@@ -88,6 +88,7 @@ log:
 |-----------|-------------|---------|
 | `kubernetes.kubeconfig` | Path to kubeconfig file (empty = in-cluster) | `""` |
 | `kubernetes.namespace` | Namespace to watch for VirtualIP resources (empty watches all namespaces) | `""` |
+| `kubernetes.registrationNamespace` | Namespace for the per-node Agent capability Lease used by the multi-cluster activation gate | `POD_NAMESPACE` env, then `arca-lb-system` |
 | `kubernetes.resyncInterval` | Informer resync interval | `30s` |
 | `kubernetes.qps` | Client-side Kubernetes API QPS for status updates, watcher, and rollout leases (env `ARCA_KUBERNETES_QPS`) | `50` |
 | `kubernetes.burst` | Client-side Kubernetes API burst for Agent clients (env `ARCA_KUBERNETES_BURST`) | `100` |
@@ -242,6 +243,7 @@ spec:
 
 | Field | Description | Required |
 |-------|-------------|----------|
+| `clusterRef` | Owning `LBCluster` name; omitted maps to `default`; immutable | No |
 | `address` | Virtual IP address | Yes |
 | `port` | Virtual port (1-65535) | Yes |
 | `protocol` | Transport protocol (TCP, UDP) | Yes |
@@ -271,6 +273,37 @@ spec:
 
 Health check timing fields are currently second-granularity fields. Millisecond-granularity intervals and timeouts are planned for a future API/model revision; use whole-second values in the current version.
 
+## LBCluster CRD Configuration
+
+`LBCluster` is a cluster-scoped resource that defines LB cluster membership and placement policy:
+
+```yaml
+apiVersion: arca.io/v1alpha1
+kind: LBCluster
+metadata:
+  name: internal
+spec:
+  nodes:
+    - arcalb-lb03
+    - arcalb-lb04
+  allowedNamespaces:
+    - default
+  vipRanges:
+    - 10.82.0.0/24
+```
+
+| Field | Description | Required |
+|-------|-------------|----------|
+| `nodes` | Kubernetes node names; unique across LBClusters | Yes |
+| `allowedNamespaces` | Namespaces allowed to place VIPs in this cluster; empty allows all | No |
+| `vipRanges` | Allowed VIP IPv4/IPv6 CIDR prefixes; empty allows all | No |
+
+`VirtualIP.spec.clusterRef` selects the cluster; omitted VIPs belong to `default`.
+Non-default clusters stay `Active=False` until every Agent publishes a fresh
+cluster-capability Lease (`arcalb-agent-<node>` in `kubernetes.registrationNamespace`).
+See [Multiple LB Clusters](./multi-cluster.md) for the activation gate, status
+fields, migration and Octavia placement.
+
 ## Environment Variables
 
 ### Agent (v2)
@@ -292,7 +325,7 @@ Environment overrides are applied after reading the YAML file and before default
 | `ARCA_METRICS_ADDRESS` | `metrics.address` | |
 | `ARCA_ROLLOUT_ENABLED` | `rollout.enabled` | Boolean (`true`/`false`) |
 | `ARCA_ROLLOUT_LEASE_NAMESPACE` | `rollout.leaseNamespace` | |
-| `POD_NAMESPACE` | Fallback for `rollout.leaseNamespace` | Read by the rollout coordinator when `rollout.leaseNamespace` is empty; then `arca-lb-system` |
+| `POD_NAMESPACE` | Fallback for `rollout.leaseNamespace` and `kubernetes.registrationNamespace` | Used when the config fields are empty; then `arca-lb-system` |
 
 ```bash
 # Specify config file path

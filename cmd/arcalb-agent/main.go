@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -28,11 +29,13 @@ import (
 	"github.com/akam1o/arca-lb/internal/agent/healthcheck"
 	"github.com/akam1o/arca-lb/internal/agent/observability"
 	"github.com/akam1o/arca-lb/internal/agent/reconciler"
+	"github.com/akam1o/arca-lb/internal/agent/registration"
 	agentrollout "github.com/akam1o/arca-lb/internal/agent/rollout"
 	"github.com/akam1o/arca-lb/internal/agent/routing"
 	agentstatus "github.com/akam1o/arca-lb/internal/agent/status"
 	"github.com/akam1o/arca-lb/internal/agent/store"
 	"github.com/akam1o/arca-lb/internal/agent/watcher"
+	"github.com/akam1o/arca-lb/internal/lbcluster"
 	otelsetup "github.com/akam1o/arca-lb/internal/pkg/otel"
 	vipvalidation "github.com/akam1o/arca-lb/internal/virtualip/validation"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -236,12 +239,33 @@ func run() int {
 	// Start reconciler
 	reconMgr.Start(ctx)
 
+	// Publish this Agent's cluster-scoping capability for the operator's
+	// multi-cluster activation gate.
+	registrar, err := registration.New(registration.Config{
+		Kubeconfig: cfg.Kubernetes.Kubeconfig,
+		Namespace:  cfg.Kubernetes.RegistrationNamespace,
+		NodeName:   cfg.Agent.ID,
+		AgentID:    cfg.Agent.ID,
+		Version:    v1alpha1.AgentClusterCapabilityVersion,
+		QPS:        cfg.Kubernetes.QPS,
+		Burst:      cfg.Kubernetes.Burst,
+	}, logger)
+	if err != nil {
+		logger.Error("failed to create agent registration", "error", err)
+		return 1
+	}
+	go registrar.Run(ctx)
+
 	// Create VIP event handler that bridges watcher events to reconciler + health checks
 	handler := &vipEventHandler{
 		ctx:           ctx,
 		reconciler:    reconMgr,
 		hcEngine:      hcEngine,
 		statusUpdater: statusUpdater,
+		nodeName:      cfg.Agent.ID,
+		clusters:      make(map[string]*v1alpha1.LBCluster),
+		vips:          make(map[string]*v1alpha1.VirtualIP),
+		applied:       make(map[string]*v1alpha1.VirtualIP),
 		logger:        logger,
 	}
 
@@ -286,8 +310,10 @@ func run() int {
 	watcherErrCh := make(chan error, 1)
 	watcherSyncedCh := make(chan struct{})
 	go func() {
-		watcherErrCh <- w.StartWithInitialSync(ctx, func(syncCtx context.Context, currentVIPs []v1alpha1.VirtualIP) error {
-			if err := cleanupStaleLastConfigs(syncCtx, st, dp, router, rolloutCoordinator, currentVIPs, logger); err != nil {
+		watcherErrCh <- w.StartWithInitialSync(ctx, func(syncCtx context.Context, currentVIPs []v1alpha1.VirtualIP, currentClusters []v1alpha1.LBCluster) error {
+			handler.seedState(currentClusters, currentVIPs)
+			ownedVIPs := handler.filterOwnedVIPs(currentClusters, currentVIPs)
+			if err := cleanupStaleLastConfigs(syncCtx, st, dp, router, rolloutCoordinator, ownedVIPs, logger); err != nil {
 				return fmt.Errorf("stale dataplane cleanup failed: %w", err)
 			}
 			healthState.SetReady(true)
@@ -400,40 +426,133 @@ func newAgentHTTPMux(cfg agentconfig.MetricsSettings, logger *slog.Logger, healt
 	return mux
 }
 
-// vipEventHandler bridges watcher events to the reconciler and health check engine.
+// vipEventHandler bridges watcher events to the reconciler and health check engine,
+// filtering VirtualIPs by LBCluster membership and placement policy.
 type vipEventHandler struct {
 	ctx           context.Context
 	reconciler    *reconciler.Manager
 	hcEngine      *healthcheck.Engine
 	statusUpdater healthCheckConditionUpdater
+	nodeName      string
 	logger        *slog.Logger
+
+	mu       sync.Mutex
+	clusters map[string]*v1alpha1.LBCluster
+	vips     map[string]*v1alpha1.VirtualIP
+	applied  map[string]*v1alpha1.VirtualIP
 }
 
 type healthCheckConditionUpdater interface {
 	UpdateHealthCheckCondition(ctx context.Context, vip *v1alpha1.VirtualIP, condition metav1.Condition) error
 }
 
+func vipKey(vip *v1alpha1.VirtualIP) string {
+	return vip.Namespace + "/" + vip.Name
+}
+
+func (h *vipEventHandler) ensureMapsLocked() {
+	if h.clusters == nil {
+		h.clusters = make(map[string]*v1alpha1.LBCluster)
+	}
+	if h.vips == nil {
+		h.vips = make(map[string]*v1alpha1.VirtualIP)
+	}
+	if h.applied == nil {
+		h.applied = make(map[string]*v1alpha1.VirtualIP)
+	}
+}
+
+func (h *vipEventHandler) seedState(clusters []v1alpha1.LBCluster, vips []v1alpha1.VirtualIP) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.ensureMapsLocked()
+	for i := range clusters {
+		cluster := clusters[i].DeepCopy()
+		h.clusters[cluster.Name] = cluster
+	}
+	for i := range vips {
+		vip := vips[i].DeepCopy()
+		h.vips[vipKey(vip)] = vip
+	}
+}
+
+func (h *vipEventHandler) filterOwnedVIPs(clusters []v1alpha1.LBCluster, vips []v1alpha1.VirtualIP) []v1alpha1.VirtualIP {
+	owned := make([]v1alpha1.VirtualIP, 0, len(vips))
+	for i := range vips {
+		if ownsVIP(h.nodeName, clusters, vips, &vips[i]) {
+			owned = append(owned, vips[i])
+		}
+	}
+	return owned
+}
+
+func ownsVIP(nodeName string, clusters []v1alpha1.LBCluster, vips []v1alpha1.VirtualIP, vip *v1alpha1.VirtualIP) bool {
+	if vip == nil || !vip.DeletionTimestamp.IsZero() {
+		return false
+	}
+	clusterName, ok := lbcluster.NodeCluster(clusters, nodeName)
+	if !ok || clusterName != lbcluster.EffectiveName(vip) {
+		return false
+	}
+	placement := lbcluster.EvaluatePlacement(vip, clusters, vips, true)
+	return placement.Valid
+}
+
+func (h *vipEventHandler) snapshotLocked() ([]v1alpha1.LBCluster, []v1alpha1.VirtualIP) {
+	clusters := make([]v1alpha1.LBCluster, 0, len(h.clusters))
+	for _, cluster := range h.clusters {
+		clusters = append(clusters, *cluster)
+	}
+	vips := make([]v1alpha1.VirtualIP, 0, len(h.vips))
+	for _, vip := range h.vips {
+		vips = append(vips, *vip)
+	}
+	return clusters, vips
+}
+
 func (h *vipEventHandler) OnVIPUpdate(vip *v1alpha1.VirtualIP) {
-	vipKey := healthcheck.KeyForVIP(vip)
-	h.logger.Info("VIP update received", "vip", vipKey, "generation", vip.Generation)
+	key := vipKey(vip)
+	h.mu.Lock()
+	h.ensureMapsLocked()
+	h.vips[key] = vip.DeepCopy()
+	clusters, vips := h.snapshotLocked()
+	owned := ownsVIP(h.nodeName, clusters, vips, vip)
+	if owned {
+		h.applied[key] = vip.DeepCopy()
+	} else {
+		delete(h.applied, key)
+	}
+	h.mu.Unlock()
+
+	if owned {
+		h.applyVIPUpdate(vip)
+		return
+	}
+	h.logger.Debug("ignoring VirtualIP outside node LBCluster placement",
+		"vip", key, "cluster", lbcluster.EffectiveName(vip), "node", h.nodeName)
+}
+
+func (h *vipEventHandler) applyVIPUpdate(vip *v1alpha1.VirtualIP) {
+	key := vipKey(vip)
+	h.logger.Info("VIP update received", "vip", key, "generation", vip.Generation, "cluster", lbcluster.EffectiveName(vip))
 
 	if err := vipvalidation.ValidateDataPlane(vip); err != nil {
-		h.logger.Error("invalid VirtualIP spec, ignoring update", "vip", vipKey, "error", err)
+		h.logger.Error("invalid VirtualIP spec, ignoring update", "vip", key, "error", err)
 		return
 	}
 
 	// Start/update health checks
 	if vip.Spec.HealthCheck != nil {
 		if err := h.hcEngine.UpdateVIP(vip); err != nil {
-			h.logger.Error("failed to update health check", "vip", vipKey, "error", err)
-			h.hcEngine.StopVIP(vipKey)
+			h.logger.Error("failed to update health check", "vip", key, "error", err)
+			h.hcEngine.StopVIP(key)
 			h.updateHealthCheckCondition(vip, metav1.ConditionFalse, "InvalidHealthCheck", err.Error())
 			h.reconciler.OnVIPUpdate(vip)
 			return
 		}
 		h.updateHealthCheckCondition(vip, metav1.ConditionTrue, "Configured", "Health check configured")
 	} else {
-		h.hcEngine.StopVIP(vipKey)
+		h.hcEngine.StopVIP(key)
 		h.updateHealthCheckCondition(vip, metav1.ConditionTrue, "Disabled", "Health check disabled")
 	}
 
@@ -442,11 +561,70 @@ func (h *vipEventHandler) OnVIPUpdate(vip *v1alpha1.VirtualIP) {
 }
 
 func (h *vipEventHandler) OnVIPDelete(vip *v1alpha1.VirtualIP) {
-	vipKey := healthcheck.KeyForVIP(vip)
-	h.logger.Info("VIP delete received", "vip", vipKey)
+	key := vipKey(vip)
+	h.mu.Lock()
+	h.ensureMapsLocked()
+	delete(h.vips, key)
+	prev, hadApplied := h.applied[key]
+	delete(h.applied, key)
+	h.mu.Unlock()
+	if !hadApplied {
+		prev = vip
+	}
+	h.removeVIP(prev)
+}
 
-	h.hcEngine.StopVIP(vipKey)
+func (h *vipEventHandler) removeVIP(vip *v1alpha1.VirtualIP) {
+	key := vipKey(vip)
+	h.logger.Info("VIP delete received", "vip", key)
+	h.hcEngine.StopVIP(key)
 	h.reconciler.OnVIPDelete(vip)
+}
+
+func (h *vipEventHandler) OnLBClusterUpdate(cluster *v1alpha1.LBCluster) {
+	h.mu.Lock()
+	h.ensureMapsLocked()
+	h.clusters[cluster.Name] = cluster.DeepCopy()
+	updates, removals := h.reconcileMembershipLocked()
+	h.mu.Unlock()
+	h.dispatchMembershipChanges(updates, removals)
+}
+
+func (h *vipEventHandler) OnLBClusterDelete(cluster *v1alpha1.LBCluster) {
+	h.mu.Lock()
+	h.ensureMapsLocked()
+	delete(h.clusters, cluster.Name)
+	updates, removals := h.reconcileMembershipLocked()
+	h.mu.Unlock()
+	h.dispatchMembershipChanges(updates, removals)
+}
+
+func (h *vipEventHandler) reconcileMembershipLocked() ([]*v1alpha1.VirtualIP, []*v1alpha1.VirtualIP) {
+	clusters, vips := h.snapshotLocked()
+	var updates []*v1alpha1.VirtualIP
+	var removals []*v1alpha1.VirtualIP
+	for key, vip := range h.vips {
+		owned := ownsVIP(h.nodeName, clusters, vips, vip)
+		_, wasApplied := h.applied[key]
+		switch {
+		case owned && !wasApplied:
+			h.applied[key] = vip.DeepCopy()
+			updates = append(updates, vip.DeepCopy())
+		case !owned && wasApplied:
+			removals = append(removals, h.applied[key].DeepCopy())
+			delete(h.applied, key)
+		}
+	}
+	return updates, removals
+}
+
+func (h *vipEventHandler) dispatchMembershipChanges(updates, removals []*v1alpha1.VirtualIP) {
+	for _, vip := range removals {
+		h.removeVIP(vip)
+	}
+	for _, vip := range updates {
+		h.applyVIPUpdate(vip)
+	}
 }
 
 func (h *vipEventHandler) updateHealthCheckCondition(vip *v1alpha1.VirtualIP, status metav1.ConditionStatus, reason, message string) {
@@ -467,8 +645,12 @@ func (h *vipEventHandler) updateHealthCheckCondition(vip *v1alpha1.VirtualIP, st
 		ObservedGeneration: vip.Generation,
 	}
 	if err := h.statusUpdater.UpdateHealthCheckCondition(ctx, vip, condition); err != nil {
-		h.logger.Warn("failed to update health check condition", "vip", healthcheck.KeyForVIP(vip), "error", err)
+		h.logger.Warn("failed to update health check condition", "vip", keyForLog(vip), "error", err)
 	}
+}
+
+func keyForLog(vip *v1alpha1.VirtualIP) string {
+	return healthcheck.KeyForVIP(vip)
 }
 
 type retainedConfigSource string

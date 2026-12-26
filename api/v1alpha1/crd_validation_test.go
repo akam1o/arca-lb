@@ -319,3 +319,45 @@ func containsString(values []string, want string) bool {
 	}
 	return false
 }
+
+func TestLBClusterCRDDefinesMembershipAndPlacementPolicy(t *testing.T) {
+	crdPath := filepath.Join("..", "..", "config", "crd", "bases", "arca.io_lbclusters.yaml")
+	data, err := os.ReadFile(crdPath)
+	if err != nil {
+		t.Fatalf("failed to read LBCluster CRD: %v", err)
+	}
+	var crd map[string]interface{}
+	if err := yaml.Unmarshal(data, &crd); err != nil {
+		t.Fatalf("failed to parse LBCluster CRD YAML: %v", err)
+	}
+	if got := nestedMap(t, crd, "spec")["scope"]; got != "Cluster" {
+		t.Fatalf("LBCluster scope = %v, want Cluster", got)
+	}
+	versions := nestedSlice(t, crd, "spec", "versions")
+	schema := nestedMapFromValue(t, versions[0], "schema", "openAPIV3Schema")
+	spec := nestedMap(t, schema, "properties", "spec")
+	nodes := nestedMap(t, spec, "properties", "nodes")
+	if !containsString(stringSlice(t, spec["required"]), "nodes") {
+		t.Fatal("LBCluster spec.nodes is not required")
+	}
+	if got := nodes["minItems"]; got != 1 {
+		t.Fatalf("LBCluster spec.nodes minItems = %v, want 1", got)
+	}
+	for _, field := range []string{"allowedNamespaces", "vipRanges"} {
+		_ = nestedMap(t, spec, "properties", field)
+	}
+	status := nestedMap(t, schema, "properties", "status")
+	for _, field := range []string{"active", "readyNodes", "totalNodes", "vipCount", "failedVIPCount", "nodeStatuses", "conditions"} {
+		_ = nestedMap(t, status, "properties", field)
+	}
+}
+
+func TestVirtualIPCRDDefinesImmutableClusterRef(t *testing.T) {
+	crd := loadVirtualIPCRD(t)
+	clusterRef := crdSchemaProperty(t, crd, "spec", "clusterRef")
+	if got := clusterRef["pattern"]; got != "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" {
+		t.Fatalf("clusterRef pattern = %v", got)
+	}
+	validations := nestedSlice(t, clusterRef, "x-kubernetes-validations")
+	assertHasValidation(t, validations, "spec.clusterRef is immutable", "self == oldSelf")
+}

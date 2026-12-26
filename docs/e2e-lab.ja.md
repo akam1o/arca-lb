@@ -49,6 +49,8 @@ KEEP_CLUSTER=1 ./test/e2e/kind-e2e.sh
 | 133 | `arcalb-backend01` | `192.168.1.44` | `10.80.0.11` | HTTP backend、`lo` に VIP、LB への GRE トンネル |
 | 134 | `arcalb-backend02` | `192.168.1.45` | `10.80.0.12` | HTTP backend、`lo` に VIP、LB への GRE トンネル |
 | 135 | `arcalb-client` | `192.168.1.46` | `10.80.0.10` | curl クライアント、FRR BGP peer、ECMP 経路 |
+| 136 | `arcalb-lb03`（任意） | `192.168.1.47` | VPP `10.80.0.23`、Linux health `10.80.0.33` | v0.15 マルチクラスタノード（`ENABLE_MULTI_CLUSTER=1`） |
+| 137 | `arcalb-lb04`（任意） | `192.168.1.48` | VPP `10.80.0.24`、Linux health `10.80.0.34` | v0.15 マルチクラスタノード（`ENABLE_MULTI_CLUSTER=1`） |
 
 全 VM はストレージ `zfs01` 上の Ubuntu 24.04 cloud-init テンプレート（VMID
 `9004`）からクローンします。データプレーン NIC（`ens19`）は隔離ブリッジ
@@ -76,6 +78,17 @@ Proxmox ホスト上で実行します。
 ```bash
 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/create-lab.sh
 ```
+
+v0.15.0 の 2 クラスタ（各 2 ノード）検証用ラボは、作成とプロビジョニング時に
+`ENABLE_MULTI_CLUSTER=1` を指定します：
+
+```bash
+ENABLE_MULTI_CLUSTER=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/create-lab.sh
+ENABLE_MULTI_CLUSTER=1 ./test/e2e/proxmox/provision.sh
+```
+
+これにより `lb03`/`lb04`、`10.82.0.0/24` 向け backend の GRE トンネルとループバック、
+client の BGP ピア `192.168.1.47`/`.48` が追加されます。
 
 `create-lab.sh` は冪等です。必要なら `vmbr120` を作成し、存在しない VMID
 130–135 のみクローンします。
@@ -173,6 +186,18 @@ DURATION_SECONDS=600 ./test/e2e/proxmox/endurance-tests.sh
 手順・実測値・ボトルネック・検証済み範囲は
 [性能とスケーラビリティの検証](./performance.ja.md) を参照してください。
 
+v0.15.0 のマルチ LB クラスタ配置・分離・障害復旧検証（`ENABLE_MULTI_CLUSTER=1` が必要）は
+次で実行します。
+
+```bash
+./test/e2e/proxmox/multi-cluster-tests.sh
+```
+
+`default`（lb01/lb02）と `internal`（lb03/lb04）の `LBCluster` を作成し、VIP の同時作成・
+更新・削除、非所属ノードの VPP/BGP 状態 0 件、配置拒否、`clusterRef` 不変、移行時の撤回/
+クリーンアップ、使用中クラスタ削除保護、internal 全停止・復旧中の default 通信/status
+維持を確認します。詳細は [複数 LB クラスタの一元管理](./multi-cluster.ja.md) を参照してください。
+
 v0.12.0 の HA Operator フェイルオーバー（leader Lease の切替、VIP 通信継続、
 status reconcile）と Helm chart 検証は次で実行します。
 
@@ -217,6 +242,8 @@ Helm の導入/アップグレード/ロールバックは [インストール�
 - `failure-tests.sh` の障害・復旧・データプレーン分断 13 シナリオがすべて成功しました。詳細は
   [高可用性と障害復旧の検証](./ha-recovery.ja.md) を参照してください
 
+- v0.15.0 の `multi-cluster-tests.sh` が 2 クラスタ × 2 ノード（`default`: lb01/lb02、`internal`: lb03/lb04）で PASS。同時 CRUD の分離、対象外 VPP/BGP 状態 0 件、配置拒否、`clusterRef` 不変、移行クリーンアップ、使用中クラスタ削除保護、internal 全停止・復旧中の default 継続を確認。[複数 LB クラスタの一元管理](./multi-cluster.ja.md) を参照。
+
 ### ラボ削除
 
 ```bash
@@ -242,6 +269,7 @@ REMOVE_BRIDGE=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.s
 | `test/e2e/proxmox/perf-server/` | 固定長応答用の軽量 Go HTTP サーバー |
 | `test/e2e/proxmox/ha-operator-tests.sh` | HA Operator leader フェイルオーバーと status 復旧テスト |
 | `test/e2e/proxmox/restart-recovery-tests.sh` | v0.14.0 Agent 再起動時の古い経路/VPP クリーンアップ時間計測 |
+| `test/e2e/proxmox/multi-cluster-tests.sh` | v0.15.0 複数 LB クラスタの配置・分離・移行・障害復旧検証 |
 | `test/helm/chart-test.sh` | Helm chart の lint/render/HA/セキュリティ検証 |
 | `test/e2e/proxmox/conn_probe.py` | 障害テスト用 keep-alive 接続プローブ |
 | `test/e2e/proxmox/destroy-lab.sh` | ラボ VM の削除 |

@@ -184,6 +184,14 @@ type TCPHealthCheck struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.encapType) || (self.encapType != 'GRE4' && self.encapType != 'L3DSR' && self.encapType != 'NAT4') || !has(self.backends) || self.backends.all(be, be.address.matches('^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$'))",message="spec.backends addresses must be IPv4 for GRE4/L3DSR/NAT4 encapType"
 // +kubebuilder:validation:XValidation:rule="!has(self.encapType) || (self.encapType != 'GRE6' && self.encapType != 'NAT6') || !has(self.backends) || self.backends.all(be, !be.address.matches('^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$'))",message="spec.backends addresses must be IPv6 for GRE6/NAT6 encapType"
 type VirtualIPSpec struct {
+	// ClusterRef selects the LBCluster that owns this VirtualIP.
+	// When omitted, the VirtualIP belongs to the default cluster.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.clusterRef is immutable"
+	ClusterRef string `json:"clusterRef,omitempty"`
+
 	// Address is the virtual IP address.
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:Format=ip

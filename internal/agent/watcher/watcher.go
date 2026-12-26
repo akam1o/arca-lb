@@ -42,6 +42,12 @@ type Handler interface {
 	OnVIPDelete(vip *v1alpha1.VirtualIP)
 }
 
+// ClusterHandler optionally processes LBCluster membership/policy events.
+type ClusterHandler interface {
+	OnLBClusterUpdate(cluster *v1alpha1.LBCluster)
+	OnLBClusterDelete(cluster *v1alpha1.LBCluster)
+}
+
 // Config configures the K8s watcher.
 type Config struct {
 	// Kubeconfig path. Empty uses in-cluster config.
@@ -65,8 +71,8 @@ type Watcher struct {
 }
 
 // InitialSyncHandler runs after the informer cache has synced and receives the
-// VirtualIPs from that synced cache.
-type InitialSyncHandler func(context.Context, []v1alpha1.VirtualIP) error
+// VirtualIPs and LBClusters from that synced cache.
+type InitialSyncHandler func(context.Context, []v1alpha1.VirtualIP, []v1alpha1.LBCluster) error
 
 // New creates a new CRD watcher.
 func New(cfg Config, handler Handler, logger *slog.Logger) (*Watcher, error) {
@@ -89,6 +95,23 @@ func New(cfg Config, handler Handler, logger *slog.Logger) (*Watcher, error) {
 
 // ListCurrent returns the VirtualIP resources currently present in Kubernetes.
 func ListCurrent(ctx context.Context, cfg Config) ([]v1alpha1.VirtualIP, error) {
+	k8sClient, err := newReadClient(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return listCurrent(ctx, k8sClient, cfg.Namespace)
+}
+
+// ListCurrentClusters returns the LBCluster resources currently present.
+func ListCurrentClusters(ctx context.Context, cfg Config) ([]v1alpha1.LBCluster, error) {
+	k8sClient, err := newReadClient(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return listCurrentClusters(ctx, k8sClient)
+}
+
+func newReadClient(cfg Config) (client.Client, error) {
 	restCfg, err := buildRESTConfig(cfg.Kubeconfig, cfg.QPS, cfg.Burst)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build REST config: %w", err)
@@ -101,8 +124,15 @@ func ListCurrent(ctx context.Context, cfg Config) ([]v1alpha1.VirtualIP, error) 
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Kubernetes client: %w", err)
 	}
+	return k8sClient, nil
+}
 
-	return listCurrent(ctx, k8sClient, cfg.Namespace)
+func listCurrentClusters(ctx context.Context, reader client.Reader) ([]v1alpha1.LBCluster, error) {
+	var list v1alpha1.LBClusterList
+	if err := reader.List(ctx, &list); err != nil {
+		return nil, fmt.Errorf("failed to list LBClusters: %w", err)
+	}
+	return list.Items, nil
 }
 
 func listCurrent(ctx context.Context, reader client.Reader, namespace string) ([]v1alpha1.VirtualIP, error) {
@@ -184,6 +214,29 @@ func (w *Watcher) StartWithInitialSync(ctx context.Context, afterSync InitialSyn
 		}
 	}()
 
+	clusterInformer, err := c.GetInformer(ctx, &v1alpha1.LBCluster{})
+	if err != nil {
+		return fmt.Errorf("failed to get LBCluster informer: %w", err)
+	}
+	clusterHandler := k8scache.ResourceEventHandler(&clusterEventHandler{
+		handler: w.handler,
+		logger:  w.logger,
+	})
+	var clusterGate *initialSyncClusterGate
+	if afterSync != nil {
+		clusterGate = newInitialSyncClusterGate(clusterHandler)
+		clusterHandler = clusterGate
+	}
+	clusterReg, err := clusterInformer.AddEventHandler(clusterHandler)
+	if err != nil {
+		return fmt.Errorf("failed to add LBCluster event handler: %w", err)
+	}
+	defer func() {
+		if err := clusterInformer.RemoveEventHandler(clusterReg); err != nil {
+			w.logger.Warn("failed to remove LBCluster event handler", "error", err)
+		}
+	}()
+
 	w.logger.Info("starting VirtualIP watcher", "namespace", w.config.Namespace)
 
 	cacheCtx, cancelCache := context.WithCancel(ctx)
@@ -218,7 +271,15 @@ func (w *Watcher) StartWithInitialSync(ctx context.Context, afterSync InitialSyn
 			}
 			return err
 		}
-		if err := afterSync(cacheCtx, currentVIPs); err != nil {
+		currentClusters, err := listCurrentClusters(cacheCtx, c)
+		if err != nil {
+			cancelCache()
+			if cacheErr := <-cacheErrCh; cacheErr != nil {
+				return fmt.Errorf("%w (cache error: %v)", err, cacheErr)
+			}
+			return err
+		}
+		if err := afterSync(cacheCtx, currentVIPs, currentClusters); err != nil {
 			cancelCache()
 			if cacheErr := <-cacheErrCh; cacheErr != nil {
 				return fmt.Errorf("%w (cache error: %v)", err, cacheErr)
@@ -226,6 +287,7 @@ func (w *Watcher) StartWithInitialSync(ctx context.Context, afterSync InitialSyn
 			return err
 		}
 		initialSyncGate.Release()
+		clusterGate.Release()
 	}
 
 	return <-cacheErrCh
@@ -522,4 +584,185 @@ func (h *eventHandler) OnDelete(obj interface{}) {
 	}
 	h.logger.Debug("VirtualIP deleted", "name", vip.Name, "namespace", vip.Namespace)
 	h.handler.OnVIPDelete(vip)
+}
+
+// --- LBCluster event handling ---
+
+type clusterEventHandler struct {
+	handler Handler
+	logger  *slog.Logger
+}
+
+func (h *clusterEventHandler) notify() ClusterHandler {
+	ch, _ := h.handler.(ClusterHandler)
+	return ch
+}
+
+func (h *clusterEventHandler) OnAdd(obj interface{}, _ bool) {
+	cluster, ok := obj.(*v1alpha1.LBCluster)
+	if !ok || cluster == nil {
+		return
+	}
+	ch := h.notify()
+	if ch == nil {
+		return
+	}
+	ch.OnLBClusterUpdate(cluster)
+}
+
+func (h *clusterEventHandler) OnUpdate(_, newObj interface{}) {
+	cluster, ok := newObj.(*v1alpha1.LBCluster)
+	if !ok || cluster == nil {
+		return
+	}
+	ch := h.notify()
+	if ch == nil {
+		return
+	}
+	ch.OnLBClusterUpdate(cluster)
+}
+
+func (h *clusterEventHandler) OnDelete(obj interface{}) {
+	cluster, ok := obj.(*v1alpha1.LBCluster)
+	if !ok {
+		tombstone, ok := obj.(k8scache.DeletedFinalStateUnknown)
+		if !ok {
+			return
+		}
+		cluster, ok = tombstone.Obj.(*v1alpha1.LBCluster)
+		if !ok || cluster == nil {
+			return
+		}
+	}
+	if ch := h.notify(); ch != nil {
+		ch.OnLBClusterDelete(cluster)
+	}
+}
+
+type initialSyncClusterGate struct {
+	handler k8scache.ResourceEventHandler
+
+	mu           sync.Mutex
+	released     bool
+	releasing    bool
+	pendingOrder []string
+	pendingByKey map[string]pendingClusterEvent
+}
+
+type pendingClusterEvent struct {
+	key       string
+	eventType pendingEventType
+	obj       interface{}
+	oldObj    interface{}
+}
+
+func newInitialSyncClusterGate(handler k8scache.ResourceEventHandler) *initialSyncClusterGate {
+	return &initialSyncClusterGate{handler: handler, pendingByKey: make(map[string]pendingClusterEvent)}
+}
+
+func (h *initialSyncClusterGate) Release() {
+	h.mu.Lock()
+	if h.released || h.releasing {
+		h.mu.Unlock()
+		return
+	}
+	h.releasing = true
+	events := h.takePendingLocked()
+	h.mu.Unlock()
+	for {
+		for _, event := range events {
+			switch event.eventType {
+			case pendingEventAdd:
+				h.handler.OnAdd(event.obj, false)
+			case pendingEventUpdate:
+				h.handler.OnUpdate(event.oldObj, event.obj)
+			case pendingEventDelete:
+				h.handler.OnDelete(event.obj)
+			}
+		}
+		h.mu.Lock()
+		events = h.takePendingLocked()
+		if len(events) == 0 {
+			h.released = true
+			h.releasing = false
+			h.pendingOrder = nil
+			h.pendingByKey = nil
+			h.mu.Unlock()
+			return
+		}
+		h.mu.Unlock()
+	}
+}
+
+func (h *initialSyncClusterGate) enqueue(event pendingClusterEvent) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.released {
+		switch event.eventType {
+		case pendingEventAdd:
+			h.handler.OnAdd(event.obj, false)
+		case pendingEventUpdate:
+			h.handler.OnUpdate(event.oldObj, event.obj)
+		case pendingEventDelete:
+			h.handler.OnDelete(event.obj)
+		}
+		return
+	}
+	if event.key == "" {
+		return
+	}
+	if _, ok := h.pendingByKey[event.key]; !ok {
+		h.pendingOrder = append(h.pendingOrder, event.key)
+	}
+	existing := h.pendingByKey[event.key]
+	if existing.key != "" && existing.eventType == pendingEventAdd && event.eventType == pendingEventUpdate {
+		existing.obj = event.obj
+		h.pendingByKey[event.key] = existing
+		return
+	}
+	if existing.key != "" && existing.eventType == pendingEventUpdate && event.eventType == pendingEventUpdate {
+		existing.obj = event.obj
+		h.pendingByKey[event.key] = existing
+		return
+	}
+	h.pendingByKey[event.key] = event
+}
+
+func (h *initialSyncClusterGate) takePendingLocked() []pendingClusterEvent {
+	events := make([]pendingClusterEvent, 0, len(h.pendingOrder))
+	for _, key := range h.pendingOrder {
+		if event, ok := h.pendingByKey[key]; ok {
+			events = append(events, event)
+		}
+	}
+	h.pendingOrder = nil
+	h.pendingByKey = make(map[string]pendingClusterEvent)
+	return events
+}
+
+func (h *initialSyncClusterGate) OnAdd(obj interface{}, _ bool) {
+	cluster, _ := obj.(*v1alpha1.LBCluster)
+	key := ""
+	if cluster != nil {
+		key = cluster.Name
+	}
+	h.enqueue(pendingClusterEvent{key: key, eventType: pendingEventAdd, obj: obj})
+}
+
+func (h *initialSyncClusterGate) OnUpdate(oldObj, newObj interface{}) {
+	cluster, _ := newObj.(*v1alpha1.LBCluster)
+	key := ""
+	if cluster != nil {
+		key = cluster.Name
+	}
+	h.enqueue(pendingClusterEvent{key: key, eventType: pendingEventUpdate, obj: newObj, oldObj: oldObj})
+}
+
+func (h *initialSyncClusterGate) OnDelete(obj interface{}) {
+	cluster, _ := obj.(*v1alpha1.LBCluster)
+	key := ""
+	if cluster != nil {
+		key = cluster.Name
+	}
+	h.enqueue(pendingClusterEvent{key: key, eventType: pendingEventDelete, obj: obj})
 }

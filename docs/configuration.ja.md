@@ -88,6 +88,7 @@ log:
 |-----------|------|-----------|
 | `kubernetes.kubeconfig` | kubeconfig ファイルのパス（空 = クラスター内設定） | `""` |
 | `kubernetes.namespace` | VirtualIP リソースを監視するネームスペース（空の場合はすべての namespace を監視） | `""` |
+| `kubernetes.registrationNamespace` | 複数クラスタ有効化ゲート用のノード別 Agent capability Lease を置く namespace | `POD_NAMESPACE` 環境変数、その後 `arca-lb-system` |
 | `kubernetes.resyncInterval` | Informer の再同期間隔 | `30s` |
 | `kubernetes.qps` | status 更新・watcher・rollout lease 用 Kubernetes API クライアントの QPS（環境変数 `ARCA_KUBERNETES_QPS`） | `50` |
 | `kubernetes.burst` | Agent の Kubernetes API クライアントの burst（環境変数 `ARCA_KUBERNETES_BURST`） | `100` |
@@ -241,6 +242,7 @@ spec:
 
 | フィールド | 説明 | 必須 |
 |----------|------|------|
+| `clusterRef` | 所属する `LBCluster` 名。省略時は `default`。作成後は変更不可 | いいえ |
 | `address` | 仮想 IP アドレス | はい |
 | `port` | 仮想ポート (1-65535) | はい |
 | `protocol` | トランスポートプロトコル (TCP, UDP) | はい |
@@ -270,6 +272,33 @@ spec:
 
 ヘルスチェックの時間設定は、現在は秒単位のフィールドです。将来の API/model revision でミリ秒単位の interval/timeout に対応する予定です。現行バージョンでは秒単位の整数値を指定してください。
 
+## LBCluster CRD 設定
+
+`LBCluster` は LB クラスタの所属と配置ポリシーを定義するクラスタスコープのリソースです：
+
+```yaml
+apiVersion: arca.io/v1alpha1
+kind: LBCluster
+metadata:
+  name: internal
+spec:
+  nodes:
+    - arcalb-lb03
+    - arcalb-lb04
+  allowedNamespaces:
+    - default
+  vipRanges:
+    - 10.82.0.0/24
+```
+
+| フィールド | 説明 | 必須 |
+|----------|------|------|
+| `nodes` | Kubernetes ノード名。LBCluster 間で重複不可 | はい |
+| `allowedNamespaces` | このクラスタに VIP を配置できる namespace。空はすべて許可 | いいえ |
+| `vipRanges` | 許可する VIP の IPv4/IPv6 CIDR プレフィックス。空はすべて許可 | いいえ |
+
+`VirtualIP.spec.clusterRef` でクラスタを選択し、省略した VIP は `default` に属します。非 default クラスタは、全 Agent が新しいクラスタ対応 Lease（`kubernetes.registrationNamespace` の `arcalb-agent-<node>`）を公開するまで `Active=False` のままです。有効化ゲート、status、移行、Octavia からの配置指定は [複数 LB クラスタの一元管理](./multi-cluster.ja.md) を参照してください。
+
 ## 環境変数による設定
 
 ### Agent (v2)
@@ -291,7 +320,7 @@ spec:
 | `ARCA_METRICS_ADDRESS` | `metrics.address` | |
 | `ARCA_ROLLOUT_ENABLED` | `rollout.enabled` | Boolean (`true`/`false`) |
 | `ARCA_ROLLOUT_LEASE_NAMESPACE` | `rollout.leaseNamespace` | |
-| `POD_NAMESPACE` | `rollout.leaseNamespace` のフォールバック | `rollout.leaseNamespace` が空のとき rollout coordinator が読み込み。その後 `arca-lb-system` |
+| `POD_NAMESPACE` | `rollout.leaseNamespace` と `kubernetes.registrationNamespace` のフォールバック | 各設定が空のときに使用。その後 `arca-lb-system` |
 
 ```bash
 # 設定ファイルのパスを指定

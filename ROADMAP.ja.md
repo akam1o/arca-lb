@@ -4,74 +4,145 @@
 
 arca-lb は、ベアメタルやプライベートクラウドで運用できる高性能な L4 ロードバランサーを目指します。VPP によるパケット処理、BGP / ECMP による水平分散、Kubernetes CRD による設定管理、OpenStack Octavia 連携を開発の柱とします。
 
-**v0.12.0 実装後は、障害ノードに通信が流れ続ける問題と、大量更新時の Agent 再起動を優先します。**
+**v0.15.0 まで実装済みです。次は Controller に設定管理を集約し、ストレージを選択可能にします。Agent のローカル DB は v0.18.0 で廃止する計画です。**
 
 以下は計画案です。リリース日は未定で、数値目標は検証前の合格基準案です。必須の検証構成は IPv4 GRE4・VPP・FRR、各 LB クラスタ 2 台です。
 
 ## v1.0.0 の管理・展開方針
 
-- **管理プレーン：** 1 つの管理用 Kubernetes に Operator と CRD を置きます。`LBCluster` は転送を担うノード群を表し、`VirtualIP.spec.clusterRef` で配置先を指定します。Kubernetes を使わない管理プレーンは対象外です。
-- **データプレーン：** 同一または外部の Kubernetes では DaemonSet、ベアメタル・VM では systemd で Agent を動かします。展開方式やリージョンは LB クラスタ側で管理し、VIP の定義を共通化します。
-- **通信：** Agent が管理プレーンに接続し、所属先の設定を取得して状態を報告する Pull 型に統一します。中央に外部 Kubernetes の管理者資格情報を保存せず、管理回線の切断中も最後に適用した設定で転送とローカルのヘルスチェックを継続します。
+- **Controller：** 設定検証、競合検出、配置決定、Agent 認証、設定配布、状態集約を担います。管理環境ごとに専用 etcd・PostgreSQL・MySQL から 1 つを選び、全レプリカで共有します。配布する設定の正本、所有元、Agent 登録情報、Revision はここに保存し、接続とキャッシュは再構築します。
+- **管理インターフェース：** Kubernetes は任意です。Operator は CRD の変更を Controller に同期し、適用結果を Status に反映します。Octavia Driver と REST API も同じ検証を通し、作成元以外からの変更・削除を拒否します。
+- **Agent：** Kubernetes では DaemonSet、ベアメタル・VM では systemd で動作します。接続先と認証情報は外部から供給し、適用設定・Revision・Backend の正常性はメモリだけに保持します。管理回線断中も稼働中の Agent が VPP・FRR とヘルスチェックを制御します。
+
+### v1.0.0 の目標構成
+
+```mermaid
+flowchart TB
+    subgraph K["Kubernetes 連携（任意）"]
+        R["VirtualIP / LBCluster"] <--> O[Operator]
+    end
+    O <--> C["Controller HA"]
+    D["Octavia Driver"] <--> C
+    E["REST API"] <--> C
+    C <--> S["Storage Interface"]
+    S <--> DB[("専用 etcd / PostgreSQL / MySQL から 1 つ")]
+    A["Agent · Kubernetes"] <-->|gRPC / mTLS| C
+    B["Agent · ベアメタル / VM"] <-->|gRPC / mTLS| C
+    A --> V1["ローカル VPP / FRR"]
+    B --> V2["ローカル VPP / FRR"]
+```
+
+### 複数 Kubernetes の配置モデル（v1.0.0 案）
+
+中央の Controller が全展開先を管理します。外部 Kubernetes には Agent のみを配置でき、ベアメタル・VM だけで構成する場合は管理側も Kubernetes なしで運用できます。
+
+```mermaid
+flowchart TB
+    T["DeploymentTarget: tokyo-k8s"] --> P["LBCluster: tokyo-public"]
+    T --> I["LBCluster: tokyo-internal"]
+    O["DeploymentTarget: osaka-k8s"] --> Q["LBCluster: osaka-public"]
+    P --> A["Agent: lb01 · Tokyo"]
+    I --> B["Agent: lb03 · Tokyo"]
+    Q --> C["Agent: lb01 · Osaka"]
+    V["VirtualIP: web"] -.->|spec.clusterRef| P
+```
+
+矢印は所属関係、点線は VIP の配置指定を表します。各 `LBCluster` は `spec.targetRef` で 1 つの展開先を参照します。運用上は `展開先/LBクラスタ/ノード名` で表示し、認証と状態管理には不変の Agent UUID を使います。
+
+### v1.0.0 で目指す設定配布の流れ
+
+```mermaid
+sequenceDiagram
+    participant A as Agent
+    participant C as Controller
+    participant S as Storage
+    participant O as Operator / Octavia / REST
+    O->>C: 設定変更要求
+    C->>C: 所有元、競合、配置を検証
+    C->>S: 設定と変更履歴を一括で確定
+    S-->>C: 確定済み Revision
+    A->>C: mTLS で接続し設定を購読
+    C->>A: 全量設定と Revision
+    alt VPP・FRR への適用に成功
+        A->>C: ACK と Revision
+    else 失敗
+        A->>C: NACK と Revision、失敗理由
+    end
+    C->>O: 適用結果を集約して報告
+    Note over A,C: 同一プロセスでの再接続。再起動時は全量同期
+    A->>C: 最終適用 Revision を通知
+    C->>A: 基準が一致し履歴があれば差分、それ以外は全量
+```
 
 ## 全体計画
 
 | バージョン | 優先度 | 目標 |
 | --- | --- | --- |
-| v0.13.0 | P0 | データプレーン分断を検知し、障害経路を安全に除外する |
-| v0.14.0 | P0 | 200 VIP の一括変更を安定させ、運用上限を測定する |
-| v0.15.0 | P0 | 複数 LB クラスタを一元管理し、VIP の配置と経路を分離する |
-| v0.16.0 | P0 | ベアメタル・VM 向けに Agent をパッケージ化し、systemd で運用する |
-| v0.17.0 | P0 | 複数の Kubernetes に配置した LB クラスタを横断管理する |
-| v0.18.0 | P0 | 認証・認可、クラスタ間の分離、互換性と更新手順を検証する |
+| v0.16.0 | P0 | Controller 基盤、Storage Interface、専用 etcd を実装する |
+| v0.17.0 | P0 | PostgreSQL・MySQL を追加し、共通テストで互換性を検証する |
+| v0.18.0 | P0 | Agent のローカル DB と Kubernetes API への直接依存を廃止する |
+| v0.19.0 | P0 | Controller の Active-Active 構成と差分同期を検証する |
+| v0.20.0 | P0 | ベアメタル・VM 上で Controller と Agent を systemd で運用する |
+| v0.21.0 | P0 | 複数の Kubernetes に配置した LB クラスタを横断管理する |
+| v0.22.0 | P0 | Kubernetes を介さず Octavia と REST API から管理する |
+| v0.23.0 | P0 | 認証・認可、バックアップと復元、互換性と更新手順を検証する |
 | v1.0.0-rc.1 | P0 | 配布物で長期稼働と障害復旧を再検証する |
 | v1.0.0 | P0 | 本番運用に必要なリリース条件を満たす |
 | v1.x 以降 | P2 | 利用者の需要と検証結果に応じて機能を拡張する |
 
 P0 は最優先の作業とリリースの必須条件、P1 は本番運用に向けて進める作業、P2 は将来の候補です。
 
-## v0.13.0：データプレーン分断への対応
+## v0.16.0：Controller 基盤・Storage Interface・etcd
 
-[障害試験 10](docs/ha-recovery.ja.md) では、LB1 宛ての通信をクライアント側で遮断しても BGP 経路が残りました。まず、どこから障害を観測できるかを切り分けます。
+- [ ] [旧 v1 Controller](docs/legacy-components.ja.md) と区別し、共通のストレージ API と arca-lb 専用 etcd を実装する。Kubernetes 内部の etcd は直接操作しない。確定済みの変更だけを配布し、読み取り失敗と明示的な全削除を区別する。
+- [ ] `DeploymentTarget`（種類・リージョン）と `AgentRegistration`（UUID・展開先・認証識別子）を Controller で管理する。Operator から既存 CRD を冪等に取り込み、`targetRef` 未指定時は元の Kubernetes に対応付け、`clusterRef` と所有元を保持する。
+- [ ] Protocol Buffers で Agent 起点の双方向 gRPC ストリームを定義する。mTLS の認証情報と登録済みノード・所属クラスタを照合し、設定取得と状態報告の範囲を制限する。
+- [ ] **完了条件：** テスト用クライアントで登録、初回の全量配布、Revision 付き ACK/NACK、Heartbeat を確認する。他ノードへのなりすましを拒否し、Controller 再起動後に同じ配置から設定を再構築できる。
 
-- [x] `failure-tests.sh` に別の観測点を追加し、単一クライアントの分断と LB 全体の転送障害を区別する。各経路の疎通、BGP path、新規接続失敗期間を記録する。一時 GRE4 vantage VIP（`10.80.0.105`）を client と peer/backend02 から到達可能にし、テスト 10 で client/監視のみの分断（経路・BGP・39 秒/38 秒の失敗期間・撤回なし）、テスト 11-12 でノード全体の転送/VPP 障害を記録。[データプレーン分断と経路除外](docs/data-plane-partitions.ja.md) に記載。
-- [x] 外形監視とノード側の転送状態を照合し、自動撤回の条件、復旧判定、手動除外手順を決める。BFD が検知できる区間も確認する。自動撤回/復旧条件、BGP レベルの手動除外手順、BFD の検知範囲評価を [データプレーン分断と経路除外](docs/data-plane-partitions.ja.md) に記載。
-- [x] LB1 の転送障害では LB1 のみを除外し、LB2 で新規接続が成功することを確認する。復旧後は再広報し、単一クライアント障害や監視断だけでは経路を撤回しないことを回帰試験にする。テスト 10 は client のみ/監視のみの分断を 35 秒（reconcile 間隔超）保持して撤回なしを確認、テスト 11 は手動 BGP 除外で LB1 のみ撤回・LB2 が処理、テスト 12 は VPP 障害で LB1 のみ自動撤回（BGP 撤回まで 25 秒、新規接続失敗 26 秒、復旧合計 56 秒）し VPP 復帰後に再広報することを確認。
+## v0.17.0：PostgreSQL・MySQL と共通テスト
 
-## v0.14.0：大量更新と復旧時間
+- [ ] SQL 実装では設定更新と変更履歴を同一トランザクションで確定する。全バックエンドで楽観的排他制御（CAS）、冪等性、Revision 順の変更通知、ページ分割、履歴欠落時の全量再同期の仕様を揃える。
+- [ ] **完了条件：** 3 種すべてで同じ試験を実行し、競合更新の片方だけが成功すること、失敗した変更が配布されないこと、再接続・スキーマ移行後に同じ設定へ収束することを確認する。
 
-[v0.11.0 の計測](docs/performance.ja.md) では 200 VIP で Agent が再起動し、500 VIP で status 更新が遅延、1,000 VIP で OOM が発生しました。
+## v0.18.0：ステートレス Agent への移行
 
-- [x] 同じラボで 100 / 200 VIP を再測定し、再起動理由、ピーク RSS、API 書き込み数、収束時間を記録する。100 VIP 作成 36 秒 / status 書き込み 922 回。200 VIP 3 サイクル: 作成 64-72 秒、更新 16-33 秒、削除 42-43 秒、ピーク RSS 71.5-85.7 MB、restart 0、API status 書き込み数を [性能とスケーラビリティの検証](docs/performance.ja.md) に記録。
-- [x] 重複する status 更新を削減し、正常な観測が TTL 切れにならないことを確認する。再起動時の古い経路の撤回時間も測る。Agent は TTL/2 以内の等価な status 書き込みと重複 HealthCheckReady 書き込みをスキップ。100 VIP を 130 秒アイドルしても `ConfigInSync=True` と観測鮮度を維持。`restart-recovery-tests.sh` で 50/200 VIP の stale クリーンアップを 10 秒/11 秒で計測（残存経路/VPP VIP 0）。
-- [x] LB 1 台あたり 2 vCPU / 4 GiB、200 VIP・各 2 Backend で作成・更新・削除を 3 周し、予期しない再起動ゼロ、各操作 120 秒以内の収束を目指す。500 / 1,000 VIP は別途構成別に測定し、合格した規模だけを公開上限とする。3 周すべて予期しない restart 0、最大収束 72 秒（<120 秒）で合格。500 VIP 作成は 240 秒で未収束、1,000 VIP は 512 MiB で OOMKilled。このラボ構成の公開サポート範囲は 100 / 200 VIP（200 / 400 backend）。
+- [ ] Agent UUID を mTLS 証明書の識別子に紐付け、登録済みの展開先と LB クラスタへの所属を照合する。ノード名が同じでも別の展開先の設定を取得できず、状態報告も混在しないことを確認する。
+- [ ] ノードごとに設定取得元を 1 つに限定して段階移行する。Agent の CRD 監視、Status 直接更新、capability Lease を Controller 経由の配布・状態報告・機能通知に置き換える。移行中の二重適用や `LBCluster` の誤った無効化を防ぐ。
+- [ ] ローカル DB を廃止し、VPP・FRR への適用成功後に ACK する。失敗時は理由付きで NACK し、部分適用からメモリ上の直前の正常状態へ戻す。Agent 起動時は必ず全量同期する。
+- [ ] **完了条件：** DB・Kubernetes API 資格情報なしで稼働する。Controller 不通時に Agent だけが再起動した場合は既存の VPP・FRR 状態を確認し、一括削除せず待機する。ノード再起動で設定を失った場合は全量取得・正常性確認まで新規広報を抑止する。
 
-## v0.15.0：複数 LB クラスタの一元管理
+## v0.19.0：Controller の高可用性と差分同期
 
-例：同じ Operator で外部向け `public` と内部向け `internal` を管理し、VIP ごとに配置先を指定します。まず同一 Kubernetes 内で検証し、各ノードと各 VIP の所属先は 1 つの LB クラスタに限定します。
+- [ ] 1 拠点の WAN 分断を再現する。分断だけでは経路を撤回せず、Backend 全障害時には現地で撤回する。他拠点の更新継続と回線復旧後の自動再同期を検証する。
+- [ ] Controller 2 台を Active-Active で動かす。接続先が変わっても Revision を照合し、旧セッションの状態報告や重複配信で適用状態が巻き戻らないようにする。
+- [ ] 指数バックオフとジッターで再接続し、基準 Revision が一致すれば差分を配布する。履歴が失われた場合や不一致時は全量同期する。
+- [ ] **完了条件：** Controller 片系・全停止、ストレージ停止、Kubernetes API 切断を個別に試験する。ストレージ停止中は変更の確定を止め、稼働中の Agent で転送を継続する。復旧後の設定・状態の収束、他クラスタへの誤配信ゼロを確認し、再接続・収束時間を記録する。
 
-- [x] v0.13.0 と並行して API を設計する。案は `LBCluster` CRD で対象ノードと許可する namespace・VIP 範囲を定義し、`VirtualIP.spec.clusterRef` で参照する。未登録の参照、権限外の配置、ノードの重複所属、VIP アドレスの競合を拒否する。クラスタスコープの `LBCluster` CRD、不変の `VirtualIP.spec.clusterRef`、共通配置ポリシー、任意の admission webhook、Operator の `Ready=False` 理由（`UnknownCluster`、`NamespaceNotAllowed`、`AddressOutOfRange`、`NodeOverlap`、`AddressConflict`、`ClusterInactive`）を追加。[複数 LB クラスタの一元管理](docs/multi-cluster.ja.md) を参照。
-- [x] 既存の参照なし VIP は従来のノード群を表す `default` に限定する。全 Agent の更新完了まで複数クラスタを有効化できないようにし、旧 Agent への誤配信を防ぐ。暗黙の `default` が未所属ノードを旧 VIP 用に所有し、v0.15 Agent は `arcalb-agent-<node>` capability Lease を公開。非 default クラスタは全 Agent Pod の新しい Lease が揃うまで `Active=False`（`AgentsNotUpgraded`）。
-- [x] Agent の VPP 設定・FRR 広報・ヘルスチェックと Operator の Status 集約を所属先に限定する。クラスタ別に Ready ノード数、VIP 数、障害を確認できるようにし、Octavia からの配置先指定と既定動作を定める。Agent は `LBCluster` を監視して VIP をフィルタし、他クラスタの保持状態を撤回・削除。Operator は `agentStatuses` をクラスタノードに限定し、`LBCluster.status` に Ready ノード数、VIP/障害数、ノード状態を表示。Octavia は `default_cluster_ref`（既定 `default`）と flavor メタデータ `cluster_ref` を追加。
-- [x] 使用中のクラスタ削除と VIP の直接の所属変更を拒否する。移行時は旧経路の撤回と VPP 設定の削除を確認してから新しい配置先で広報する手順を検証する。`clusterRef` は CRD CEL と webhook で不変。使用中 `LBCluster` の削除は webhook で拒否し finalizer でブロック（VIP は通信継続）。`multi-cluster-tests.sh` で移行元の VPP/FRR 撤回後に移行先で広報することを確認。
-- [x] **完了条件：** 2 クラスタ × 2 台で VIP を同時に作成・更新・削除し、対象外ノードの VPP 設定・BGP 広報が 0 件であることを確認する。片方の全ノード停止・復旧中も他方の通信、経路、Status が正常であることを E2E で確認する。Proxmox ラボで `default`（lb01/lb02）と `internal`（lb03/lb04）を使用。各クラスタ 10 VIP の同時作成・更新・削除で対象外 VPP/FRR 状態 0 件、両クラスタの通信・経路正常、不正配置拒否、internal 両ノード停止中および復旧後も default の通信・経路・Status 正常を確認。
+## v0.20.0：ベアメタル・VM への展開
 
-## v0.16.0：ベアメタル・VM への展開
-
-- [ ] [クラスタ外接続](docs/installation.ja.md) を基に、Agent パッケージ、systemd unit、設定例を配布する。VPP・FRR の前提条件、ソケット権限、起動順、永続データの保存先を明記する。
+- [ ] `DeploymentTarget` の `BareMetal` と `VM` に Agent を登録し、Kubernetes と共通の `VirtualIP` 定義で配置を検証する。
+- [ ] Controller と Agent のパッケージ、systemd unit、接続設定例を配布する。外部 DB、証明書、VPP・FRR の前提条件、ソケット権限、起動順を明記し、Kubernetes なしで導入する。
 - [ ] ノードごとに認証し、所属先の設定取得と自ノードの状態報告だけを許可する。別クラスタの設定取得や状態書き換えを管理側で拒否する。
 - [ ] **完了条件：** Kubernetes ワーカーに参加していない物理ホストと VM の両方で、導入、VIP の作成・更新・削除、OS 再起動後の自動復旧、パッケージ更新・切り戻しを再現する。
 
-## v0.17.0：複数 Kubernetes クラスタの横断管理
+## v0.21.0：複数 Kubernetes クラスタの横断管理
 
-- [ ] 外部 Kubernetes 向けに Agent 単体の Helm 導入手順を用意する。展開先と LB クラスタの対応を登録し、異なる Kubernetes に同名ノードがあっても状態を区別する。
+- [ ] 外部 Kubernetes ごとに `DeploymentTarget` を登録し、Helm で Agent のみを導入する。1 展開先に複数の LB クラスタを配置し、別の展開先にも同名ノードを用意して、設定・経路・Status の分離を検証する。
 - [ ] 管理回線の切断中は最終同期時刻と状態の鮮度を表示する。再接続時は最新の設定と照合し、切断中に削除された VIP の経路と VPP 設定も取り除く。
 - [ ] **完了条件：** 1 つの管理プレーンから独立した 2 つの外部 Kubernetes を管理する。片方の管理回線を切断しても既存通信と他方の設定更新が継続し、再接続後に手動操作なしで収束することを実証する。
 
-## v0.18.0：認証・認可、分離、互換性とアップグレード
+## v0.22.0：OpenStack 連携と REST API
 
+- [ ] Octavia Driver と認証付き REST API から Controller に直接接続し、Kubernetes なしで VIP の作成・更新・削除、適用状態の照会、失敗時の再試行を試す。
+- [ ] **完了条件：** Operator・Octavia・REST の各経路で同じ配置制約を適用し、別の作成元による上書き・削除と再試行による重複作成を防ぐ。
+
+## v0.23.0：認証・認可、災害復旧、互換性とアップグレード
+
+- [ ] 各バックエンドのバックアップを別環境に復元する。配布再開前に所有元・登録情報・Revision と稼働中の設定の差異を照合し、古い設定の誤配布を防ぐ。復旧時間と失われ得る更新範囲を記録する。
+
+- [ ] 展開先単位の認可と `LBCluster` の namespace・VIP 範囲制限を組み合わせ、他テナントの展開先への配置や Agent 登録の変更を拒否する。
 - [ ] 全展開方式で Agent の登録、証明書の更新・失効、ノード廃止を検証する。失効後の再接続、他クラスタへのなりすまし、権限外の設定参照・状態更新が拒否されることを確認する。
-- [ ] Operator と Agent の対応バージョン、更新順、混在可能な期間を定め、DaemonSet と systemd が混在する構成でも段階的な更新と切り戻しを試す。
+- [ ] Operator・Controller・Agent の対応バージョン、更新順、混在可能な期間を定め、DaemonSet と systemd が混在する構成でも段階的な更新と切り戻しを試す。
 
 - [ ] [CRD 方針](docs/crd-validation.ja.md) に沿って `v1alpha1` を維持し、既存 manifest、既定値、Status、Helm values の互換性と廃止予告期間を明文化する。
 - [ ] v0.12.0 から各版へ順次 Helm 更新し、各段階で直前版への切り戻しを試す。CRD と既存 VIP の保持、通信影響、経路の過不足を記録する。
@@ -83,7 +154,7 @@ P0 は最優先の作業とリリースの必須条件、P1 は本番運用に�
 - [ ] [耐久試験](docs/performance.ja.md) を 600 秒から 72 時間に延ばし、検証済み上限で通信と定期更新を継続する。予期しない再起動・収束失敗ゼロを確認し、RSS、FD、goroutine、p99 の推移を公開する。
 - [ ] 障害ごとに許容停止時間を事前に定め、分断、VPP 再起動、Backend 全障害、Operator 切替を再試験する。既存接続と新規接続を分けて判定し、アラートから復旧確認までを記録する。必須条件が未達なら修正後に次の RC で再試験する。
 
-## 実装履歴（v0.8.0〜v0.12.0）
+## 実装履歴（v0.8.0〜v0.15.0）
 
 ## v0.8.0：開発基盤の整理
 
@@ -169,8 +240,37 @@ P0 は最優先の作業とリリースの必須条件、P1 は本番運用に�
 
 **完了条件：** サポート対象の構成と機能範囲を明示し、対象環境で導入・更新・ロールバックを再現できる。
 
+## v0.13.0：データプレーン分断への対応
+
+[障害試験 10](docs/ha-recovery.ja.md) では、LB1 宛ての通信をクライアント側で遮断しても BGP 経路が残りました。まず、どこから障害を観測できるかを切り分けます。
+
+- [x] `failure-tests.sh` に別の観測点を追加し、単一クライアントの分断と LB 全体の転送障害を区別する。各経路の疎通、BGP path、新規接続失敗期間を記録する。一時 GRE4 vantage VIP（`10.80.0.105`）を client と peer/backend02 から到達可能にし、テスト 10 で client/監視のみの分断（経路・BGP・39 秒/38 秒の失敗期間・撤回なし）、テスト 11-12 でノード全体の転送/VPP 障害を記録。[データプレーン分断と経路除外](docs/data-plane-partitions.ja.md) に記載。
+- [x] 外形監視とノード側の転送状態を照合し、自動撤回の条件、復旧判定、手動除外手順を決める。BFD が検知できる区間も確認する。自動撤回/復旧条件、BGP レベルの手動除外手順、BFD の検知範囲評価を [データプレーン分断と経路除外](docs/data-plane-partitions.ja.md) に記載。
+- [x] LB1 の転送障害では LB1 のみを除外し、LB2 で新規接続が成功することを確認する。復旧後は再広報し、単一クライアント障害や監視断だけでは経路を撤回しないことを回帰試験にする。テスト 10 は client のみ/監視のみの分断を 35 秒（reconcile 間隔超）保持して撤回なしを確認、テスト 11 は手動 BGP 除外で LB1 のみ撤回・LB2 が処理、テスト 12 は VPP 障害で LB1 のみ自動撤回（BGP 撤回まで 25 秒、新規接続失敗 26 秒、復旧合計 56 秒）し VPP 復帰後に再広報することを確認。
+
+## v0.14.0：大量更新と復旧時間
+
+[v0.11.0 の計測](docs/performance.ja.md) では 200 VIP で Agent が再起動し、500 VIP で status 更新が遅延、1,000 VIP で OOM が発生しました。
+
+- [x] 同じラボで 100 / 200 VIP を再測定し、再起動理由、ピーク RSS、API 書き込み数、収束時間を記録する。100 VIP 作成 36 秒 / status 書き込み 922 回。200 VIP 3 サイクル: 作成 64-72 秒、更新 16-33 秒、削除 42-43 秒、ピーク RSS 71.5-85.7 MB、restart 0、API status 書き込み数を [性能とスケーラビリティの検証](docs/performance.ja.md) に記録。
+- [x] 重複する status 更新を削減し、正常な観測が TTL 切れにならないことを確認する。再起動時の古い経路の撤回時間も測る。Agent は TTL/2 以内の等価な status 書き込みと重複 HealthCheckReady 書き込みをスキップ。100 VIP を 130 秒アイドルしても `ConfigInSync=True` と観測鮮度を維持。`restart-recovery-tests.sh` で 50/200 VIP の stale クリーンアップを 10 秒/11 秒で計測（残存経路/VPP VIP 0）。
+- [x] LB 1 台あたり 2 vCPU / 4 GiB、200 VIP・各 2 Backend で作成・更新・削除を 3 周し、予期しない再起動ゼロ、各操作 120 秒以内の収束を目指す。500 / 1,000 VIP は別途構成別に測定し、合格した規模だけを公開上限とする。3 周すべて予期しない restart 0、最大収束 72 秒（<120 秒）で合格。500 VIP 作成は 240 秒で未収束、1,000 VIP は 512 MiB で OOMKilled。このラボ構成の公開サポート範囲は 100 / 200 VIP（200 / 400 backend）。
+
+## v0.15.0：複数 LB クラスタの一元管理
+
+例：同じ Operator で外部向け `public` と内部向け `internal` を管理し、VIP ごとに配置先を指定します。まず同一 Kubernetes 内で検証し、各ノードと各 VIP の所属先は 1 つの LB クラスタに限定します。
+
+- [x] v0.13.0 と並行して API を設計する。案は `LBCluster` CRD で対象ノードと許可する namespace・VIP 範囲を定義し、`VirtualIP.spec.clusterRef` で参照する。未登録の参照、権限外の配置、ノードの重複所属、VIP アドレスの競合を拒否する。クラスタスコープの `LBCluster` CRD、不変の `VirtualIP.spec.clusterRef`、共通配置ポリシー、任意の admission webhook、Operator の `Ready=False` 理由（`UnknownCluster`、`NamespaceNotAllowed`、`AddressOutOfRange`、`NodeOverlap`、`AddressConflict`、`ClusterInactive`）を追加。[複数 LB クラスタの一元管理](docs/multi-cluster.ja.md) を参照。
+- [x] 既存の参照なし VIP は従来のノード群を表す `default` に限定する。全 Agent の更新完了まで複数クラスタを有効化できないようにし、旧 Agent への誤配信を防ぐ。暗黙の `default` が未所属ノードを旧 VIP 用に所有し、v0.15 Agent は `arcalb-agent-<node>` capability Lease を公開。非 default クラスタは全 Agent Pod の新しい Lease が揃うまで `Active=False`（`AgentsNotUpgraded`）。
+- [x] Agent の VPP 設定・FRR 広報・ヘルスチェックと Operator の Status 集約を所属先に限定する。クラスタ別に Ready ノード数、VIP 数、障害を確認できるようにし、Octavia からの配置先指定と既定動作を定める。Agent は `LBCluster` を監視して VIP をフィルタし、他クラスタの保持状態を撤回・削除。Operator は `agentStatuses` をクラスタノードに限定し、`LBCluster.status` に Ready ノード数、VIP/障害数、ノード状態を表示。Octavia は `default_cluster_ref`（既定 `default`）と flavor メタデータ `cluster_ref` を追加。
+- [x] 使用中のクラスタ削除と VIP の直接の所属変更を拒否する。移行時は旧経路の撤回と VPP 設定の削除を確認してから新しい配置先で広報する手順を検証する。`clusterRef` は CRD CEL と webhook で不変。使用中 `LBCluster` の削除は webhook で拒否し finalizer でブロック（VIP は通信継続）。`multi-cluster-tests.sh` で移行元の VPP/FRR 撤回後に移行先で広報することを確認。
+- [x] **完了条件：** 2 クラスタ × 2 台で VIP を同時に作成・更新・削除し、対象外ノードの VPP 設定・BGP 広報が 0 件であることを確認する。片方の全ノード停止・復旧中も他方の通信、経路、Status が正常であることを E2E で確認する。Proxmox ラボで `default`（lb01/lb02）と `internal`（lb03/lb04）を使用。各クラスタ 10 VIP の同時作成・更新・削除で対象外 VPP/FRR 状態 0 件、両クラスタの通信・経路正常、不正配置拒否、internal 両ノード停止中および復旧後も default の通信・経路・Status 正常を確認。
+
 ## v1.0.0：リリース条件
 
+- [ ] 3 種のバックエンドで共通試験と復元試験に合格し、Kubernetes なしでの管理と、ローカル DB を持たない Agent の切断・再起動・全量同期を検証している。
+- [ ] 複数の展開先に同名ノードを置き、単一展開先内の複数 LB クラスタと展開先間の両方で設定・状態の分離と WAN 分断からの復旧を実証している。
+- [ ] Controller の切替・全停止・復旧を試験し、Agent が Kubernetes API に直接接続せずに転送と経路制御を継続し、復旧後に最新の設定へ収束することを確認している。
 - [ ] 同一・外部 Kubernetes、ベアメタル、VM で導入・更新・復旧に合格し、横断管理時の認可、管理回線断中の転送継続、再接続後の同期を検証している。
 - [ ] 単一クラスタからの移行、複数 LB クラスタ間の分離、旧版へ戻す前の `default` への集約手順を検証している。
 - [ ] API の後方互換性と非推奨化の方針を公開している。
@@ -189,10 +289,11 @@ P0 は最優先の作業とリリースの必須条件、P1 は本番運用に�
 | バージョン案 | 候補 |
 | --- | --- |
 | v1.1 | IPAM・アドレスプールからの自動割り当て |
-| v1.2 | Kubernetes Service `LoadBalancer`、Gateway API（TCPRoute / UDPRoute） |
+| v1.2 | 任意の Local Operator が各 Kubernetes の `LoadBalancer` Service、EndpointSlice、Gateway API（TCPRoute / UDPRoute）を監視し、Controller に同期する。配置決定と競合検出は Controller が担う |
 | v1.3 | LB クラスタ間の自動フェイルオーバー |
 | v1.4 | Multi-VRF・テナント分離の強化 |
 | v1.5 | マルチリージョンの経路制御・Anycast |
+| v1.x（時期未定） | 大規模・広域環境向けに中央と Regional Controller を併用する構成（P1）、完全分離が必要な環境向けに Kubernetes ごとに独立した管理プレーンを置く構成（P2）を評価する |
 | 時期未定 | BFD、Backend の重み付け、セッション維持の拡張、トポロジーを考慮した経路制御、Terraform Provider、Web ダッシュボード |
 
 v1.0.0 までは L4 の信頼性と運用性に開発を集中し、L7 プロキシ、TLS 終端、独自 Web UI は対象外とします。

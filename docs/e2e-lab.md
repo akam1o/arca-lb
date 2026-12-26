@@ -137,14 +137,16 @@ export KUBECONFIG=/tmp/arcalb-kubeconfig
 ./test/e2e/proxmox/failure-tests.sh
 ```
 
-`failure-tests.sh` automates the v0.9.0 scenarios: identical reapply and
+`failure-tests.sh` automates the v0.9.0-v0.13.0 scenarios: identical reapply and
 backend add/remove preserving the VIP and existing keep-alive connections, VIP
 attribute change drain/recreate, abrupt Agent pod termination, VPP restart
 automatic reconnect/resync, FRR restart route re-advertisement, all-backends
 failure BGP withdrawal/recovery, LB node failure/ECMP failover, rapid
-health-check flapping route transition measurement, data-plane-only network
-partition behavior, and per-node Kubernetes API disconnection. Results, measurements, and limitations are
-documented in [High Availability and Recovery Verification](./ha-recovery.md).
+health-check flapping route transition measurement, client/monitoring isolation
+and node-wide data-plane partition behavior with a second vantage point, and
+per-node Kubernetes API disconnection. Results, measurements, and limitations
+are documented in [High Availability and Recovery Verification](./ha-recovery.md)
+and [Data-Plane Partitions and Path Exclusion](./data-plane-partitions.md).
 
 For local DB corruption, disk exhaustion on the Agent store filesystem,
 Operator outage, and Kubernetes API server outage:
@@ -217,7 +219,7 @@ and [Security Hardening](./security.md) for the hardened Agent verification.
   and BGP.
 - `web-vip` L3DSR control-plane VIP was programmed in VPP with 2 backends and
   advertised via FRR/BGP.
-- `failure-tests.sh` passed all eight v0.9.0 failure/recovery scenarios; see
+- `failure-tests.sh` passed all thirteen failure/recovery and data-plane partition scenarios; see
   [High Availability and Recovery Verification](./ha-recovery.md).
 
 ### Destroy the lab
@@ -236,7 +238,7 @@ REMOVE_BRIDGE=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.s
 | `test/e2e/proxmox/create-lab.sh` | Create Proxmox VMs and isolated bridge |
 | `test/e2e/proxmox/provision.sh` | Provision k3s, VPP, FRR, backends, client, and arca-lb |
 | `test/e2e/proxmox/smoke-test.sh` | Full VirtualIP lifecycle, VPP/FRR/BGP, traffic, ECMP checks |
-| `test/e2e/proxmox/failure-tests.sh` | v0.9.0 HA/failure tests (drain/recreate, restart, failover, route withdrawal, flapping, partition, API disconnect) |
+| `test/e2e/proxmox/failure-tests.sh` | HA/failure tests (drain/recreate, restart, failover, route withdrawal, flapping, client/monitor isolation, data-plane partitions, API disconnect) |
 | `test/e2e/proxmox/chaos-tests.sh` | Local Agent DB corruption, disk exhaustion, Operator outage, and Kubernetes API server outage checks |
 | `test/e2e/proxmox/observability-tests.sh` | v0.10.0 metrics, conditions/events, and diagnostic bundle checks |
 | `test/e2e/proxmox/performance-tests.sh` | v0.11.0 traffic and bulk VIP scalability tests |

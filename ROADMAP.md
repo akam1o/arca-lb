@@ -34,9 +34,9 @@ P0 covers top priorities and mandatory release criteria. P1 covers production re
 
 In [failure test 10](docs/ha-recovery.md), the route through LB1 remained advertised when the client dropped traffic to LB1. First establish where the failure is visible.
 
-- [ ] Add a second vantage point to `failure-tests.sh` to distinguish client isolation from node-wide forwarding failure. Record per-path reachability, BGP paths and the duration of new connection failures.
-- [ ] Compare external probes with node forwarding state. Define automatic withdrawal and recovery criteria, document manual exclusion and check which failures BFD can detect.
-- [ ] Verify that only LB1 is excluded when its forwarding fails, new connections succeed through LB2 and LB1 re-advertises after recovery. Add regression tests ensuring isolated client or monitoring failures alone never trigger withdrawal.
+- [x] Add a second vantage point to `failure-tests.sh` to distinguish client isolation from node-wide forwarding failure. Record per-path reachability, BGP paths and the duration of new connection failures. Added temporary GRE4 vantage VIP (`10.80.0.105`) reachable from client and peer/backend02; test 10 records client/peer isolation (paths, BGP, 39s/38s failure durations, no withdrawal); tests 11-12 record node-wide forwarding/VPP failures. See [Data-Plane Partitions and Path Exclusion](docs/data-plane-partitions.md).
+- [x] Compare external probes with node forwarding state. Define automatic withdrawal and recovery criteria, document manual exclusion and check which failures BFD can detect. Criteria, manual BGP-level exclusion, and BFD coverage assessment documented in [Data-Plane Partitions and Path Exclusion](docs/data-plane-partitions.md).
+- [x] Verify that only LB1 is excluded when its forwarding fails, new connections succeed through LB2 and LB1 re-advertises after recovery. Add regression tests ensuring isolated client or monitoring failures alone never trigger withdrawal. Test 10 holds client-only/monitoring-only isolation 35s (> reconcile interval) with no withdrawal; test 11 manual BGP exclusion withdraws only LB1 and LB2 serves; test 12 VPP failure automatically withdraws only LB1 (25s to BGP withdrawal, 26s new-connection failure, 56s total recovery) and LB1 re-advertises after VPP resume.
 
 ## v0.14.0: Bulk changes and recovery time
 
@@ -163,7 +163,7 @@ These are proposed load test sizes. Measurements will determine supported limits
 
 ### Security
 
-- [x] Minimize RBAC permissions, container privileges and capabilities, and VPP API socket access. Tightened Operator/Agent RBAC verbs (enforced by `config/rbac/role_test.go`), Agent now runs non-privileged with read-only rootfs, all capabilities dropped, RuntimeDefault seccomp and explicit `/run/vpp` `/run/frr` `/var/lib/arca-lb` mounts; verified in Proxmox lab.
+- [x] Minimize RBAC permissions, container privileges and capabilities, and VPP API socket access. Tightened Operator/Agent RBAC verbs (enforced by `config/rbac/role_test.go`), Agent now runs non-privileged with read-only rootfs, all capabilities dropped except minimal `DAC_OVERRIDE` (FRR vty socket) and `NET_RAW` (ping health checks), RuntimeDefault seccomp and explicit `/run/vpp` `/run/frr` `/var/lib/arca-lb` mounts; verified in Proxmox lab.
 - [x] Provide NetworkPolicy examples, software bills of materials (SBOMs), and signed container images. Added `deploy/kubernetes/networkpolicy-examples.yaml` and Helm optional policy, CycloneDX SBOM generation and keyless Cosign signing in release workflow, with verification commands in [Security Hardening](docs/security.md).
 - [x] Document vulnerability reporting contacts and response procedures in `SECURITY.md`.
 

@@ -28,7 +28,7 @@ observed by `failure-tests.sh` or the manual chaos checks below.
 | Scenario | Expected behavior | Observed result | Manual action |
 | --- | --- | --- | --- |
 | Agent restart (including abrupt pod deletion) | Existing traffic continues; Agent resynchronizes after restart | Existing HTTP keep-alive connection through the VIP survived `kubectl delete pod --grace-period=0 --force`; new Agent adopted the retained VPP VIP and backends and reconciled within ~1-2s | None |
-| Operator outage / Kubernetes API disconnection | Traffic continues with last known good configuration; pending changes apply after recovery | Operator outage automated in `chaos-tests.sh` (test 3): scaling Operator to 0 kept VIP traffic working, VIP updates still applied via Agents, and scaling back to 2 restored status aggregation (`observedGeneration` caught up) in ~13-16s. Kubernetes API server outage automated in `chaos-tests.sh` (test 4): stopping `k3s` on the control-plane VM left VIP traffic working through both LB nodes; after restarting, API, Operator, Agents, and a post-recovery VIP change converged in ~11-19s total (Agents applied the change in ~7s). Per-node API disconnection automated in `failure-tests.sh` (test 11): blocking LB1's API traffic kept LB1 serving its cached configuration (2 backends) while LB2 applied a 1-backend change; after unblocking, LB1 reconnected and applied the pending change in ~3s. | None; verify API connectivity and Operator health |
+| Operator outage / Kubernetes API disconnection | Traffic continues with last known good configuration; pending changes apply after recovery | Operator outage automated in `chaos-tests.sh` (test 3): scaling Operator to 0 kept VIP traffic working, VIP updates still applied via Agents, and scaling back to 2 restored status aggregation (`observedGeneration` caught up) in ~13-16s. Kubernetes API server outage automated in `chaos-tests.sh` (test 4): stopping `k3s` on the control-plane VM left VIP traffic working through both LB nodes; after restarting, API, Operator, Agents, and a post-recovery VIP change converged in ~11-19s total (Agents applied the change in ~7s). Per-node API disconnection automated in `failure-tests.sh` (test 13): blocking LB1's API traffic kept LB1 serving its cached configuration (2 backends) while LB2 applied a 1-backend change; after unblocking, LB1 reconnected and applied the pending change in ~3s. | None; verify API connectivity and Operator health |
 | VPP restart | VIP and backend configuration restored automatically | Agent reconnects on the next reconcile, clears cached VPP state, and triggers full VirtualIP resync. Measured traffic recovery: 11s, 22s, 23s, and 24s across runs. `arcalb-vpp-config.timer` restores the lab host-interface and `lb conf` within ~5s. Existing TCP connections reset because VPP state is lost. | None in production when VPP startup config persists; lab uses the timer |
 | FRR restart | Eligible routes are advertised again | Agent safety-net reconcile re-announces the static VIP route and BGP path; measured 21s-59s depending on reconcile phase (58s in the latest run) | None |
 | Partial backend failure | New connections go to healthy backends | Removing a backend from the VIP does not recreate the VIP; new connections use only healthy backends. Existing keep-alive connections to the removed backend continued to be forwarded until closed (VPP flow entry retained). | None |
@@ -36,7 +36,7 @@ observed by `failure-tests.sh` or the manual chaos checks below.
 | LB node failure | ECMP converges and surviving nodes accept new connections | Stopping FRR+VPP on LB1 withdrew its BGP path immediately; LB2 served traffic immediately after client route convergence. LB1 recovered in ~46-50s (43-49s in recent runs; VPP timer + Agent reconnect + route re-advertise) and ECMP resumed on both nodes. Existing connections on failed LB1 reset. | Upstream BGP/ECMP must converge; no BFD in v0.9.0 |
 | Local database corruption | State can be safely restored from Kubernetes | Automated in `test/e2e/proxmox/chaos-tests.sh`: stop LB1 Agent runtime, delete `/var/lib/arca-lb/agent.db`, restart. Agent rebuilt local state from Kubernetes/VPP and traffic/route recovered in ~10-15s. | Remove corrupted DB and restart Agent (automated in lab) |
 
-- **Kubernetes API disconnection**: per-node disconnection (test 11) blocked
+- **Kubernetes API disconnection**: per-node disconnection (test 13) blocked
   LB1's API traffic in both directions and reset its watch connection. The
   Agent kept the last known configuration in VPP and kept serving; pending
   changes on the API server applied after connectivity returned. A full API
@@ -94,13 +94,18 @@ callers should plan for connection reset.
 - **Process termination**: abrupt Agent pod deletion (`--grace-period=0
   --force`) was tested; existing connections survived and the new Agent
   recovered from retained VPP state.
-- **Network partition**: automated in `failure-tests.sh` (test 10) by dropping
-  client-to-LB1 VIP traffic with a `tc flower` filter matching LB1's VPP MAC on
-  the client data interface while leaving BGP/management up. Traffic through
-  LB1 failed, the client BGP path via LB1 remained advertised (no BFD in
-  v0.9.0; BFD is a v1.x candidate), LB2 kept serving, and clearing the filter
-  restored LB1 traffic. Upstream BGP/ECMP convergence or manual removal is
-  required for a data-plane-only partition.
+- **Network partition**: v0.13.0 extends `failure-tests.sh` with a second
+  vantage point and node-wide failure cases; see
+  [Data-Plane Partitions and Path Exclusion](./data-plane-partitions.md).
+  Test 10 blocks LB1 VPP MAC from the client only, then from the peer/monitor
+  only, holding each > the 30s reconcile interval: the unaffected path, BGP
+  path, and FRR route stayed present (isolated client/monitoring failures
+  never withdraw). Test 11 blocks both vantage points while BGP/API stay up:
+  forwarding-only failure is not auto-detected (no BFD/local forwarding probe),
+  LB2 new connections succeed, manual BGP neighbor shutdown removes only LB1,
+  and LB1 re-advertises after recovery and BGP restore. Test 12 pauses VPP on LB1: the Agent
+  automatically withdraws only LB1, LB2 serves new connections, and LB1
+  re-advertises after VPP recovery.
 - **Disk exhaustion**: automated in `test/e2e/proxmox/chaos-tests.sh` using a
   256 KiB tmpfs filled before Agent startup on LB1. The Agent logged `failed to
   open local store` and could not become Ready, while VPP traffic through LB1
@@ -143,7 +148,9 @@ callers should plan for connection reset.
 2. **Corrupted local DB**: stop the Agent, remove `/var/lib/arca-lb/agent.db`,
    restart; Kubernetes resyncs desired state.
 3. **Data-plane-only network partition**: fix the network or remove the affected
-   node from upstream ECMP/BGP; no automatic BFD-based withdrawal yet.
+   node from upstream ECMP/BGP (manual `vtysh` route withdrawal; see
+   [Data-Plane Partitions and Path Exclusion](./data-plane-partitions.md)); no
+   automatic BFD-based withdrawal yet.
 4. **Disk full on an LB node**: free space and restart the Agent; check Agent
    logs for bbolt persistence errors.
 5. **VPP configuration after VPP restart**: production nodes must persist VPP

@@ -39,6 +39,8 @@ require 'podAntiAffinity:' "Operator pod anti-affinity"
 require 'privileged: false' "Agent non-privileged"
 require 'readOnlyRootFilesystem: true' "Agent read-only root filesystem"
 require 'drop:' "Agent capability drop"
+require 'DAC_OVERRIDE' "Agent FRR socket capability"
+require 'NET_RAW' "Agent ping health check capability"
 require 'name: arca-lb-agent-config' "Agent ConfigMap"
 require 'vppStatsInterval: 10s' "Agent observability config"
 

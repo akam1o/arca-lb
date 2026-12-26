@@ -152,6 +152,10 @@ spec:
             capabilities:
               drop:
                 - ALL
+              add:
+                # FRR vty sockets are owned by frr:frrvty; NET_RAW supports ping health checks.
+                - DAC_OVERRIDE
+                - NET_RAW
       volumes:
         - name: config
           configMap:

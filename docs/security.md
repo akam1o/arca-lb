@@ -49,12 +49,18 @@ securityContext:
   readOnlyRootFilesystem: true
   capabilities:
     drop: ["ALL"]
+    add: ["DAC_OVERRIDE", "NET_RAW"]
 ```
 
 A pod-level `seccompProfile: RuntimeDefault` and a writable `emptyDir` at
 `/tmp` are also configured. The Agent runs as root UID inside the container
-only where node-local sockets require ownership/permission access; it has no
-Linux capabilities and cannot escalate privileges.
+because node-local VPP/FRR sockets are owned by host groups (`vpp`, `frr`,
+`frrvty`). `DAC_OVERRIDE` is required so the container root can open the
+FRR vty socket regardless of host group IDs; `NET_RAW` is required only for
+ICMP `ping` health checks. All other capabilities are dropped and privilege
+escalation is disabled. Operators with fixed host GIDs can replace
+`DAC_OVERRIDE` with matching `supplementalGroups` and remove `NET_RAW` if ping
+health checks are not used.
 
 Host paths are limited to the node-local runtime directories required by the
 data plane:

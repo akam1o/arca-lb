@@ -87,6 +87,10 @@ spec:
             capabilities:
               drop:
                 - ALL
+              {{- with .Values.agent.capabilitiesAdd }}
+              add:
+{{ toYaml . | indent 16 }}
+              {{- end }}
           volumeMounts:
             - name: config
               mountPath: /etc/arca-lb

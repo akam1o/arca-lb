@@ -190,6 +190,7 @@ make clean         # ビルド成果物を削除
 - [旧コンポーネント](docs/legacy-components.ja.md) - v1 互換性と廃止手順
 - [E2E 検証環境](docs/e2e-lab.ja.md) - kind と Proxmox の VPP/FRR ラボ
 - [高可用性と障害復旧の検証](docs/ha-recovery.ja.md) - 障害シナリオ、実測値、制約
+- [データプレーン分断と経路除外](docs/data-plane-partitions.ja.md) - 観測点、自動/手動除外、BFD の検知範囲
 - [可観測性と運用手順](docs/observability.ja.md) - メトリクス、アラート、ダッシュボード、復旧手順、診断
 - [性能とスケーラビリティの検証](docs/performance.ja.md) - 負荷試験手順、実測値、ボトルネック、検証済み範囲
 - [セキュリティ強化](docs/security.ja.md) - RBAC、コンテナ強化、NetworkPolicy、SBOM、署名済みイメージ

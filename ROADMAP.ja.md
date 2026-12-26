@@ -101,8 +101,8 @@ P0 は最優先の作業とリリースの必須条件、P1 は本番運用に�
 
 ## v0.17.0：PostgreSQL・MySQL と共通テスト
 
-- [ ] SQL 実装では設定更新と変更履歴を同一トランザクションで確定する。全バックエンドで楽観的排他制御（CAS）、冪等性、Revision 順の変更通知、ページ分割、履歴欠落時の全量再同期の仕様を揃える。
-- [ ] **完了条件：** 3 種すべてで同じ試験を実行し、競合更新の片方だけが成功すること、失敗した変更が配布されないこと、再接続・スキーマ移行後に同じ設定へ収束することを確認する。
+- [x] SQL 実装では設定更新と変更履歴を同一トランザクションで確定する。全バックエンドで楽観的排他制御（CAS）、冪等性、Revision 順の変更通知、ページ分割、履歴欠落時の全量再同期の仕様を揃える。`sqlstore` と MySQL/PostgreSQL 用埋め込みマイグレーションを追加し、`ExpectedRevision` CAS、`IdempotencyKey` の再送/キー再利用拒否、失敗バッチの原子的ロールバック、`ListChanges` のリビジョン順ページ分割、`ChangesSince`、`PruneChanges` と `ErrHistoryLost` による全量フォールバック、履歴欠落時の Controller watch 再同期を実装。[Controller、ストレージインターフェース、専用 etcd](docs/controller-v2.ja.md) を参照。
+- [x] **完了条件：** 3 種すべてで同じ試験を実行し、競合更新の片方だけが成功すること、失敗した変更が配布されないこと、再接続・スキーマ移行後に同じ設定へ収束することを確認する。共通 `internal/controller/store/testsuite` を実 etcd、MySQL 8.4、PostgreSQL 16（および memory）で実行し、CAS 競合、失敗バッチ未適用、失敗/競合コミットが Agent ストリームに届かないこと、履歴ページ分割/順序、履歴欠落フォールバック、冪等マイグレーション、MySQL/PostgreSQL/etcd の再接続永続化を確認。
 
 ## v0.18.0：ステートレス Agent への移行
 

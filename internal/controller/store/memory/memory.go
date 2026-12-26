@@ -8,31 +8,42 @@ import (
 	"reflect"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/akam1o/arca-lb/internal/controller/store"
 )
 
 // Store is a thread-safe in-memory storage backend.
 type Store struct {
-	mu       sync.RWMutex
-	revision int64
-	targets  map[string]store.DeploymentTarget
-	clusters map[string]store.LBCluster
-	vips     map[store.VIPKey]store.VirtualIP
-	agents   map[string]store.AgentRegistration
-	reports  map[string]store.AgentReport
-	watchers map[chan store.ChangeEvent]struct{}
+	mu          sync.RWMutex
+	revision    int64
+	targets     map[string]store.DeploymentTarget
+	clusters    map[string]store.LBCluster
+	vips        map[store.VIPKey]store.VirtualIP
+	agents      map[string]store.AgentRegistration
+	reports     map[string]store.AgentReport
+	changes     map[int64]store.ChangeRecord
+	idempotency map[string]idempotencyRecord
+	watchers    map[chan store.ChangeEvent]struct{}
+}
+
+type idempotencyRecord struct {
+	fingerprint string
+	revision    int64
+	changed     bool
 }
 
 // New creates an empty in-memory store.
 func New() *Store {
 	return &Store{
-		targets:  make(map[string]store.DeploymentTarget),
-		clusters: make(map[string]store.LBCluster),
-		vips:     make(map[store.VIPKey]store.VirtualIP),
-		agents:   make(map[string]store.AgentRegistration),
-		reports:  make(map[string]store.AgentReport),
-		watchers: make(map[chan store.ChangeEvent]struct{}),
+		targets:     make(map[string]store.DeploymentTarget),
+		clusters:    make(map[string]store.LBCluster),
+		vips:        make(map[store.VIPKey]store.VirtualIP),
+		agents:      make(map[string]store.AgentRegistration),
+		reports:     make(map[string]store.AgentReport),
+		changes:     make(map[int64]store.ChangeRecord),
+		idempotency: make(map[string]idempotencyRecord),
+		watchers:    make(map[chan store.ChangeEvent]struct{}),
 	}
 }
 
@@ -147,20 +158,39 @@ func (s *Store) Commit(ctx context.Context, changes store.ChangeSet) (store.Comm
 	if err := ctx.Err(); err != nil {
 		return store.CommitResult{}, err
 	}
+	if err := store.ValidateChangeSet(changes); err != nil {
+		return store.CommitResult{}, err
+	}
+	fingerprint := store.ChangesFingerprint(changes)
+	keyHash := ""
+	if changes.IdempotencyKey != "" {
+		keyHash = store.IdempotencyKeyHash(changes.IdempotencyKey)
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if keyHash != "" {
+		if record, ok := s.idempotency[keyHash]; ok {
+			if record.fingerprint != fingerprint {
+				return store.CommitResult{}, fmt.Errorf("%w: idempotency key reused with different changes", store.ErrConflict)
+			}
+			return store.CommitResult{Revision: record.revision, Changed: false, Idempotent: true}, nil
+		}
+	}
+	if changes.ExpectedRevision != nil && *changes.ExpectedRevision != s.revision {
+		return store.CommitResult{}, fmt.Errorf("%w: expected revision %d, current %d", store.ErrConflict, *changes.ExpectedRevision, s.revision)
+	}
 
 	changed := false
 	configChanged := false
+	appliedConfig := store.ChangeSet{}
 	for _, target := range changes.TargetsPut {
-		if target.Name == "" {
-			return store.CommitResult{}, fmt.Errorf("%w: target name is required", store.ErrInvalidInput)
-		}
 		existing, ok := s.targets[target.Name]
 		if !ok || !reflect.DeepEqual(existing, target) {
 			s.targets[target.Name] = target
 			changed = true
 			configChanged = true
+			appliedConfig.TargetsPut = append(appliedConfig.TargetsPut, target)
 		}
 	}
 	for _, name := range changes.TargetsDelete {
@@ -168,17 +198,16 @@ func (s *Store) Commit(ctx context.Context, changes store.ChangeSet) (store.Comm
 			delete(s.targets, name)
 			changed = true
 			configChanged = true
+			appliedConfig.TargetsDelete = append(appliedConfig.TargetsDelete, name)
 		}
 	}
 	for _, cluster := range changes.ClustersPut {
-		if cluster.Name == "" {
-			return store.CommitResult{}, fmt.Errorf("%w: cluster name is required", store.ErrInvalidInput)
-		}
 		existing, ok := s.clusters[cluster.Name]
 		if !ok || !reflect.DeepEqual(existing, cluster) {
 			s.clusters[cluster.Name] = store.CloneLBCluster(cluster)
 			changed = true
 			configChanged = true
+			appliedConfig.ClustersPut = append(appliedConfig.ClustersPut, store.CloneLBCluster(cluster))
 		}
 	}
 	for _, name := range changes.ClustersDelete {
@@ -186,18 +215,17 @@ func (s *Store) Commit(ctx context.Context, changes store.ChangeSet) (store.Comm
 			delete(s.clusters, name)
 			changed = true
 			configChanged = true
+			appliedConfig.ClustersDelete = append(appliedConfig.ClustersDelete, name)
 		}
 	}
 	for _, vip := range changes.VIPsPut {
-		if vip.Namespace == "" || vip.Name == "" {
-			return store.CommitResult{}, fmt.Errorf("%w: VIP namespace and name are required", store.ErrInvalidInput)
-		}
 		key := store.VIPKey{Namespace: vip.Namespace, Name: vip.Name}
 		existing, ok := s.vips[key]
 		if !ok || !jsonEqual(existing, vip) {
 			s.vips[key] = store.CloneVirtualIP(vip)
 			changed = true
 			configChanged = true
+			appliedConfig.VIPsPut = append(appliedConfig.VIPsPut, store.CloneVirtualIP(vip))
 		}
 	}
 	for _, key := range changes.VIPsDelete {
@@ -205,12 +233,10 @@ func (s *Store) Commit(ctx context.Context, changes store.ChangeSet) (store.Comm
 			delete(s.vips, key)
 			changed = true
 			configChanged = true
+			appliedConfig.VIPsDelete = append(appliedConfig.VIPsDelete, key)
 		}
 	}
 	for _, agent := range changes.AgentsPut {
-		if agent.AgentUUID == "" || agent.AuthIdentity == "" {
-			return store.CommitResult{}, fmt.Errorf("%w: agent UUID and auth identity are required", store.ErrInvalidInput)
-		}
 		existing, ok := s.agents[agent.AgentUUID]
 		if !ok || !reflect.DeepEqual(existing, agent) {
 			s.agents[agent.AgentUUID] = store.CloneAgent(agent)
@@ -224,9 +250,6 @@ func (s *Store) Commit(ctx context.Context, changes store.ChangeSet) (store.Comm
 		}
 	}
 	for _, report := range changes.ReportsPut {
-		if report.AgentUUID == "" {
-			return store.CommitResult{}, fmt.Errorf("%w: agent UUID is required", store.ErrInvalidInput)
-		}
 		existing, ok := s.reports[report.AgentUUID]
 		if !ok || !reflect.DeepEqual(existing, report) {
 			s.reports[report.AgentUUID] = report
@@ -235,6 +258,7 @@ func (s *Store) Commit(ctx context.Context, changes store.ChangeSet) (store.Comm
 	}
 	if configChanged {
 		s.revision++
+		s.changes[s.revision] = store.ChangeRecord{Revision: s.revision, Changes: appliedConfig, CreatedAt: time.Now().UTC()}
 		for ch := range s.watchers {
 			select {
 			case ch <- store.ChangeEvent{Revision: s.revision}:
@@ -242,11 +266,57 @@ func (s *Store) Commit(ctx context.Context, changes store.ChangeSet) (store.Comm
 			}
 		}
 	}
+	if keyHash != "" {
+		s.idempotency[keyHash] = idempotencyRecord{fingerprint: fingerprint, revision: s.revision, changed: changed}
+	}
 	return store.CommitResult{Revision: s.revision, Changed: changed}, nil
 }
 
+func (s *Store) ListChanges(_ context.Context, afterRevision int64, limit int) ([]store.ChangeRecord, error) {
+	if afterRevision < 0 {
+		return nil, fmt.Errorf("%w: afterRevision must be non-negative", store.ErrInvalidInput)
+	}
+	if limit <= 0 {
+		limit = 100
+	}
+	if limit > 1000 {
+		limit = 1000
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if afterRevision > s.revision {
+		return nil, fmt.Errorf("%w: afterRevision %d is ahead of current revision %d", store.ErrInvalidInput, afterRevision, s.revision)
+	}
+	if afterRevision == s.revision {
+		return []store.ChangeRecord{}, nil
+	}
+	out := make([]store.ChangeRecord, 0)
+	for rev := afterRevision + 1; rev <= s.revision && len(out) < limit; rev++ {
+		record, ok := s.changes[rev]
+		if !ok {
+			return nil, fmt.Errorf("%w: revision %d is missing", store.ErrHistoryLost, rev)
+		}
+		out = append(out, record)
+	}
+	return out, nil
+}
+
+func (s *Store) PruneChanges(_ context.Context, upToRevision int64) error {
+	if upToRevision < 0 {
+		return fmt.Errorf("%w: upToRevision must be non-negative", store.ErrInvalidInput)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for rev := range s.changes {
+		if rev <= upToRevision {
+			delete(s.changes, rev)
+		}
+	}
+	return nil
+}
+
 func (s *Store) Watch(ctx context.Context) (<-chan store.ChangeEvent, error) {
-	ch := make(chan store.ChangeEvent, 1)
+	ch := make(chan store.ChangeEvent, 1024)
 	s.mu.Lock()
 	s.watchers[ch] = struct{}{}
 	s.mu.Unlock()

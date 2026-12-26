@@ -52,11 +52,47 @@ watch.
 - `ImportSnapshot` atomically imports a source-owned snapshot. Resources owned
   by another source are never overwritten or pruned; repeated imports are
   idempotent.
+- `Commit` supports compare-and-swap with `ExpectedRevision` and idempotency
+  with `IdempotencyKey`. Replaying the same key and changes returns the
+  original revision with `Idempotent=true`; reusing a key for different changes
+  fails with `ErrConflict`. Invalid batches are rejected before any mutation.
+- Every configuration revision records a `ChangeRecord` in history. `ListChanges`
+  returns paginated, revision-ordered records; `ChangesSince` walks all pages.
+  `PruneChanges` removes old history; a request whose range was pruned returns
+  `ErrHistoryLost` so the caller can rebuild from a full snapshot.
 - The default etcd prefix is `/arca-lb/controller/v1`, separate from the
   legacy v1 `/arca-lb` layout.
 
 The in-memory backend (`internal/controller/store/memory`) implements the same
 API for tests.
+
+## PostgreSQL and MySQL (v0.17.0)
+
+`internal/controller/store/sqlstore` implements the same Store contract on
+MySQL and PostgreSQL through database/sql, with dialect-specific embedded
+migrations under `internal/controller/store/sqlstore/migrations/`.
+
+- Configuration rows, the revision row, change-history row, idempotency row and
+  Agent/status rows are committed in one SQL transaction. A failure or CAS
+  conflict rolls back all changes, so failed changes never advance revision or
+  reach Agents.
+- `SELECT ... FOR UPDATE` on the revision row serializes concurrent writers;
+  only one conflicting compare-and-swap write succeeds.
+- Schema migrations are recorded in `schema_migrations` and are idempotent.
+  Re-running migrations preserves configuration, revision and history.
+- Watch polls revision-ordered history and emits every revision; if history is
+  pruned while a watcher is behind it emits `ErrHistoryLost`, and the Controller
+  sends a full snapshot to recover.
+- `storage.type` accepts `etcd`, `mysql` or `postgres`; SQL backends support
+  either structured connection fields or an explicit `dsn`, password files,
+  connection pool settings and `watchPollInterval`.
+
+Shared conformance tests in `internal/controller/store/testsuite` run against
+memory, etcd, MySQL and PostgreSQL: idempotent import/ownership, CAS conflict,
+atomic failed batch, idempotency replay/key reuse, history pagination and
+revision-ordered notifications, history-loss detection/full snapshot fallback,
+and idempotent schema migrations. Real backend integration tests use
+`-tags=integration` with `ETCD_ENDPOINTS`, `MYSQL_DSN` and `POSTGRES_DSN`.
 
 ## DeploymentTarget and AgentRegistration
 
@@ -147,10 +183,11 @@ See `deploy/config/controller-v2.yaml`. Required settings:
 | `grpc.certFile` / `grpc.keyFile` | Controller server certificate/key |
 | `grpc.clientCAFile` | CA verifying Agent and Operator client certificates |
 | `grpc.managementIdentities` | mTLS identities allowed to call `ManagementService` |
-| `storage.type` | `etcd` in v0.16 |
+| `storage.type` | `etcd`, `mysql` or `postgres` |
 | `storage.etcd.endpoints` | Dedicated arca-lb etcd endpoints |
 | `storage.etcd.keyPrefix` | Default `/arca-lb/controller/v1` |
 | `storage.etcd.tls` / certificate files | etcd client TLS |
+| `storage.mysql.*` / `storage.postgres.*` | SQL connection fields or `dsn`, password file, TLS/SSL settings, pool and `watchPollInterval` |
 
 Run:
 
@@ -174,7 +211,8 @@ Automated tests cover:
   target while preserving `clusterRef`, ownership and active state, including
   synthesizing the implicit `default` cluster for legacy VIPs.
 
-Run the real etcd integration tests against a dedicated etcd endpoint:
+Run the real backend integration tests against dedicated etcd, MySQL and
+PostgreSQL endpoints:
 
 ```bash
 docker run -d --rm --name arcalb-etcd-test -p 23790:2379 \
@@ -182,15 +220,23 @@ docker run -d --rm --name arcalb-etcd-test -p 23790:2379 \
   --name test --advertise-client-urls http://0.0.0.0:2379 \
   --listen-client-urls http://0.0.0.0:2379
 ETCD_ENDPOINTS=http://127.0.0.1:23790 \
+MYSQL_DSN='root:root@tcp(127.0.0.1:13306)/arcalb_test?parseTime=true' \
+POSTGRES_DSN='postgres://arcalb:arcalb@127.0.0.1:15432/arcalb_test?sslmode=disable' \
   go test -tags=integration -count=1 \
-  ./internal/controller/store/etcd/... ./internal/controller/v2/server/...
+  ./internal/controller/store/etcd/... ./internal/controller/store/mysql/... \
+  ./internal/controller/store/postgres/... ./internal/controller/v2/server/...
 ```
+
+The same shared suite (`internal/controller/store/testsuite`) runs against all
+three real backends; it verifies only one conflicting CAS write succeeds,
+failed batches never apply, history pagination/ordering, history-loss fallback,
+and schema-migration idempotency. MySQL/PostgreSQL reopen tests also verify
+configuration and history persist across reconnects.
 
 ## Limitations
 
-- PostgreSQL/MySQL backends are planned for v0.17.
-- Agents still use CRD watches and the local bbolt store in v0.16; v0.18
-  migrates them to the Controller stream and removes the local database.
+- Agents still use CRD watches and the local bbolt store; v0.18 migrates them
+  to the Controller stream and removes the local database.
 - Active-active Controllers and delta synchronization are planned for v0.19.
 - Dedicated etcd backup/restore and certificate rotation procedures are
   expanded in v0.23.

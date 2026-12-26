@@ -542,3 +542,49 @@ func TestControllerRestartRebuildsSamePlacement(t *testing.T) {
 		t.Fatalf("restarted snapshot = %+v, want same placement as %+v", second, first)
 	}
 }
+
+func TestFailedOrConflictingCommitNeverReachesAgentStream(t *testing.T) {
+	pki := newTestPKI(t)
+	st := memory.New()
+	tc := startTestController(t, pki, st)
+	mgmt := pb.NewManagementServiceClient(tc.dial(t, "operator"))
+	importInitial(t, mgmt, testVIP("default", "web", "public", "10.80.0.100"))
+	agentConn := tc.dial(t, "spiffe://arca/agent/lb1")
+	agent := enrollAgent(t, agentConn, "k8s-a", "public", "lb1")
+	stream := openStream(t, agentConn, agent.AgentUuid, 0)
+	if snapshot := recvMessage(t, stream).GetSnapshot(); snapshot == nil || snapshot.Revision != 1 {
+		t.Fatalf("initial snapshot = %+v", snapshot)
+	}
+
+	// Failed import (VIP references unknown cluster) must not commit or notify Agents.
+	if _, err := mgmt.ImportSnapshot(context.Background(), &pb.ImportSnapshotRequest{
+		Source: "kubernetes", Target: testTarget(),
+		Clusters: []*pb.LBClusterConfig{testCluster("public", "k8s-a", "lb1", "lb2"), testCluster("internal", "k8s-a", "lb3", "lb4")},
+		Vips:     []*pb.VirtualIPConfig{testVIP("default", "bad", "missing", "10.80.0.200")},
+		Prune:    true,
+	}); err == nil {
+		t.Fatal("invalid import succeeded")
+	}
+
+	// Conflicting CAS commit must fail and not advance revision.
+	expected := int64(99)
+	if _, err := st.Commit(context.Background(), store.ChangeSet{
+		ExpectedRevision: &expected,
+		VIPsPut: []store.VirtualIP{{
+			Namespace: "default", Name: "web", ClusterRef: "public", Owner: "kubernetes",
+			Spec: v1alpha1.VirtualIPSpec{ClusterRef: "public", Address: "10.80.0.100", Port: 80, Protocol: v1alpha1.ProtocolTCP, EncapType: v1alpha1.EncapTypeGRE4, Backends: []v1alpha1.BackendSpec{{Address: "10.0.0.9", Weight: 1}}},
+		}},
+	}); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("conflicting commit error = %v, want ErrConflict", err)
+	}
+
+	// Heartbeat proves the stream is still at revision 1 and no snapshot was sent.
+	if err := stream.Send(&pb.AgentMessage{Payload: &pb.AgentMessage_Heartbeat{Heartbeat: &pb.AgentHeartbeat{AppliedRevision: 1}}}); err != nil {
+		t.Fatalf("heartbeat: %v", err)
+	}
+	msg := recvMessage(t, stream)
+	hb := msg.GetHeartbeatAck()
+	if hb == nil || hb.Revision != 1 || hb.ResyncRequired {
+		t.Fatalf("message after failed commits = %+v, want HeartbeatAck revision 1 without resync", msg)
+	}
+}

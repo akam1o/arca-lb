@@ -8,6 +8,7 @@ import (
 	v1alpha1 "github.com/akam1o/arca-lb/api/v1alpha1"
 	"github.com/akam1o/arca-lb/internal/controller/store"
 	"github.com/akam1o/arca-lb/internal/controller/store/memory"
+	"github.com/akam1o/arca-lb/internal/controller/store/testsuite"
 )
 
 func sampleVIP(namespace, name, address, clusterRef, owner string) store.VirtualIP {
@@ -147,4 +148,10 @@ func TestIntentionalEmptyVIPSetIsDistinctFromReadError(t *testing.T) {
 	if !errors.Is(store.ErrNotFound, store.ErrNotFound) {
 		t.Fatal("sanity")
 	}
+}
+
+func TestMemoryStoreSharedSuite(t *testing.T) {
+	testsuite.Run(t, func(t *testing.T) store.Store {
+		return memory.New()
+	})
 }

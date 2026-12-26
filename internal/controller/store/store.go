@@ -5,6 +5,9 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -20,6 +23,9 @@ var (
 	ErrConflict = errors.New("conflict")
 	// ErrInvalidInput is returned for invalid storage input.
 	ErrInvalidInput = errors.New("invalid input")
+	// ErrHistoryLost is returned when requested change history has been pruned
+	// or is missing; callers must fall back to a full snapshot.
+	ErrHistoryLost = errors.New("change history lost")
 )
 
 // TargetType identifies the deployment environment of a target.
@@ -94,23 +100,42 @@ type AgentReport struct {
 	LastHeartbeat time.Time   `json:"lastHeartbeat"`
 }
 
-// ChangeSet is an atomic batch of storage mutations.
+// ChangeSet is an atomic batch of storage mutations. ExpectedRevision enables
+// compare-and-swap (nil means unconditional), and IdempotencyKey makes retries
+// of the same request return the original committed revision without applying
+// the changes again.
 type ChangeSet struct {
-	TargetsPut     []DeploymentTarget
-	TargetsDelete  []string
-	ClustersPut    []LBCluster
-	ClustersDelete []string
-	VIPsPut        []VirtualIP
-	VIPsDelete     []VIPKey
-	AgentsPut      []AgentRegistration
-	AgentsDelete   []string
-	ReportsPut     []AgentReport
+	ExpectedRevision *int64 `json:"-"`
+	IdempotencyKey   string `json:"-"`
+
+	TargetsPut     []DeploymentTarget  `json:"targetsPut,omitempty"`
+	TargetsDelete  []string            `json:"targetsDelete,omitempty"`
+	ClustersPut    []LBCluster         `json:"clustersPut,omitempty"`
+	ClustersDelete []string            `json:"clustersDelete,omitempty"`
+	VIPsPut        []VirtualIP         `json:"vipsPut,omitempty"`
+	VIPsDelete     []VIPKey            `json:"vipsDelete,omitempty"`
+	AgentsPut      []AgentRegistration `json:"agentsPut,omitempty"`
+	AgentsDelete   []string            `json:"agentsDelete,omitempty"`
+	ReportsPut     []AgentReport       `json:"reportsPut,omitempty"`
 }
 
 // CommitResult reports the revision after a commit and whether anything changed.
 type CommitResult struct {
-	Revision int64
-	Changed  bool
+	Revision   int64
+	Changed    bool
+	Idempotent bool
+}
+
+// ChangeRecord is one revision-ordered configuration change history entry.
+type ChangeRecord struct {
+	Revision  int64     `json:"revision"`
+	Changes   ChangeSet `json:"changes"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+// Migrator is implemented by backends that need schema migrations.
+type Migrator interface {
+	Migrate(ctx context.Context) error
 }
 
 // ChangeEvent notifies subscribers that a new revision has been committed.
@@ -139,6 +164,13 @@ type Store interface {
 
 	Commit(ctx context.Context, changes ChangeSet) (CommitResult, error)
 	Watch(ctx context.Context) (<-chan ChangeEvent, error)
+	// ListChanges returns configuration changes with revision > afterRevision
+	// in ascending revision order, up to limit records (limit <= 0 uses 100).
+	// If the requested range is no longer present in history, ErrHistoryLost is
+	// returned so the caller can request a full snapshot.
+	ListChanges(ctx context.Context, afterRevision int64, limit int) ([]ChangeRecord, error)
+	// PruneChanges removes change history entries at or before upToRevision.
+	PruneChanges(ctx context.Context, upToRevision int64) error
 }
 
 // UpsertTarget stores one deployment target atomically.
@@ -292,6 +324,133 @@ func findTarget(targets []DeploymentTarget, name string) (DeploymentTarget, bool
 		}
 	}
 	return DeploymentTarget{}, false
+}
+
+// ValidateChangeSet validates all mutations before any backend applies them so
+// a failed batch never leaves partial configuration.
+func ValidateChangeSet(changes ChangeSet) error {
+	if changes.ExpectedRevision != nil && *changes.ExpectedRevision < 0 {
+		return fmt.Errorf("%w: expected revision must be non-negative", ErrInvalidInput)
+	}
+	seen := make(map[string]struct{})
+	checkUnique := func(key string) error {
+		if _, ok := seen[key]; ok {
+			return fmt.Errorf("%w: duplicate mutation for %s", ErrInvalidInput, key)
+		}
+		seen[key] = struct{}{}
+		return nil
+	}
+	for _, target := range changes.TargetsPut {
+		if target.Name == "" {
+			return fmt.Errorf("%w: target name is required", ErrInvalidInput)
+		}
+		if err := checkUnique("target:" + target.Name); err != nil {
+			return err
+		}
+	}
+	for _, name := range changes.TargetsDelete {
+		if name == "" {
+			return fmt.Errorf("%w: target delete name is required", ErrInvalidInput)
+		}
+		if err := checkUnique("target:" + name); err != nil {
+			return err
+		}
+	}
+	for _, cluster := range changes.ClustersPut {
+		if cluster.Name == "" {
+			return fmt.Errorf("%w: cluster name is required", ErrInvalidInput)
+		}
+		if err := checkUnique("cluster:" + cluster.Name); err != nil {
+			return err
+		}
+	}
+	for _, name := range changes.ClustersDelete {
+		if name == "" {
+			return fmt.Errorf("%w: cluster delete name is required", ErrInvalidInput)
+		}
+		if err := checkUnique("cluster:" + name); err != nil {
+			return err
+		}
+	}
+	for _, vip := range changes.VIPsPut {
+		if vip.Namespace == "" || vip.Name == "" {
+			return fmt.Errorf("%w: VIP namespace and name are required", ErrInvalidInput)
+		}
+		if err := checkUnique("vip:" + vip.Namespace + "/" + vip.Name); err != nil {
+			return err
+		}
+	}
+	for _, key := range changes.VIPsDelete {
+		if key.Namespace == "" || key.Name == "" {
+			return fmt.Errorf("%w: VIP delete namespace and name are required", ErrInvalidInput)
+		}
+		if err := checkUnique("vip:" + key.Namespace + "/" + key.Name); err != nil {
+			return err
+		}
+	}
+	for _, agent := range changes.AgentsPut {
+		if agent.AgentUUID == "" || agent.AuthIdentity == "" {
+			return fmt.Errorf("%w: agent UUID and auth identity are required", ErrInvalidInput)
+		}
+		if err := checkUnique("agent:" + agent.AgentUUID); err != nil {
+			return err
+		}
+	}
+	for _, agentUUID := range changes.AgentsDelete {
+		if agentUUID == "" {
+			return fmt.Errorf("%w: agent delete UUID is required", ErrInvalidInput)
+		}
+		if err := checkUnique("agent:" + agentUUID); err != nil {
+			return err
+		}
+	}
+	for _, report := range changes.ReportsPut {
+		if report.AgentUUID == "" {
+			return fmt.Errorf("%w: agent UUID is required", ErrInvalidInput)
+		}
+		if err := checkUnique("report:" + report.AgentUUID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ChangesFingerprint returns a deterministic hash of the requested mutations
+// (excluding compare-and-swap and idempotency metadata) for idempotency checks.
+func ChangesFingerprint(changes ChangeSet) string {
+	changes.ExpectedRevision = nil
+	changes.IdempotencyKey = ""
+	data, _ := json.Marshal(changes)
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+// IdempotencyKeyHash returns the fixed-length key used by storage backends.
+func IdempotencyKeyHash(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:])
+}
+
+// ChangesSince paginates through all changes after fromRevision. If any part of
+// the requested range is missing, ErrHistoryLost is returned so the caller can
+// rebuild from a full snapshot.
+func ChangesSince(ctx context.Context, s Store, fromRevision int64, pageSize int) ([]ChangeRecord, error) {
+	if pageSize <= 0 {
+		pageSize = 100
+	}
+	out := make([]ChangeRecord, 0)
+	after := fromRevision
+	for {
+		page, err := s.ListChanges(ctx, after, pageSize)
+		if err != nil {
+			return nil, err
+		}
+		if len(page) == 0 {
+			return out, nil
+		}
+		out = append(out, page...)
+		after = page[len(page)-1].Revision
+	}
 }
 
 // CloneVirtualIPSpec returns a deep copy of a VirtualIP spec.

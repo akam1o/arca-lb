@@ -11,6 +11,7 @@ import (
 
 	v1alpha1 "github.com/akam1o/arca-lb/api/v1alpha1"
 	"github.com/akam1o/arca-lb/internal/controller/store"
+	"github.com/akam1o/arca-lb/internal/controller/store/testsuite"
 	clientv3 "go.etcd.io/etcd/client/v3"
 )
 
@@ -151,4 +152,11 @@ func TestEtcdStoreRestartPersistsConfiguration(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0].Name != "web" || got[0].ClusterRef != "public" {
 		t.Fatalf("VIPs after restart = %+v err=%v", got, err)
 	}
+}
+
+func TestEtcdStoreSharedSuite(t *testing.T) {
+	testsuite.Run(t, func(t *testing.T) store.Store {
+		st, _ := newIntegrationStore(t)
+		return st
+	})
 }

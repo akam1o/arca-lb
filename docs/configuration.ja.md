@@ -149,6 +149,8 @@ duration は Go の duration 文字列（例: `30s`、`2m`）、整数（秒）�
 | `metrics.enabled` | Prometheus メトリクスエンドポイントを有効化 | `false` |
 | `metrics.address` | メトリクスおよび health HTTP サーバーのリスンアドレス | `127.0.0.1:9090` |
 | `metrics.path` | メトリクスエンドポイントの HTTP パス（metrics 有効時は `/` で始まり、`/health`、`/livez`、`/readyz` 以外であること） | `/metrics` |
+| `metrics.vppStatsInterval` | VPP CLI から VIP 別トラフィック・インターフェースドロップを取得する間隔。負の値は不可。`0` でポーリング無効 | `10s` |
+| `metrics.vppCliSocket` | トラフィック/インターフェースメトリクス用の VPP CLI unix socket。利用不可の場合は CLI 由来メトリクスのみスキップ | `/run/vpp/cli.sock` |
 
 Agent HTTP サーバーは `metrics.address` で常に `/health`、`/livez`、`/readyz` を提供します。`/readyz` は初回同期と stale クリーンアップが完了するまで 503 を返します。同梱の Agent manifest は metrics と health endpoint を loopback に bind し、認証なしの Prometheus auto-scrape annotation は有効化しません。node-local loopback listener の外へ metrics を公開する場合は、kube-rbac-proxy、NetworkPolicy 付き Service、または別の認証済み scrape 経路を使用してください。
 

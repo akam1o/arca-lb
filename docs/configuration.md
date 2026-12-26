@@ -149,6 +149,8 @@ When enabled, agents use Kubernetes `Lease` objects to serialize disruptive VIP 
 | `metrics.enabled` | Enable Prometheus metrics endpoint | `false` |
 | `metrics.address` | Listen address for the metrics and health HTTP server | `127.0.0.1:9090` |
 | `metrics.path` | HTTP path for the metrics endpoint (must start with `/` and must not be `/health`, `/livez`, or `/readyz` when metrics are enabled) | `/metrics` |
+| `metrics.vppStatsInterval` | Poll interval for VPP CLI per-VIP traffic and interface drop metrics; must not be negative. `0` disables polling. | `10s` |
+| `metrics.vppCliSocket` | VPP CLI unix socket used for traffic/interface metrics. If unavailable, only CLI-derived metrics are skipped. | `/run/vpp/cli.sock` |
 
 The Agent HTTP server always serves `/health`, `/livez`, and `/readyz` on `metrics.address`; `/readyz` returns 503 until initial sync and stale cleanup complete. The bundled Agent manifests bind metrics and health endpoints to loopback and do not enable unauthenticated Prometheus auto-scrape annotations. Use a kube-rbac-proxy, a Service with NetworkPolicy, or another authenticated scrape path before exposing metrics outside the node-local loopback listener.
 

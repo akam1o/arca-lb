@@ -176,7 +176,9 @@ Note: Health check timing is currently stored and validated as whole seconds. Su
 | `healthyBackends` | int | Number of healthy backends |
 | `totalBackends` | int | Total number of configured backends |
 | `backends` | []BackendStatus | Per-backend health status |
-| `conditions` | []Condition | Standard Kubernetes conditions |
+| `conditions` | []Condition | Standard Kubernetes conditions (`Ready`, `HealthCheckReady`, `Serving`, `RouteAdvertised`, `DataPlaneReady`, `ConfigInSync`) |
+
+Condition change events are emitted by the Operator with reason `<ConditionType>Changed`. See [Observability and Operations](./observability.md) for alert mapping and runbooks.
 
 #### BackendStatus
 

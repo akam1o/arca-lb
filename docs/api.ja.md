@@ -175,7 +175,9 @@ status:
 | `healthyBackends` | int | 健全なバックエンドの数 |
 | `totalBackends` | int | 設定されたバックエンドの総数 |
 | `backends` | []BackendStatus | バックエンドごとのヘルスステータス |
-| `conditions` | []Condition | 標準的な Kubernetes conditions |
+| `conditions` | []Condition | 標準的な Kubernetes conditions（`Ready`、`HealthCheckReady`、`Serving`、`RouteAdvertised`、`DataPlaneReady`、`ConfigInSync`） |
+
+Condition の変化は Operator から reason `<ConditionType>Changed` の Event として発行されます。アラートとの対応と復旧手順は [可観測性と運用手順](./observability.ja.md) を参照してください。
 
 #### BackendStatus
 

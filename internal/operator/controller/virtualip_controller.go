@@ -13,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -29,6 +30,7 @@ const (
 type VirtualIPReconciler struct {
 	client.Client
 	Scheme                  *runtime.Scheme
+	Recorder                record.EventRecorder
 	AgentStatusTTL          time.Duration
 	AgentStatusRequeueAfter time.Duration
 }
@@ -106,6 +108,7 @@ func (r *VirtualIPReconciler) SetupWithManager(mgr ctrl.Manager) error {
 }
 
 func (r *VirtualIPReconciler) updateStatus(ctx context.Context, vip *v1alpha1.VirtualIP) error {
+	oldConditions := append([]metav1.Condition(nil), vip.Status.Conditions...)
 	newStatus := v1alpha1.VirtualIPStatus{
 		// Backend health is observed by the agent. Do not advance this generation
 		// from the operator while carrying forward agent-owned health fields.
@@ -158,9 +161,33 @@ func (r *VirtualIPReconciler) updateStatus(ctx context.Context, vip *v1alpha1.Vi
 		if err := r.Status().Update(ctx, vip); err != nil {
 			return fmt.Errorf("failed to update status: %w", err)
 		}
+		r.emitConditionEvents(vip, oldConditions, newStatus.Conditions)
 	}
 
 	return nil
+}
+
+func (r *VirtualIPReconciler) emitConditionEvents(vip *v1alpha1.VirtualIP, oldConditions, newConditions []metav1.Condition) {
+	if r.Recorder == nil || vip == nil {
+		return
+	}
+	oldByType := make(map[string]metav1.Condition, len(oldConditions))
+	for _, condition := range oldConditions {
+		oldByType[condition.Type] = condition
+	}
+	for _, next := range newConditions {
+		prev, existed := oldByType[next.Type]
+		if existed && prev.Status == next.Status && prev.Reason == next.Reason && prev.Message == next.Message {
+			continue
+		}
+		eventType := "Normal"
+		if next.Status != metav1.ConditionTrue {
+			eventType = "Warning"
+		}
+		reason := next.Type + "Changed"
+		message := fmt.Sprintf("%s=%s (%s): %s", next.Type, next.Status, next.Reason, next.Message)
+		r.Recorder.Event(vip, eventType, reason, message)
+	}
 }
 
 func (r *VirtualIPReconciler) effectiveAgentStatusTTL() time.Duration {

@@ -81,3 +81,11 @@ rules:
       - create
       - update
       - patch
+  # Condition change events
+  - apiGroups:
+      - ""
+    resources:
+      - events
+    verbs:
+      - create
+      - patch

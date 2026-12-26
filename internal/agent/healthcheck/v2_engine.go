@@ -413,6 +413,22 @@ func (e *Engine) HealthyBackends(vipKey string, backends []v1alpha1.BackendSpec)
 	return healthy
 }
 
+// GetAllBackendStates returns a snapshot of health states for all VIPs and backends.
+func (e *Engine) GetAllBackendStates() map[string]map[string]V2BackendState {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+
+	result := make(map[string]map[string]V2BackendState, len(e.vips))
+	for vipKey, vs := range e.vips {
+		states := make(map[string]V2BackendState, len(vs.backends))
+		for addr, bhs := range vs.backends {
+			states[addr] = bhs.state
+		}
+		result[vipKey] = states
+	}
+	return result
+}
+
 // GetBackendStates returns the health states for all backends of a VIP.
 func (e *Engine) GetBackendStates(vipKey string) map[string]V2BackendState {
 	e.mu.RLock()
@@ -530,11 +546,14 @@ func (e *Engine) worker(id int) {
 		e.probeCounter.Add(context.Background(), 1,
 			metric.WithAttributes(
 				attribute.String("vip", job.vipKey),
+				attribute.String("backend", job.backendAddr),
 				attribute.Bool("success", result.Success),
 			))
 		e.probeDuration.Record(context.Background(), latency.Seconds(),
 			metric.WithAttributes(
 				attribute.String("vip", job.vipKey),
+				attribute.String("backend", job.backendAddr),
+				attribute.Bool("success", result.Success),
 			))
 
 		if !e.enqueueProbeResult(pr) {

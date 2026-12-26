@@ -16,6 +16,7 @@ import (
 // V2Config is the top-level configuration for the v2 agent.
 type V2Config struct {
 	Agent       AgentSettings      `yaml:"agent"`
+	Controller  ControllerSettings `yaml:"controller"`
 	Kubernetes  KubernetesSettings `yaml:"kubernetes"`
 	DataPlane   DataPlaneSettings  `yaml:"dataplane"`
 	Routing     RoutingSettings    `yaml:"routing"`
@@ -29,9 +30,27 @@ type V2Config struct {
 // AgentSettings contains agent identity and tuning.
 type AgentSettings struct {
 	ID                string        `yaml:"id"`
+	Source            string        `yaml:"source"` // "kubernetes" or "controller"
 	StorePath         string        `yaml:"storePath"`
 	ReconcileInterval time.Duration `yaml:"reconcileInterval"`
 	StatusTTL         time.Duration `yaml:"statusTTL"`
+}
+
+// ControllerSettings configures the stateless Controller-stream Agent source.
+type ControllerSettings struct {
+	Endpoint          string        `yaml:"endpoint"`
+	CertFile          string        `yaml:"certFile"`
+	KeyFile           string        `yaml:"keyFile"`
+	CAFile            string        `yaml:"caFile"`
+	AgentUUID         string        `yaml:"agentUUID"`
+	TargetRef         string        `yaml:"targetRef"`
+	ClusterRef        string        `yaml:"clusterRef"`
+	NodeName          string        `yaml:"nodeName"`
+	Version           string        `yaml:"version"`
+	Capabilities      []string      `yaml:"capabilities"`
+	HeartbeatInterval time.Duration `yaml:"heartbeatInterval"`
+	ReconnectMin      time.Duration `yaml:"reconnectMin"`
+	ReconnectMax      time.Duration `yaml:"reconnectMax"`
 }
 
 // KubernetesSettings configures K8s API access.
@@ -168,6 +187,33 @@ func applyV2EnvOverrides(cfg *V2Config) error {
 	if v := os.Getenv("ARCA_AGENT_ID"); v != "" {
 		cfg.Agent.ID = v
 	}
+	if v := os.Getenv("ARCA_AGENT_SOURCE"); v != "" {
+		cfg.Agent.Source = v
+	}
+	if v := os.Getenv("ARCA_CONTROLLER_ENDPOINT"); v != "" {
+		cfg.Controller.Endpoint = v
+	}
+	if v := os.Getenv("ARCA_CONTROLLER_CERT_FILE"); v != "" {
+		cfg.Controller.CertFile = v
+	}
+	if v := os.Getenv("ARCA_CONTROLLER_KEY_FILE"); v != "" {
+		cfg.Controller.KeyFile = v
+	}
+	if v := os.Getenv("ARCA_CONTROLLER_CA_FILE"); v != "" {
+		cfg.Controller.CAFile = v
+	}
+	if v := os.Getenv("ARCA_CONTROLLER_AGENT_UUID"); v != "" {
+		cfg.Controller.AgentUUID = v
+	}
+	if v := os.Getenv("ARCA_CONTROLLER_TARGET_REF"); v != "" {
+		cfg.Controller.TargetRef = v
+	}
+	if v := os.Getenv("ARCA_CONTROLLER_CLUSTER_REF"); v != "" {
+		cfg.Controller.ClusterRef = v
+	}
+	if v := os.Getenv("ARCA_CONTROLLER_NODE_NAME"); v != "" {
+		cfg.Controller.NodeName = v
+	}
 	if v := os.Getenv("ARCA_AGENT_STATUS_TTL"); v != "" {
 		ttl, err := time.ParseDuration(v)
 		if err != nil {
@@ -225,6 +271,24 @@ func applyV2EnvOverrides(cfg *V2Config) error {
 }
 
 func applyV2Defaults(cfg *V2Config) {
+	if cfg.Agent.Source == "" {
+		cfg.Agent.Source = "kubernetes"
+	}
+	if cfg.Controller.Version == "" {
+		cfg.Controller.Version = "0.18.0"
+	}
+	if len(cfg.Controller.Capabilities) == 0 {
+		cfg.Controller.Capabilities = []string{"controller-source", "full-snapshot", "ack-nack", "stateless"}
+	}
+	if cfg.Controller.HeartbeatInterval == 0 {
+		cfg.Controller.HeartbeatInterval = 10 * time.Second
+	}
+	if cfg.Controller.ReconnectMin == 0 {
+		cfg.Controller.ReconnectMin = time.Second
+	}
+	if cfg.Controller.ReconnectMax == 0 {
+		cfg.Controller.ReconnectMax = 30 * time.Second
+	}
 	if cfg.Agent.StorePath == "" {
 		cfg.Agent.StorePath = "/var/lib/arca-lb/agent.db"
 	}
@@ -303,6 +367,37 @@ func validateV2(cfg *V2Config) error {
 	}
 	if err := models.ValidateAgentID("agent.id", cfg.Agent.ID); err != nil {
 		return err
+	}
+	switch cfg.Agent.Source {
+	case "kubernetes", "controller":
+	default:
+		return fmt.Errorf("agent.source must be one of kubernetes, controller")
+	}
+	if cfg.Agent.Source == "controller" {
+		if cfg.Controller.NodeName == "" {
+			cfg.Controller.NodeName = cfg.Agent.ID
+		}
+		if cfg.Controller.Endpoint == "" {
+			return fmt.Errorf("controller.endpoint is required when agent.source is controller")
+		}
+		if cfg.Controller.CertFile == "" || cfg.Controller.KeyFile == "" || cfg.Controller.CAFile == "" {
+			return fmt.Errorf("controller.certFile, controller.keyFile and controller.caFile are required when agent.source is controller")
+		}
+		if cfg.Controller.TargetRef == "" {
+			return fmt.Errorf("controller.targetRef is required when agent.source is controller")
+		}
+		if cfg.Controller.ClusterRef == "" {
+			return fmt.Errorf("controller.clusterRef is required when agent.source is controller")
+		}
+		if cfg.Controller.HeartbeatInterval <= 0 {
+			return fmt.Errorf("controller.heartbeatInterval must be positive")
+		}
+		if cfg.Controller.ReconnectMin <= 0 || cfg.Controller.ReconnectMax <= 0 {
+			return fmt.Errorf("controller.reconnectMin and controller.reconnectMax must be positive")
+		}
+		if cfg.Controller.ReconnectMax < cfg.Controller.ReconnectMin {
+			return fmt.Errorf("controller.reconnectMax must be >= controller.reconnectMin")
+		}
 	}
 	if cfg.Agent.ReconcileInterval <= 0 {
 		return fmt.Errorf("agent.reconcileInterval must be positive")

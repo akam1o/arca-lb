@@ -159,12 +159,18 @@ message GetSnapshotResponse {
   ConfigSnapshot snapshot = 1;
 }
 
+message ListAgentRegistrationsRequest {}
+message ListAgentRegistrationsResponse {
+  repeated AgentRegistration agents = 1;
+}
+
 service ManagementService {
   rpc UpsertDeploymentTarget(UpsertDeploymentTargetRequest) returns (UpsertDeploymentTargetResponse);
   rpc UpsertAgentRegistration(UpsertAgentRegistrationRequest) returns (UpsertAgentRegistrationResponse);
   rpc ImportSnapshot(ImportSnapshotRequest) returns (ImportSnapshotResponse);
   rpc GetAgentReport(GetAgentReportRequest) returns (GetAgentReportResponse);
   rpc GetSnapshot(GetSnapshotRequest) returns (GetSnapshotResponse);
+  rpc ListAgentRegistrations(ListAgentRegistrationsRequest) returns (ListAgentRegistrationsResponse);
 }
 
 message EnrollAgentRequest {

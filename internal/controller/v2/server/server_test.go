@@ -156,6 +156,32 @@ func (p *testPKI) clientTLS(t *testing.T, identity string) *tls.Config {
 	}
 }
 
+func (p *testPKI) clientFiles(t *testing.T, identity string) (string, string) {
+	t.Helper()
+	tlsCfg := p.clientTLS(t, identity)
+	if len(tlsCfg.Certificates) == 0 || len(tlsCfg.Certificates[0].Certificate) == 0 {
+		t.Fatal("client certificate missing")
+	}
+	key, ok := tlsCfg.Certificates[0].PrivateKey.(*ecdsa.PrivateKey)
+	if !ok {
+		t.Fatalf("unexpected client key type %T", tlsCfg.Certificates[0].PrivateKey)
+	}
+	keyDER, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		t.Fatalf("marshal client key: %v", err)
+	}
+	dir := t.TempDir()
+	certFile := filepath.Join(dir, "client.crt")
+	keyFile := filepath.Join(dir, "client.key")
+	if err := os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tlsCfg.Certificates[0].Certificate[0]}), 0600); err != nil {
+		t.Fatalf("write client cert: %v", err)
+	}
+	if err := os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0600); err != nil {
+		t.Fatalf("write client key: %v", err)
+	}
+	return certFile, keyFile
+}
+
 type testController struct {
 	server   *Server
 	listener net.Listener
@@ -586,5 +612,75 @@ func TestFailedOrConflictingCommitNeverReachesAgentStream(t *testing.T) {
 	hb := msg.GetHeartbeatAck()
 	if hb == nil || hb.Revision != 1 || hb.ResyncRequired {
 		t.Fatalf("message after failed commits = %+v, want HeartbeatAck revision 1 without resync", msg)
+	}
+}
+
+func TestSameNodeNameOnDifferentTargetsCannotReadOrOverwriteEachOther(t *testing.T) {
+	pki := newTestPKI(t)
+	st := memory.New()
+	tc := startTestController(t, pki, st)
+	mgmt := pb.NewManagementServiceClient(tc.dial(t, "operator"))
+
+	targetA := &pb.DeploymentTarget{Name: "k8s-a", Type: pb.DeploymentTargetType_DEPLOYMENT_TARGET_TYPE_KUBERNETES, Owner: "kubernetes"}
+	if _, err := mgmt.ImportSnapshot(context.Background(), &pb.ImportSnapshotRequest{
+		Source: "kubernetes", Target: targetA,
+		Clusters: []*pb.LBClusterConfig{testCluster("public-a", "k8s-a", "lb01")},
+		Vips:     []*pb.VirtualIPConfig{testVIP("default", "vip-a", "public-a", "10.80.0.10")}, Prune: true,
+	}); err != nil {
+		t.Fatalf("import target A: %v", err)
+	}
+	targetB := &pb.DeploymentTarget{Name: "k8s-b", Type: pb.DeploymentTargetType_DEPLOYMENT_TARGET_TYPE_KUBERNETES, Owner: "kubernetes"}
+	if _, err := mgmt.ImportSnapshot(context.Background(), &pb.ImportSnapshotRequest{
+		Source: "kubernetes", Target: targetB,
+		Clusters: []*pb.LBClusterConfig{testCluster("public-b", "k8s-b", "lb01")},
+		Vips:     []*pb.VirtualIPConfig{testVIP("default", "vip-b", "public-b", "10.80.0.20")}, Prune: true,
+	}); err != nil {
+		t.Fatalf("import target B: %v", err)
+	}
+
+	connA := tc.dial(t, "spiffe://target-a/agent/lb01")
+	agentA := enrollAgent(t, connA, "k8s-a", "public-a", "lb01")
+	connB := tc.dial(t, "spiffe://target-b/agent/lb01")
+	agentB := enrollAgent(t, connB, "k8s-b", "public-b", "lb01")
+	if agentA.AgentUuid == agentB.AgentUuid {
+		t.Fatal("identically named nodes on different targets shared an Agent UUID")
+	}
+	streamA := openStream(t, connA, agentA.AgentUuid, 0)
+	snapA := recvMessage(t, streamA).GetSnapshot()
+	if snapA == nil || snapA.Cluster.GetName() != "public-a" || len(snapA.Vips) != 1 || snapA.Vips[0].Name != "vip-a" {
+		t.Fatalf("target A snapshot = %+v", snapA)
+	}
+	streamB := openStream(t, connB, agentB.AgentUuid, 0)
+	snapB := recvMessage(t, streamB).GetSnapshot()
+	if snapB == nil || snapB.Cluster.GetName() != "public-b" || len(snapB.Vips) != 1 || snapB.Vips[0].Name != "vip-b" {
+		t.Fatalf("target B snapshot = %+v", snapB)
+	}
+
+	// Agent B cannot present Agent A's UUID.
+	impostor := openStream(t, connB, agentA.AgentUuid, 0)
+	if _, err := impostor.Recv(); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("cross-target UUID impersonation code = %v, want PermissionDenied", status.Code(err))
+	}
+
+	// Different reports for the same node name must remain isolated.
+	if err := streamA.Send(&pb.AgentMessage{Payload: &pb.AgentMessage_ApplyResult{ApplyResult: &pb.ApplyResult{
+		Revision: snapA.Revision, Status: pb.ApplyStatus_APPLY_STATUS_FAILED, Error: "target A failure",
+	}}}); err != nil {
+		t.Fatalf("A result: %v", err)
+	}
+	_ = recvMessage(t, streamA)
+	if err := streamB.Send(&pb.AgentMessage{Payload: &pb.AgentMessage_ApplyResult{ApplyResult: &pb.ApplyResult{
+		Revision: snapB.Revision, Status: pb.ApplyStatus_APPLY_STATUS_APPLIED,
+	}}}); err != nil {
+		t.Fatalf("B result: %v", err)
+	}
+	_ = recvMessage(t, streamB)
+	reportA, err := mgmt.GetAgentReport(context.Background(), &pb.GetAgentReportRequest{AgentUuid: agentA.AgentUuid})
+	if err != nil || !reportA.GetFound() || reportA.GetReport().GetStatus() != pb.ApplyStatus_APPLY_STATUS_FAILED {
+		t.Fatalf("report A = %+v err=%v", reportA, err)
+	}
+	reportB, err := mgmt.GetAgentReport(context.Background(), &pb.GetAgentReportRequest{AgentUuid: agentB.AgentUuid})
+	if err != nil || !reportB.GetFound() || reportB.GetReport().GetStatus() != pb.ApplyStatus_APPLY_STATUS_APPLIED {
+		t.Fatalf("report B = %+v err=%v", reportB, err)
 	}
 }

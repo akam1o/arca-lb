@@ -25,6 +25,8 @@ import (
 	v1alpha1 "github.com/akam1o/arca-lb/api/v1alpha1"
 	"github.com/akam1o/arca-lb/internal/operator/controller"
 	"github.com/akam1o/arca-lb/internal/operator/webhook"
+	pb "github.com/akam1o/arca-lb/pkg/controllerapi/v1"
+	"google.golang.org/grpc"
 )
 
 var scheme = runtime.NewScheme()
@@ -121,33 +123,43 @@ func runOperator(fs *flag.FlagSet, rt operatorRuntime) int {
 		return 1
 	}
 
+	// Optional Controller client for CRD import and migration capability checks.
+	var mgmtClient pb.ManagementServiceClient
+	var controllerConn *grpc.ClientConn
+	if opts.controllerEndpoint != "" {
+		if _, err := parseTargetType(opts.controllerTargetType); err != nil {
+			logger.Error("invalid controller target type", "error", err)
+			return 1
+		}
+		client, conn, err := newControllerManagementClient(opts.controllerEndpoint, opts.controllerCertFile, opts.controllerKeyFile, opts.controllerCAFile)
+		if err != nil {
+			logger.Error("unable to create controller client", "error", err)
+			return 1
+		}
+		mgmtClient = client
+		controllerConn = conn
+		defer func() {
+			if err := controllerConn.Close(); err != nil {
+				logger.Warn("failed to close controller client connection", "error", err)
+			}
+		}()
+	}
+
 	// Register LBCluster controller
 	if err := (&controller.LBClusterReconciler{
-		Client:   mgr.GetClient(),
-		Scheme:   mgr.GetScheme(),
-		Recorder: eventRecorder,
+		Client:               mgr.GetClient(),
+		Scheme:               mgr.GetScheme(),
+		Recorder:             eventRecorder,
+		Controller:           mgmtClient,
+		ControllerTargetName: opts.controllerTargetName,
 	}).SetupWithManager(mgr); err != nil {
 		logger.Error("unable to create controller", "controller", "LBCluster", "error", err)
 		return 1
 	}
 
 	// Optional import of Kubernetes CRDs into the v0.16 Controller.
-	if opts.controllerEndpoint != "" {
-		targetType, err := parseTargetType(opts.controllerTargetType)
-		if err != nil {
-			logger.Error("invalid controller target type", "error", err)
-			return 1
-		}
-		mgmtClient, conn, err := newControllerManagementClient(opts.controllerEndpoint, opts.controllerCertFile, opts.controllerKeyFile, opts.controllerCAFile)
-		if err != nil {
-			logger.Error("unable to create controller client", "error", err)
-			return 1
-		}
-		defer func() {
-			if err := conn.Close(); err != nil {
-				logger.Warn("failed to close controller client connection", "error", err)
-			}
-		}()
+	if mgmtClient != nil {
+		targetType, _ := parseTargetType(opts.controllerTargetType)
 		if err := (&controller.ControllerImportReconciler{
 			Client:       mgr.GetClient(),
 			Scheme:       mgr.GetScheme(),

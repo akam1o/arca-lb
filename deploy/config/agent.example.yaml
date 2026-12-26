@@ -8,13 +8,36 @@
 agent:
   # Agent ID. Defaults to hostname if empty. (ARCA_AGENT_ID)
   id: ""
-  # Path to bbolt database for local state persistence.
+  # Configuration source: "kubernetes" (CRD watch, default) or "controller"
+  # (stateless mTLS Controller stream; no Kubernetes API credentials or local DB).
+  # (ARCA_AGENT_SOURCE)
+  source: kubernetes
+  # Path to bbolt database for local state persistence (kubernetes source only).
   storePath: /var/lib/arca-lb/agent.db
   # Safety-net reconciliation and route verification interval. Events trigger immediate reconcile.
   reconcileInterval: 30s
   # TTL for this agent's status observations written to VirtualIP status. (ARCA_AGENT_STATUS_TTL)
   # Values above 1h are capped to 1h.
   statusTTL: 2m
+
+# Stateless Controller source (agent.source: controller).
+# No Kubernetes API credentials or local database are used in this mode.
+# controller:
+#   endpoint: controller.example.test:9443
+#   certFile: /etc/arca-lb/agent/client.crt
+#   keyFile: /etc/arca-lb/agent/client.key
+#   caFile: /etc/arca-lb/agent/ca.crt
+#   # Optional; when empty the Controller reuses the registration bound to the
+#   # mTLS certificate identity, or enrolls a new UUID.
+#   agentUUID: ""
+#   targetRef: kubernetes
+#   clusterRef: default
+#   nodeName: ""             # defaults to agent.id
+#   version: "0.18.0"
+#   capabilities: [controller-source, full-snapshot, ack-nack, stateless]
+#   heartbeatInterval: 10s
+#   reconnectMin: 1s
+#   reconnectMax: 30s
 
 kubernetes:
   # Path to kubeconfig file. Empty uses in-cluster config. (ARCA_KUBECONFIG)

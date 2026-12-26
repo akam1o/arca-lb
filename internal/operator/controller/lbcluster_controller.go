@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/akam1o/arca-lb/internal/lbcluster"
+	pb "github.com/akam1o/arca-lb/pkg/controllerapi/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -43,6 +44,8 @@ type LBClusterReconciler struct {
 	AgentLeaseFreshness     time.Duration
 	AgentStatusRequeueAfter time.Duration
 	Now                     func() time.Time
+	Controller              pb.ManagementServiceClient
+	ControllerTargetName    string
 }
 
 // +kubebuilder:rbac:groups=arca.io,resources=lbclusters,verbs=get;list;watch;update
@@ -162,7 +165,8 @@ func (r *LBClusterReconciler) buildStatus(ctx context.Context, cluster *v1alpha1
 
 	nodeReady := r.nodeReadiness(ctx, cluster)
 	registrations := r.agentRegistrations(ctx, now)
-	allUpgraded := r.allAgentPodsUpgraded(ctx, registrations, now)
+	controllerAgents := r.controllerAgentRegistrations(ctx)
+	allUpgraded := r.allAgentPodsUpgraded(ctx, registrations, controllerAgents, now)
 
 	if allUpgraded {
 		agentsCond.Status = metav1.ConditionTrue
@@ -175,12 +179,24 @@ func (r *LBClusterReconciler) buildStatus(ctx context.Context, cluster *v1alpha1
 	}
 
 	status.NodeStatuses = make([]v1alpha1.LBClusterNodeStatus, 0, len(cluster.Spec.Nodes))
+	effectiveTarget := cluster.Spec.TargetRef
+	if effectiveTarget == "" {
+		effectiveTarget = r.ControllerTargetName
+	}
 	for _, node := range cluster.Spec.Nodes {
 		reg := registrations[node]
+		var controllerReg *pb.AgentRegistration
+		for _, candidate := range controllerAgents {
+			if candidate.GetTargetRef() == effectiveTarget && candidate.GetClusterRef() == cluster.Name && candidate.GetNodeName() == node {
+				controllerReg = candidate
+				break
+			}
+		}
+		controllerReady := controllerReg != nil
 		entry := v1alpha1.LBClusterNodeStatus{
 			Node:       node,
 			Ready:      nodeReady[node],
-			AgentReady: reg.readyAt(now, r.effectiveFreshness()),
+			AgentReady: reg.readyAt(now, r.effectiveFreshness()) || controllerReady,
 		}
 		if reg.lease != nil {
 			entry.AgentVersion = reg.lease.Annotations[lbcluster.AnnotationAgentVersion]
@@ -188,6 +204,8 @@ func (r *LBClusterReconciler) buildStatus(ctx context.Context, cluster *v1alpha1
 				t := metav1.NewTime(reg.lease.Spec.RenewTime.Time)
 				entry.LastSeen = &t
 			}
+		} else if controllerReady {
+			entry.AgentVersion = controllerReg.GetVersion()
 		}
 		if entry.Ready && entry.AgentReady {
 			status.ReadyNodes++
@@ -284,7 +302,7 @@ func (r *LBClusterReconciler) agentRegistrations(ctx context.Context, _ time.Tim
 	return out
 }
 
-func (r *LBClusterReconciler) allAgentPodsUpgraded(ctx context.Context, registrations map[string]agentRegistration, now time.Time) bool {
+func (r *LBClusterReconciler) allAgentPodsUpgraded(ctx context.Context, registrations map[string]agentRegistration, controllerAgents []*pb.AgentRegistration, now time.Time) bool {
 	var pods corev1.PodList
 	if err := r.List(ctx, &pods, client.MatchingLabels{"app.kubernetes.io/name": lbcluster.AgentLeaseLabelValue}); err != nil {
 		return false
@@ -301,11 +319,50 @@ func (r *LBClusterReconciler) allAgentPodsUpgraded(ctx context.Context, registra
 		return false
 	}
 	for node := range agentNodes {
-		if !registrations[node].readyAt(now, r.effectiveFreshness()) {
+		if registrations[node].readyAt(now, r.effectiveFreshness()) {
+			continue
+		}
+		capable := false
+		for _, agent := range controllerAgents {
+			if agent.GetNodeName() == node && hasCapability(agent.GetCapabilities(), "controller-source") {
+				capable = true
+				break
+			}
+		}
+		if !capable {
 			return false
 		}
 	}
 	return true
+}
+
+func (r *LBClusterReconciler) controllerAgentRegistrations(ctx context.Context) []*pb.AgentRegistration {
+	if r.Controller == nil {
+		return nil
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	resp, err := r.Controller.ListAgentRegistrations(reqCtx, &pb.ListAgentRegistrationsRequest{})
+	if err != nil {
+		return nil
+	}
+	out := make([]*pb.AgentRegistration, 0, len(resp.GetAgents()))
+	for _, agent := range resp.GetAgents() {
+		if agent == nil || agent.GetNodeName() == "" || !hasCapability(agent.GetCapabilities(), "controller-source") {
+			continue
+		}
+		out = append(out, agent)
+	}
+	return out
+}
+
+func hasCapability(capabilities []string, want string) bool {
+	for _, capability := range capabilities {
+		if capability == want {
+			return true
+		}
+	}
+	return false
 }
 
 func (r agentRegistration) readyAt(now time.Time, freshness time.Duration) bool {

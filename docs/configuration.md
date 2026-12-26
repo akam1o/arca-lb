@@ -78,9 +78,28 @@ log:
 | Parameter | Description | Default |
 |-----------|-------------|---------|
 | `agent.id` | Unique identifier for the Agent (validated as an agent ID; falls back to the hostname when empty) | Hostname |
+| `agent.source` | Configuration source: `kubernetes` (CRD watch) or `controller` (stateless mTLS Controller stream) | `kubernetes` |
 | `agent.storePath` | Path to the bbolt database file | `/var/lib/arca-lb/agent.db` |
 | `agent.reconcileInterval` | Safety-net reconciliation and route verification interval (events trigger immediate reconciliation) | `30s` |
 | `agent.statusTTL` | TTL for this Agent's status observations written to VirtualIP status; must be positive. Values above `1h` are capped to `1h` by the status updater. Unchanged observations refresh at half the TTL and redundant status writes are skipped. | `2m` |
+
+### Controller source settings
+
+When `agent.source` is `controller`, the Agent uses no Kubernetes API credentials and no local database. It enrolls with the Controller over mTLS and receives full snapshots, sends revision-specific ACK/NACK and heartbeats, and keeps only the last good configuration in memory.
+
+| Parameter | Description | Default |
+|-----------|-------------|---------|
+| `controller.endpoint` | Controller gRPC endpoint | None (required) |
+| `controller.certFile` / `controller.keyFile` | Agent client certificate and key for mTLS | None (required) |
+| `controller.caFile` | CA bundle verifying the Controller server | None (required) |
+| `controller.agentUUID` | Optional immutable Agent UUID; empty uses identity-based idempotent enrollment | `""` |
+| `controller.targetRef` | Registered DeploymentTarget name | None (required) |
+| `controller.clusterRef` | Registered LBCluster name | None (required) |
+| `controller.nodeName` | Registered node name; defaults to `agent.id` | `agent.id` |
+| `controller.version` | Agent version sent during enrollment and hello | `0.18.0` |
+| `controller.capabilities` | Capabilities negotiated with the Controller | `[controller-source, full-snapshot, ack-nack, stateless]` |
+| `controller.heartbeatInterval` | Heartbeat interval; must be positive | `10s` |
+| `controller.reconnectMin` / `controller.reconnectMax` | Exponential reconnect backoff bounds | `1s` / `30s` |
 
 ### Kubernetes settings
 
@@ -319,6 +338,13 @@ Environment overrides are applied after reading the YAML file and before default
 |----------------------|-----------|-------|
 | `ARCA_AGENT_CONFIG` | Config file path | Read by `cmd/arcalb-agent` when `--config` is empty; `--config` takes precedence. Default `/etc/arca-lb/agent.yaml`. |
 | `ARCA_AGENT_ID` | `agent.id` | |
+| `ARCA_AGENT_SOURCE` | `agent.source` | `kubernetes` or `controller` |
+| `ARCA_CONTROLLER_ENDPOINT` | `controller.endpoint` | |
+| `ARCA_CONTROLLER_CERT_FILE` / `ARCA_CONTROLLER_KEY_FILE` / `ARCA_CONTROLLER_CA_FILE` | `controller.certFile` / `keyFile` / `caFile` | |
+| `ARCA_CONTROLLER_AGENT_UUID` | `controller.agentUUID` | |
+| `ARCA_CONTROLLER_TARGET_REF` | `controller.targetRef` | |
+| `ARCA_CONTROLLER_CLUSTER_REF` | `controller.clusterRef` | |
+| `ARCA_CONTROLLER_NODE_NAME` | `controller.nodeName` | |
 | `ARCA_AGENT_STATUS_TTL` | `agent.statusTTL` | Go duration string |
 | `ARCA_KUBECONFIG` | `kubernetes.kubeconfig` | |
 | `ARCA_NAMESPACE` | `kubernetes.namespace` | |

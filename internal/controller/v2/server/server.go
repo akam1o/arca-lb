@@ -270,6 +270,33 @@ func (s *Server) GetSnapshot(ctx context.Context, req *pb.GetSnapshotRequest) (*
 	return &pb.GetSnapshotResponse{Snapshot: snapshotDataToProto(data, "", "")}, nil
 }
 
+func (s *Server) ListAgentRegistrations(ctx context.Context, _ *pb.ListAgentRegistrationsRequest) (*pb.ListAgentRegistrationsResponse, error) {
+	if _, err := s.requireManagement(ctx); err != nil {
+		return nil, err
+	}
+	agents, err := s.store.ListAgents(ctx)
+	if err != nil {
+		return nil, mapStoreError(err)
+	}
+	resp := &pb.ListAgentRegistrationsResponse{Agents: make([]*pb.AgentRegistration, 0, len(agents))}
+	for _, agent := range agents {
+		resp.Agents = append(resp.Agents, agentToProto(agent))
+	}
+	return resp, nil
+}
+
+func stringSlicesEqual(left, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for i := range left {
+		if left[i] != right[i] {
+			return false
+		}
+	}
+	return true
+}
+
 // --- AgentService ---
 
 func (s *Server) Enroll(ctx context.Context, req *pb.EnrollAgentRequest) (*pb.EnrollAgentResponse, error) {
@@ -299,8 +326,26 @@ func (s *Server) Enroll(ctx context.Context, req *pb.EnrollAgentRequest) (*pb.En
 	}
 	agentUUID := candidate.AgentUUID
 	if agentUUID == "" {
-		agentUUID = uuid.NewString()
-		candidate.AgentUUID = agentUUID
+		agents, err := s.store.ListAgents(ctx)
+		if err != nil {
+			return nil, mapStoreError(err)
+		}
+		for i := range agents {
+			existing := &agents[i]
+			if existing.AuthIdentity != identity {
+				continue
+			}
+			if existing.TargetRef != candidate.TargetRef || existing.ClusterRef != candidate.ClusterRef || existing.NodeName != candidate.NodeName {
+				return nil, permissionDenied("mTLS identity is already registered with a different placement")
+			}
+			agentUUID = existing.AgentUUID
+			candidate.AgentUUID = agentUUID
+			break
+		}
+		if agentUUID == "" {
+			agentUUID = uuid.NewString()
+			candidate.AgentUUID = agentUUID
+		}
 	}
 	existing, err := s.store.GetAgent(ctx, agentUUID)
 	if err == nil {
@@ -378,6 +423,13 @@ func (s *Server) Stream(stream pb.AgentService_StreamServer) error {
 	}
 	if err := s.validateRegistrationPlacement(ctx, reg); err != nil {
 		return err
+	}
+	if hello.GetVersion() != "" && hello.GetVersion() != reg.Version || !stringSlicesEqual(hello.GetCapabilities(), reg.Capabilities) {
+		reg.Version = hello.GetVersion()
+		reg.Capabilities = append([]string(nil), hello.GetCapabilities()...)
+		if _, err := store.UpsertAgent(ctx, s.store, *reg); err != nil {
+			s.logger.Warn("failed to update agent capability report", "agent_uuid", reg.AgentUUID, "error", err)
+		}
 	}
 
 	// Subscribe before reading the initial snapshot so a commit racing with the

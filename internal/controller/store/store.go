@@ -261,13 +261,22 @@ func ImportSnapshot(ctx context.Context, s Store, source string, target Deployme
 		desiredClusters[cluster.Name] = cluster
 		changes.ClustersPut = append(changes.ClustersPut, cluster)
 	}
+	targetClusterNames := make(map[string]struct{})
+	for name := range desiredClusters {
+		targetClusterNames[name] = struct{}{}
+	}
 	if prune {
 		for _, existing := range existingClusters {
 			if existing.Owner != source {
 				continue
 			}
-			if _, ok := desiredClusters[existing.Name]; !ok {
-				changes.ClustersDelete = append(changes.ClustersDelete, existing.Name)
+			if existing.TargetRef == target.Name {
+				targetClusterNames[existing.Name] = struct{}{}
+			}
+			if existing.TargetRef == target.Name {
+				if _, ok := desiredClusters[existing.Name]; !ok {
+					changes.ClustersDelete = append(changes.ClustersDelete, existing.Name)
+				}
 			}
 		}
 	}
@@ -285,6 +294,9 @@ func ImportSnapshot(ctx context.Context, s Store, source string, target Deployme
 	if prune {
 		for _, existing := range existingVIPs {
 			if existing.Owner != source {
+				continue
+			}
+			if _, ok := targetClusterNames[existing.ClusterRef]; !ok {
 				continue
 			}
 			key := VIPKey{Namespace: existing.Namespace, Name: existing.Name}

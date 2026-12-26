@@ -17,11 +17,16 @@ mirrored in the Helm chart (`deploy/helm/arca-lb/templates/rbac.yaml`):
 | Operator | `arca.io/virtualips` | get, list, watch, update | Reconcile and manage finalizers |
 | Operator | `arca.io/virtualips/status` | get, update | Publish Ready and aggregate status |
 | Operator | `arca.io/virtualips/finalizers` | update | Cleanup protection |
-| Operator | `coordination.k8s.io/leases` | get, list, watch, create, update, patch, delete | Leader election |
+| Operator | `arca.io/lbclusters` | get, list, watch, update | LBCluster reconcile and finalizers |
+| Operator | `arca.io/lbclusters/status` | get, update, patch | Cluster readiness and counts |
+| Operator | `arca.io/lbclusters/finalizers` | update | Block deletion while VIPs reference the cluster |
+| Operator | `pods`, `nodes` | get, list, watch | Agent capability gate and node readiness |
+| Operator | `coordination.k8s.io/leases` | get, list, watch, create, update, patch, delete | Leader election and Agent capability Leases |
 | Operator | `events` | create, patch | Condition-change Events |
 | Agent | `arca.io/virtualips` | get, list, watch | Informer watch |
 | Agent | `arca.io/virtualips/status` | get, update | Per-agent health/status observations |
-| Agent | `coordination.k8s.io/leases` | get, create, update | Disruptive rollout serialization |
+| Agent | `arca.io/lbclusters` | get, list, watch | Cluster membership and placement filtering |
+| Agent | `coordination.k8s.io/leases` | get, create, update | Disruptive rollout serialization and capability Lease publication |
 | Agent | `events` | create, patch | Condition-change Events |
 
 `config/rbac/role_test.go` enforces that the Agent does not have `create`,

@@ -55,7 +55,9 @@ Migration path when needed:
 | Address family vs encapType (IPv4/IPv6) | Yes (CEL) | Yes | Defensive check |
 | Unique backend addresses, max backends | Yes (CEL/schema) | Yes | Defensive |
 | Health check required block and timeout < interval | Yes (CEL) | Yes | Defensive |
-| Cross-namespace VIP address uniqueness / tenant IPAM | Not possible in CEL | Would need API reads (not implemented) | Policy/tenant address pools |
+| Cross-namespace VIP address conflict across LBClusters | Not possible in CEL | Yes (`LBCluster`/`VirtualIP` live validation) | Shared `internal/lbcluster` placement policy |
+| LBCluster node overlap, namespace/VIP ranges, clusterRef immutability | Immutable `clusterRef` in CEL | Yes (live node/VIP reads) | LBClusterReconciler, Agent filter, finalizers |
+| Mixed-version multi-cluster activation | No | Rejects inactive cluster VIPs | Agent capability Lease gate |
 | Cluster capacity/rollout safety | No | No | Rollout Lease, Agent reconcile |
 | Agent/VPP state and conditions | No | No | Status updater, Operator aggregation |
 | Octavia-specific mapping (flavor, member ports) | No | No | Octavia provider driver |

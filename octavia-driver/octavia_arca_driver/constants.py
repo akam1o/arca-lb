@@ -68,6 +68,7 @@ HEALTH_MONITOR_TYPE_MAP = {
 FLAVOR_METADATA = {
     "encap_type": "Encapsulation type for return traffic (GRE4, GRE6, L3DSR, NAT4, NAT6)",
     "dscp": "DSCP marking value for L3DSR mode (1-63)",
+    "cluster_ref": "LBCluster name that owns the VirtualIP (default: driver default_cluster_ref)",
 }
 
 VALID_ENCAP_TYPES = {"GRE4", "GRE6", "L3DSR", "NAT4", "NAT6"}
@@ -95,6 +96,11 @@ driver_opts = [
         min=1,
         max=63,
         help="Default DSCP value for L3DSR mode.",
+    ),
+    cfg.StrOpt(
+        "default_cluster_ref",
+        default="default",
+        help="Default LBCluster name for VirtualIP placement.",
     ),
     cfg.IntOpt(
         "status_sync_interval",

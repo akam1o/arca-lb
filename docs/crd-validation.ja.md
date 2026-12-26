@@ -51,7 +51,9 @@
 | アドレスファミリと encapType の整合 | あり（CEL） | あり | 防御的チェック |
 | backend 重複禁止・最大数 | あり（CEL/schema） | あり | 防御的 |
 | health check 必須ブロック・timeout < interval | あり（CEL） | あり | 防御的 |
-| namespace を跨ぐ VIP アドレス重複・tenant IPAM | CEL では不可 | API 参照が必要（未実装） | ポリシー/テナント address pool |
+| LBCluster 間の namespace 横断 VIP アドレス競合 | CEL では不可 | あり（`LBCluster`/`VirtualIP` の live 検証） | 共通 `internal/lbcluster` 配置ポリシー |
+| LBCluster ノード重複・namespace/VIP 範囲・clusterRef 不変 | `clusterRef` は CEL で不変 | あり（ノード/VIP の live 参照） | LBClusterReconciler、Agent フィルタ、finalizer |
+| 旧 Agent 混在時のマルチクラスタ有効化 | なし | inactive クラスタ向け VIP を拒否 | Agent capability Lease ゲート |
 | クラスタ容量・rollout 安全性 | なし | なし | Rollout Lease、Agent reconcile |
 | Agent/VPP 状態・Conditions | なし | なし | status updater、Operator 集約 |
 | Octavia 固有マッピング（flavor、member port） | なし | なし | Octavia provider driver |

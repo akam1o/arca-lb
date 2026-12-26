@@ -17,11 +17,16 @@ Operator / Agent の ClusterRole は `config/rbac/role.yaml` と Helm chart
 | Operator | `arca.io/virtualips` | get, list, watch, update | reconcile と finalizer 管理 |
 | Operator | `arca.io/virtualips/status` | get, update | Ready と集約 status の更新 |
 | Operator | `arca.io/virtualips/finalizers` | update | 削除保護の cleanup |
-| Operator | `coordination.k8s.io/leases` | get, list, watch, create, update, patch, delete | leader election |
+| Operator | `arca.io/lbclusters` | get, list, watch, update | LBCluster reconcile と finalizer |
+| Operator | `arca.io/lbclusters/status` | get, update, patch | クラスタの Ready と集計 |
+| Operator | `arca.io/lbclusters/finalizers` | update | VIP 参照中のクラスタ削除をブロック |
+| Operator | `pods`, `nodes` | get, list, watch | Agent capability ゲートとノード Ready |
+| Operator | `coordination.k8s.io/leases` | get, list, watch, create, update, patch, delete | leader election と Agent capability Lease |
 | Operator | `events` | create, patch | Condition 変化 Event |
 | Agent | `arca.io/virtualips` | get, list, watch | informer watch |
 | Agent | `arca.io/virtualips/status` | get, update | Agent 別の health/status 観測 |
-| Agent | `coordination.k8s.io/leases` | get, create, update | 破壊的 rollout の直列化 |
+| Agent | `arca.io/lbclusters` | get, list, watch | クラスタ所属と配置フィルタ |
+| Agent | `coordination.k8s.io/leases` | get, create, update | 破壊的 rollout の直列化と capability Lease 公開 |
 | Agent | `events` | create, patch | Condition 変化 Event |
 
 `config/rbac/role_test.go` で、Agent が status に対する `create`/`patch`/`delete`、

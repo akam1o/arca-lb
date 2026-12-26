@@ -63,14 +63,15 @@ arca-lb は Kubernetes ネイティブなロードバランサー管理システ
 
 Operator は Kubernetes クラスター内に Deployment として配置されます：
 
-1. **VirtualIPReconciler**: VirtualIP CRD を監視し、`.status` フィールドを更新（observedGeneration, healthyBackends, conditions）、Finalizer を管理
-2. **CRD admission バリデーション**: VirtualIP リソースの作成/更新時にバリデーションを実行（IP フォーマット、ポート範囲、プロトコル、DSCP、バックエンド Weight、ヘルスチェック設定）。CRD スキーマで表現できない検証向けに Webhook 実装を任意で利用できます。
+1. **VirtualIPReconciler**: VirtualIP CRD を監視し、LBCluster の配置を検証して `.status` フィールドを更新（observedGeneration, healthyBackends, conditions）、Finalizer を管理。Agent ごとの status 集約を所属クラスタのノードに限定します
+2. **LBClusterReconciler**: LBCluster CRD を監視し、ノード所属・範囲を検証し、使用中クラスタの削除を finalizer で阻止、ノード/Agent の Ready を追跡し、クラスター対応 Agent Lease が揃うまで非 default クラスターの有効化をブロックします
+3. **CRD admission バリデーション**: VirtualIP と LBCluster リソースの作成/更新時にバリデーションを実行（IP フォーマット、ポート範囲、プロトコル、DSCP、バックエンド Weight、ヘルスチェック設定、配置、重複、不変の clusterRef）。CRD スキーマで表現できない検証向けに Webhook 実装を任意で利用できます。
 
 ### Agent
 
 Agent は各ロードバランサーノードに DaemonSet として配置されます：
 
-1. **Watcher**: K8s Informer で VirtualIP CRD を監視し、Add/Update/Delete イベントを発火
+1. **Watcher**: K8s Informer で VirtualIP と LBCluster CRD を監視し、Add/Update/Delete イベントを発火。ノードのクラスター所属と配置ポリシーで VIP をフィルタし、所属が外れた場合は状態を削除します
 2. **VIP 別 Reconciler**: VIP ごとに goroutine を生成し、イベント受信時に desired state との差分を計算して DataPlane + Router を同期
 3. **DataPlane (インターフェース)**: VPP 制御を抽象化。実装: `VPPDataPlane` (本番), `NoopDataPlane` (テスト)
 4. **Router (インターフェース)**: FRR/BGP 経路管理を抽象化。実装: `FRRRouter` (本番), `NoopRouter` (テスト)

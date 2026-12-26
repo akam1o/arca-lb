@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Destroy the arca-lb Proxmox E2E lab VMs (VMIDs 130-135).
+# Destroy the arca-lb Proxmox E2E lab VMs (VMIDs 130-137).
 #
 # Run ON the Proxmox VE host. Set REMOVE_BRIDGE=1 to also remove vmbr120 from
 # /etc/network/interfaces.
@@ -13,7 +13,7 @@ if ! command -v qm >/dev/null 2>&1; then
   exit 1
 fi
 
-for vmid in 135 134 133 132 131 130; do
+for vmid in 137 136 135 134 133 132 131 130; do
   if qm status "$vmid" >/dev/null 2>&1; then
     echo "==> destroying VM $vmid"
     qm stop "$vmid" --timeout 30 >/dev/null 2>&1 || true

@@ -21,7 +21,7 @@ var (
 )
 
 func addKnownTypes(scheme *runtime.Scheme) error {
-	scheme.AddKnownTypes(GroupVersion, &VirtualIP{}, &VirtualIPList{})
+	scheme.AddKnownTypes(GroupVersion, &VirtualIP{}, &VirtualIPList{}, &LBCluster{}, &LBClusterList{})
 	metav1.AddToGroupVersion(scheme, GroupVersion)
 	return nil
 }

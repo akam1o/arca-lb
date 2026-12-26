@@ -19,12 +19,15 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 CP="${CP:-192.168.1.41}"
 LB1="${LB1:-192.168.1.42}"
 LB2="${LB2:-192.168.1.43}"
+LB3="${LB3:-192.168.1.47}"
+LB4="${LB4:-192.168.1.48}"
 BE1="${BE1:-192.168.1.44}"
 BE2="${BE2:-192.168.1.45}"
 CLIENT="${CLIENT:-192.168.1.46}"
 SSH_USER="${SSH_USER:-ubuntu}"
 IMAGE_TAG="${IMAGE_TAG:-v0.8.0-lab}"
 BUILD_IMAGES="${BUILD_IMAGES:-1}"
+ENABLE_MULTI_CLUSTER="${ENABLE_MULTI_CLUSTER:-0}"
 
 SSH_OPTS=(-o BatchMode=yes -o StrictHostKeyChecking=no -o ConnectTimeout=10)
 run() {
@@ -43,8 +46,12 @@ run_root_script() {
   ssh "${SSH_OPTS[@]}" "${SSH_USER}@${host}" 'sudo bash -s' -- "$@"
 }
 
+WAIT_HOSTS=("$CP" "$LB1" "$LB2" "$BE1" "$BE2" "$CLIENT")
+if [ "$ENABLE_MULTI_CLUSTER" = "1" ]; then
+  WAIT_HOSTS+=("$LB3" "$LB4")
+fi
 echo "==> waiting for cloud-init and SSH on all lab VMs"
-for host in "$CP" "$LB1" "$LB2" "$BE1" "$BE2" "$CLIENT"; do
+for host in "${WAIT_HOSTS[@]}"; do
   for _ in $(seq 1 60); do
     if run "$host" 'true' >/dev/null 2>&1; then
       break
@@ -173,9 +180,13 @@ EOF
 }
 provision_lb "$LB1" 192.168.1.42 10.80.0.21 10.80.0.31 arcalb-lb01
 provision_lb "$LB2" 192.168.1.43 10.80.0.22 10.80.0.32 arcalb-lb02
+if [ "$ENABLE_MULTI_CLUSTER" = "1" ]; then
+  provision_lb "$LB3" 192.168.1.47 10.80.0.23 10.80.0.33 arcalb-lb03
+  provision_lb "$LB4" 192.168.1.48 10.80.0.24 10.80.0.34 arcalb-lb04
+fi
 
 echo "==> provisioning client ($CLIENT)"
-run_root_script "$CLIENT" <<'EOF'
+run_root_script "$CLIENT" "$ENABLE_MULTI_CLUSTER" <<'EOF'
 set -e
 export DEBIAN_FRONTEND=noninteractive
 if ! dpkg -s frr 2>/dev/null | grep -q '^Version: 10\.'; then
@@ -213,6 +224,14 @@ router bgp 65001
  no bgp ebgp-requires-policy
  neighbor 192.168.1.42 remote-as 65000
  neighbor 192.168.1.43 remote-as 65000
+FRR
+if [ "$1" = "1" ]; then
+  cat >>/etc/frr/frr.conf <<'FRR'
+ neighbor 192.168.1.47 remote-as 65000
+ neighbor 192.168.1.48 remote-as 65000
+FRR
+fi
+cat >>/etc/frr/frr.conf <<'FRR'
 !
 FRR
 systemctl restart frr
@@ -225,9 +244,10 @@ EOF
 provision_backend() {
   local host="$1" backend_ip="$2"
   echo "==> provisioning backend $host ($backend_ip)"
-  run_root_script "$host" "$backend_ip" <<'EOF'
+  run_root_script "$host" "$backend_ip" "$ENABLE_MULTI_CLUSTER" <<'EOF'
 set -e
 BIP=$1
+MULTI=${2:-0}
 cat >/etc/netplan/60-data.yaml <<YAML
 network:
   version: 2
@@ -252,9 +272,18 @@ SYS
 sysctl --system >/dev/null
 ip addr add 10.80.0.100/32 dev lo 2>/dev/null || true
 ip addr add 10.80.0.102/32 dev lo 2>/dev/null || true
+if [ "$MULTI" = "1" ]; then
+  ip addr add 10.82.0.100/32 dev lo 2>/dev/null || true
+  ip addr add 10.82.0.102/32 dev lo 2>/dev/null || true
+fi
 modprobe ip_gre 2>/dev/null || true
-for pair in "lb01 10.80.0.21" "lb02 10.80.0.22"; do
-  set -- $pair; name=$1; rip=$2
+TUNNEL_PAIRS="lb01 10.80.0.21 lb02 10.80.0.22"
+if [ "$MULTI" = "1" ]; then
+  TUNNEL_PAIRS="$TUNNEL_PAIRS lb03 10.80.0.23 lb04 10.80.0.24"
+fi
+set -- $TUNNEL_PAIRS
+while [ "$#" -ge 2 ]; do
+  name=$1; rip=$2; shift 2
   ip tunnel add "arca-${name}" mode gre local "$BIP" remote "$rip" ttl 64 2>/dev/null || ip tunnel change "arca-${name}" local "$BIP" remote "$rip"
   ip link set "arca-${name}" up
 done
@@ -291,6 +320,8 @@ Wants=network-online.target
 [Service]
 ExecStartPre=-/sbin/ip addr add 10.80.0.100/32 dev lo
 ExecStartPre=-/sbin/ip addr add 10.80.0.102/32 dev lo
+ExecStartPre=-/sbin/ip addr add 10.82.0.100/32 dev lo
+ExecStartPre=-/sbin/ip addr add 10.82.0.102/32 dev lo
 ExecStartPre=-/sbin/sysctl -p /etc/sysctl.d/99-arcalb-l3dsr.conf
 ExecStart=/usr/bin/python3 /opt/arcalb-lab/backend.py
 Restart=always
@@ -310,8 +341,10 @@ KUBECONFIG_FILE="$(mktemp)"
 run "$CP" 'sudo cat /etc/rancher/k3s/k3s.yaml' \
   | sed "s|https://127.0.0.1:6443|https://${CP}:6443|" >"$KUBECONFIG_FILE"
 export KUBECONFIG="$KUBECONFIG_FILE"
+EXPECTED_NODES=3
+if [ "$ENABLE_MULTI_CLUSTER" = "1" ]; then EXPECTED_NODES=5; fi
 for _ in $(seq 1 60); do
-  if [ "$(kubectl get nodes --no-headers 2>/dev/null | grep -c ' Ready ')" -ge 3 ]; then
+  if [ "$(kubectl get nodes --no-headers 2>/dev/null | grep -c ' Ready ')" -ge "$EXPECTED_NODES" ]; then
     break
   fi
   sleep 2
@@ -347,7 +380,9 @@ EOF
   TMP_IMG="$(mktemp -d)"
   ssh "${SSH_OPTS[@]}" "${SSH_USER}@${CP}" 'cat /tmp/arcalb-operator.tar.gz' >"$TMP_IMG/operator.tar.gz"
   ssh "${SSH_OPTS[@]}" "${SSH_USER}@${CP}" 'cat /tmp/arcalb-agent.tar.gz' >"$TMP_IMG/agent.tar.gz"
-  for host in "$LB1" "$LB2"; do
+  IMPORT_HOSTS=("$LB1" "$LB2")
+  if [ "$ENABLE_MULTI_CLUSTER" = "1" ]; then IMPORT_HOSTS+=("$LB3" "$LB4"); fi
+  for host in "${IMPORT_HOSTS[@]}"; do
     scp "${SSH_OPTS[@]}" "$TMP_IMG/operator.tar.gz" "$TMP_IMG/agent.tar.gz" "${SSH_USER}@${host}:/tmp/"
     run_root_script "$host" <<'EOF'
 set -e

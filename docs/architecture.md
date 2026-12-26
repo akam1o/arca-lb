@@ -63,14 +63,15 @@ arca-lb is a Kubernetes-native load balancer management system. Users define VIP
 
 The Operator runs as a Deployment in the Kubernetes cluster:
 
-1. **VirtualIPReconciler**: Watches VirtualIP CRDs, updates `.status` fields (observedGeneration, healthyBackends, conditions), manages Finalizers
-2. **CRD admission validation**: Validates VirtualIP resources at creation/update time (IP format, port range, protocol, DSCP, backend weights, health check config). The webhook implementation is optional for checks that cannot be expressed in the CRD schema.
+1. **VirtualIPReconciler**: Watches VirtualIP CRDs, validates LBCluster placement, updates `.status` fields (observedGeneration, healthyBackends, conditions), manages Finalizers, and scopes per-agent status aggregation to the owning cluster's member nodes
+2. **LBClusterReconciler**: Watches LBCluster CRDs, validates node membership/ranges, blocks deletion of in-use clusters, tracks node/Agent readiness, and gates non-default cluster activation on cluster-capable Agent Leases
+3. **CRD admission validation**: Validates VirtualIP and LBCluster resources at creation/update time (IP format, port range, protocol, DSCP, backend weights, health check config, placement, overlap, immutable clusterRef). The webhook implementation is optional for checks that cannot be expressed in the CRD schema.
 
 ### Agent
 
 The Agent runs as a DaemonSet on each load balancer node:
 
-1. **Watcher**: Uses K8s Informers to watch VirtualIP CRDs and emit Add/Update/Delete events
+1. **Watcher**: Uses K8s Informers to watch VirtualIP and LBCluster CRDs and emit Add/Update/Delete events; filters VIPs by the node's cluster membership and placement policy and cleans up state when ownership changes
 2. **Per-VIP Reconciler**: Spawns one goroutine per VIP; on each event, computes the desired state diff and syncs DataPlane + Router
 3. **DataPlane (interface)**: Abstracts VPP control. Implementations: `VPPDataPlane` (production), `NoopDataPlane` (testing)
 4. **Router (interface)**: Abstracts FRR/BGP route management. Implementations: `FRRRouter` (production), `NoopRouter` (testing)

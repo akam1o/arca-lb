@@ -50,6 +50,8 @@ instructions are in [`test/e2e/proxmox/`](../test/e2e/proxmox/).
 | 133 | `arcalb-backend01` | `192.168.1.44` | `10.80.0.11` | HTTP backend, VIPs on `lo`, GRE tunnels to LB nodes |
 | 134 | `arcalb-backend02` | `192.168.1.45` | `10.80.0.12` | HTTP backend, VIPs on `lo`, GRE tunnels to LB nodes |
 | 135 | `arcalb-client` | `192.168.1.46` | `10.80.0.10` | curl client, FRR BGP peer, ECMP route |
+| 136 | `arcalb-lb03` (optional) | `192.168.1.47` | VPP `10.80.0.23`, Linux health `10.80.0.33` | v0.15 multi-cluster node (`ENABLE_MULTI_CLUSTER=1`) |
+| 137 | `arcalb-lb04` (optional) | `192.168.1.48` | VPP `10.80.0.24`, Linux health `10.80.0.34` | v0.15 multi-cluster node (`ENABLE_MULTI_CLUSTER=1`) |
 
 All VMs are cloned from the Ubuntu 24.04 cloud-init template (VMID `9004`) on
 storage `zfs01`. The data-plane NIC (`ens19`) is attached to the isolated bridge
@@ -78,6 +80,17 @@ Run on the Proxmox host:
 ```bash
 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/create-lab.sh
 ```
+
+For the v0.15.0 two-cluster (2 nodes × 2 clusters) lab, set
+`ENABLE_MULTI_CLUSTER=1` when creating and provisioning the lab:
+
+```bash
+ENABLE_MULTI_CLUSTER=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/create-lab.sh
+ENABLE_MULTI_CLUSTER=1 ./test/e2e/proxmox/provision.sh
+```
+
+This adds `lb03`/`lb04`, backend GRE tunnels and loopbacks for `10.82.0.0/24`,
+and client BGP peers to `192.168.1.47`/`.48`.
 
 `create-lab.sh` is idempotent: it creates `vmbr120` if needed and clones VMIDs
 130–135 only when they do not already exist.
@@ -177,6 +190,20 @@ DURATION_SECONDS=600 ./test/e2e/proxmox/endurance-tests.sh
 See [Performance and Scalability Verification](./performance.md) for
 procedures, measurements, bottlenecks, and verified ranges.
 
+For v0.15.0 multi-cluster placement, isolation and failure recovery (requires
+`ENABLE_MULTI_CLUSTER=1`):
+
+```bash
+./test/e2e/proxmox/multi-cluster-tests.sh
+```
+
+It creates `default` (lb01/lb02) and `internal` (lb03/lb04) `LBCluster`
+resources and verifies concurrent VIP create/update/delete, zero foreign
+VPP/BGP state, placement rejection, immutable `clusterRef`, migration
+withdrawal/cleanup, deletion protection, and default traffic/status continuity
+during total internal-cluster failure and recovery. See
+[Multiple LB Clusters](./multi-cluster.md).
+
 For v0.12.0 HA Operator failover (leader Lease handoff, VIP traffic continuity,
 and status reconciliation) and Helm chart validation:
 
@@ -223,6 +250,12 @@ and [Security Hardening](./security.md) for the hardened Agent verification.
   advertised via FRR/BGP.
 - `failure-tests.sh` passed all thirteen failure/recovery and data-plane partition scenarios; see
   [High Availability and Recovery Verification](./ha-recovery.md).
+- v0.15.0 `multi-cluster-tests.sh` passed with two clusters of two nodes each
+  (`default`: lb01/lb02, `internal`: lb03/lb04): concurrent CRUD isolation,
+  zero foreign VPP/BGP state, placement rejection, immutable `clusterRef`,
+  migration cleanup, in-use cluster deletion protection, and default cluster
+  continuity during total internal failure/recovery. See
+  [Multiple LB Clusters](./multi-cluster.md).
 
 ### Destroy the lab
 
@@ -249,6 +282,7 @@ REMOVE_BRIDGE=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.s
 | `test/e2e/proxmox/perf-server/` | Lightweight Go HTTP server for deterministic payload tests |
 | `test/e2e/proxmox/ha-operator-tests.sh` | HA Operator leader failover and status recovery test |
 | `test/e2e/proxmox/restart-recovery-tests.sh` | v0.14.0 stale route/VPP cleanup timing on Agent restart |
+| `test/e2e/proxmox/multi-cluster-tests.sh` | v0.15.0 multi-LB-cluster placement, isolation, migration and failure recovery |
 | `test/helm/chart-test.sh` | Helm chart lint/render/HA/security validation |
 | `test/e2e/proxmox/conn_probe.py` | Keep-alive connection probe used by failure tests |
 | `test/e2e/proxmox/destroy-lab.sh` | Destroy lab VMs |

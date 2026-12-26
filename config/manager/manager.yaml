@@ -48,6 +48,11 @@ spec:
             - --enable-webhooks=false
             - --agent-status-ttl=2m
             - --agent-status-prune-interval=1m
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
           ports:
             - name: metrics
               containerPort: 8080

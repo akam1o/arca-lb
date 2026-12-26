@@ -88,6 +88,9 @@ default_encap_type = L3DSR
 # DSCP ベース L3DSR モードのデフォルト DSCP 値 (1-63)。
 default_dscp = 10
 
+# VirtualIP 配置先のデフォルト LBCluster 名（flavor の cluster_ref が優先）。
+default_cluster_ref = default
+
 # VirtualIP ステータスを Octavia に同期する間隔（秒）。
 status_sync_interval = 10
 ```
@@ -266,6 +269,9 @@ openstack loadbalancer create \
 |------|------|-----------|------|
 | `encap_type` | GRE4, GRE6, L3DSR, NAT4, NAT6 | L3DSR | 戻りトラフィックのカプセル化タイプ |
 | `dscp` | 1-63 | 10 | DSCP ベース L3DSR 用の DSCP マーキング値 |
+| `cluster_ref` | 既存の `LBCluster` 名 | `driver_arca.default_cluster_ref`（`default`） | 作成する VirtualIP を所有する LBCluster |
+
+Octavia が作成する `VirtualIP` には `spec.clusterRef` が入ります。フィールドのない既存 VIP は `default` のままです。このフィールドは不変で、既存リスナーの `cluster_ref` 変更は拒否されます。移行は移行元リスナー/VIP を削除し、VPP/FRR のクリーンアップを確認してから移行先クラスタで再作成します。[複数 LB クラスタの一元管理](./multi-cluster.ja.md) を参照してください。
 
 ## 制限事項
 

@@ -50,11 +50,11 @@ P0 は最優先の作業とリリースの必須条件、P1 は本番運用に�
 
 例：同じ Operator で外部向け `public` と内部向け `internal` を管理し、VIP ごとに配置先を指定します。まず同一 Kubernetes 内で検証し、各ノードと各 VIP の所属先は 1 つの LB クラスタに限定します。
 
-- [ ] v0.13.0 と並行して API を設計する。案は `LBCluster` CRD で対象ノードと許可する namespace・VIP 範囲を定義し、`VirtualIP.spec.clusterRef` で参照する。未登録の参照、権限外の配置、ノードの重複所属、VIP アドレスの競合を拒否する。
-- [ ] 既存の参照なし VIP は従来のノード群を表す `default` に限定する。全 Agent の更新完了まで複数クラスタを有効化できないようにし、旧 Agent への誤配信を防ぐ。
-- [ ] Agent の VPP 設定・FRR 広報・ヘルスチェックと Operator の Status 集約を所属先に限定する。クラスタ別に Ready ノード数、VIP 数、障害を確認できるようにし、Octavia からの配置先指定と既定動作を定める。
-- [ ] 使用中のクラスタ削除と VIP の直接の所属変更を拒否する。移行時は旧経路の撤回と VPP 設定の削除を確認してから新しい配置先で広報する手順を検証する。
-- [ ] **完了条件：** 2 クラスタ × 2 台で VIP を同時に作成・更新・削除し、対象外ノードの VPP 設定・BGP 広報が 0 件であることを確認する。片方の全ノード停止・復旧中も他方の通信、経路、Status が正常であることを E2E で確認する。
+- [x] v0.13.0 と並行して API を設計する。案は `LBCluster` CRD で対象ノードと許可する namespace・VIP 範囲を定義し、`VirtualIP.spec.clusterRef` で参照する。未登録の参照、権限外の配置、ノードの重複所属、VIP アドレスの競合を拒否する。クラスタスコープの `LBCluster` CRD、不変の `VirtualIP.spec.clusterRef`、共通配置ポリシー、任意の admission webhook、Operator の `Ready=False` 理由（`UnknownCluster`、`NamespaceNotAllowed`、`AddressOutOfRange`、`NodeOverlap`、`AddressConflict`、`ClusterInactive`）を追加。[複数 LB クラスタの一元管理](docs/multi-cluster.ja.md) を参照。
+- [x] 既存の参照なし VIP は従来のノード群を表す `default` に限定する。全 Agent の更新完了まで複数クラスタを有効化できないようにし、旧 Agent への誤配信を防ぐ。暗黙の `default` が未所属ノードを旧 VIP 用に所有し、v0.15 Agent は `arcalb-agent-<node>` capability Lease を公開。非 default クラスタは全 Agent Pod の新しい Lease が揃うまで `Active=False`（`AgentsNotUpgraded`）。
+- [x] Agent の VPP 設定・FRR 広報・ヘルスチェックと Operator の Status 集約を所属先に限定する。クラスタ別に Ready ノード数、VIP 数、障害を確認できるようにし、Octavia からの配置先指定と既定動作を定める。Agent は `LBCluster` を監視して VIP をフィルタし、他クラスタの保持状態を撤回・削除。Operator は `agentStatuses` をクラスタノードに限定し、`LBCluster.status` に Ready ノード数、VIP/障害数、ノード状態を表示。Octavia は `default_cluster_ref`（既定 `default`）と flavor メタデータ `cluster_ref` を追加。
+- [x] 使用中のクラスタ削除と VIP の直接の所属変更を拒否する。移行時は旧経路の撤回と VPP 設定の削除を確認してから新しい配置先で広報する手順を検証する。`clusterRef` は CRD CEL と webhook で不変。使用中 `LBCluster` の削除は webhook で拒否し finalizer でブロック（VIP は通信継続）。`multi-cluster-tests.sh` で移行元の VPP/FRR 撤回後に移行先で広報することを確認。
+- [x] **完了条件：** 2 クラスタ × 2 台で VIP を同時に作成・更新・削除し、対象外ノードの VPP 設定・BGP 広報が 0 件であることを確認する。片方の全ノード停止・復旧中も他方の通信、経路、Status が正常であることを E2E で確認する。Proxmox ラボで `default`（lb01/lb02）と `internal`（lb03/lb04）を使用。各クラスタ 10 VIP の同時作成・更新・削除で対象外 VPP/FRR 状態 0 件、両クラスタの通信・経路正常、不正配置拒否、internal 両ノード停止中および復旧後も default の通信・経路・Status 正常を確認。
 
 ## v0.16.0：ベアメタル・VM への展開
 

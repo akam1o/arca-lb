@@ -55,6 +55,7 @@ class TestIdempotencyAndRecovery(unittest.TestCase):
         mock_conf.driver_arca.namespace = "arca-lb-system"
         mock_conf.driver_arca.default_encap_type = "L3DSR"
         mock_conf.driver_arca.default_dscp = 10
+        mock_conf.driver_arca.default_cluster_ref = "default"
         mock_conf.driver_arca.status_sync_interval = 10
         self.mock_k8s = mock_client_cls.return_value
         self.mock_k8s._resource_name.side_effect = (

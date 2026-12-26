@@ -549,12 +549,33 @@ func upsertAgentStatus(statuses []v1alpha1.AgentStatus, next v1alpha1.AgentStatu
 // RefreshAggregateStatus prunes old per-agent observations and rebuilds the
 // aggregate status fields for the requested generation.
 func RefreshAggregateStatus(vip *v1alpha1.VirtualIP, generation int64, now time.Time, ttl time.Duration) {
+	RefreshAggregateStatusForNodes(vip, generation, now, ttl, nil)
+}
+
+// RefreshAggregateStatusForNodes is RefreshAggregateStatus restricted to the
+// supplied set of Agent IDs (normally the member nodes of the VIP's LBCluster).
+// A nil set keeps observations from every Agent for backwards compatibility.
+func RefreshAggregateStatusForNodes(vip *v1alpha1.VirtualIP, generation int64, now time.Time, ttl time.Duration, allowedNodes map[string]struct{}) {
 	if vip == nil {
 		return
 	}
-	freshStatuses, expiredStatuses := splitAgentStatuses(vip.Status.AgentStatuses, generation, now, ttl)
+	statuses := filterAgentStatuses(vip.Status.AgentStatuses, allowedNodes)
+	freshStatuses, expiredStatuses := splitAgentStatuses(statuses, generation, now, ttl)
 	vip.Status.AgentStatuses = SanitizeAgentStatuses(append(append([]v1alpha1.AgentStatus{}, freshStatuses...), expiredStatuses...))
 	applyAggregateStatus(vip, generation, freshStatuses, expiredStatuses)
+}
+
+func filterAgentStatuses(statuses []v1alpha1.AgentStatus, allowedNodes map[string]struct{}) []v1alpha1.AgentStatus {
+	if allowedNodes == nil {
+		return statuses
+	}
+	out := make([]v1alpha1.AgentStatus, 0, len(statuses))
+	for _, status := range statuses {
+		if _, ok := allowedNodes[status.AgentID]; ok {
+			out = append(out, status)
+		}
+	}
+	return out
 }
 
 func splitAgentStatuses(statuses []v1alpha1.AgentStatus, generation int64, now time.Time, ttl time.Duration) ([]v1alpha1.AgentStatus, []v1alpha1.AgentStatus) {

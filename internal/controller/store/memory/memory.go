@@ -1,0 +1,276 @@
+// Package memory provides an in-memory Store implementation for tests.
+package memory
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"sort"
+	"sync"
+
+	"github.com/akam1o/arca-lb/internal/controller/store"
+)
+
+// Store is a thread-safe in-memory storage backend.
+type Store struct {
+	mu       sync.RWMutex
+	revision int64
+	targets  map[string]store.DeploymentTarget
+	clusters map[string]store.LBCluster
+	vips     map[store.VIPKey]store.VirtualIP
+	agents   map[string]store.AgentRegistration
+	reports  map[string]store.AgentReport
+	watchers map[chan store.ChangeEvent]struct{}
+}
+
+// New creates an empty in-memory store.
+func New() *Store {
+	return &Store{
+		targets:  make(map[string]store.DeploymentTarget),
+		clusters: make(map[string]store.LBCluster),
+		vips:     make(map[store.VIPKey]store.VirtualIP),
+		agents:   make(map[string]store.AgentRegistration),
+		reports:  make(map[string]store.AgentReport),
+		watchers: make(map[chan store.ChangeEvent]struct{}),
+	}
+}
+
+func (s *Store) Close() error { return nil }
+
+func (s *Store) GetRevision(_ context.Context) (int64, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.revision, nil
+}
+
+func (s *Store) GetTarget(_ context.Context, name string) (*store.DeploymentTarget, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	target, ok := s.targets[name]
+	if !ok {
+		return nil, store.ErrNotFound
+	}
+	copy := target
+	return &copy, nil
+}
+
+func (s *Store) ListTargets(_ context.Context) ([]store.DeploymentTarget, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]store.DeploymentTarget, 0, len(s.targets))
+	for _, target := range s.targets {
+		out = append(out, target)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+func (s *Store) GetCluster(_ context.Context, name string) (*store.LBCluster, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	cluster, ok := s.clusters[name]
+	if !ok {
+		return nil, store.ErrNotFound
+	}
+	copy := store.CloneLBCluster(cluster)
+	return &copy, nil
+}
+
+func (s *Store) ListClusters(_ context.Context) ([]store.LBCluster, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]store.LBCluster, 0, len(s.clusters))
+	for _, cluster := range s.clusters {
+		out = append(out, store.CloneLBCluster(cluster))
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+func (s *Store) GetVIP(_ context.Context, namespace, name string) (*store.VirtualIP, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	vip, ok := s.vips[store.VIPKey{Namespace: namespace, Name: name}]
+	if !ok {
+		return nil, store.ErrNotFound
+	}
+	copy := store.CloneVirtualIP(vip)
+	return &copy, nil
+}
+
+func (s *Store) ListVIPs(_ context.Context) ([]store.VirtualIP, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]store.VirtualIP, 0, len(s.vips))
+	for _, vip := range s.vips {
+		out = append(out, store.CloneVirtualIP(vip))
+	}
+	sortVIPs(out)
+	return out, nil
+}
+
+func (s *Store) GetAgent(_ context.Context, agentUUID string) (*store.AgentRegistration, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	agent, ok := s.agents[agentUUID]
+	if !ok {
+		return nil, store.ErrNotFound
+	}
+	copy := store.CloneAgent(agent)
+	return &copy, nil
+}
+
+func (s *Store) ListAgents(_ context.Context) ([]store.AgentRegistration, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]store.AgentRegistration, 0, len(s.agents))
+	for _, agent := range s.agents {
+		out = append(out, store.CloneAgent(agent))
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].AgentUUID < out[j].AgentUUID })
+	return out, nil
+}
+
+func (s *Store) GetAgentReport(_ context.Context, agentUUID string) (*store.AgentReport, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	report, ok := s.reports[agentUUID]
+	if !ok {
+		return nil, store.ErrNotFound
+	}
+	copy := report
+	return &copy, nil
+}
+
+func (s *Store) Commit(ctx context.Context, changes store.ChangeSet) (store.CommitResult, error) {
+	if err := ctx.Err(); err != nil {
+		return store.CommitResult{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	changed := false
+	configChanged := false
+	for _, target := range changes.TargetsPut {
+		if target.Name == "" {
+			return store.CommitResult{}, fmt.Errorf("%w: target name is required", store.ErrInvalidInput)
+		}
+		existing, ok := s.targets[target.Name]
+		if !ok || !reflect.DeepEqual(existing, target) {
+			s.targets[target.Name] = target
+			changed = true
+			configChanged = true
+		}
+	}
+	for _, name := range changes.TargetsDelete {
+		if _, ok := s.targets[name]; ok {
+			delete(s.targets, name)
+			changed = true
+			configChanged = true
+		}
+	}
+	for _, cluster := range changes.ClustersPut {
+		if cluster.Name == "" {
+			return store.CommitResult{}, fmt.Errorf("%w: cluster name is required", store.ErrInvalidInput)
+		}
+		existing, ok := s.clusters[cluster.Name]
+		if !ok || !reflect.DeepEqual(existing, cluster) {
+			s.clusters[cluster.Name] = store.CloneLBCluster(cluster)
+			changed = true
+			configChanged = true
+		}
+	}
+	for _, name := range changes.ClustersDelete {
+		if _, ok := s.clusters[name]; ok {
+			delete(s.clusters, name)
+			changed = true
+			configChanged = true
+		}
+	}
+	for _, vip := range changes.VIPsPut {
+		if vip.Namespace == "" || vip.Name == "" {
+			return store.CommitResult{}, fmt.Errorf("%w: VIP namespace and name are required", store.ErrInvalidInput)
+		}
+		key := store.VIPKey{Namespace: vip.Namespace, Name: vip.Name}
+		existing, ok := s.vips[key]
+		if !ok || !jsonEqual(existing, vip) {
+			s.vips[key] = store.CloneVirtualIP(vip)
+			changed = true
+			configChanged = true
+		}
+	}
+	for _, key := range changes.VIPsDelete {
+		if _, ok := s.vips[key]; ok {
+			delete(s.vips, key)
+			changed = true
+			configChanged = true
+		}
+	}
+	for _, agent := range changes.AgentsPut {
+		if agent.AgentUUID == "" || agent.AuthIdentity == "" {
+			return store.CommitResult{}, fmt.Errorf("%w: agent UUID and auth identity are required", store.ErrInvalidInput)
+		}
+		existing, ok := s.agents[agent.AgentUUID]
+		if !ok || !reflect.DeepEqual(existing, agent) {
+			s.agents[agent.AgentUUID] = store.CloneAgent(agent)
+			changed = true
+		}
+	}
+	for _, agentUUID := range changes.AgentsDelete {
+		if _, ok := s.agents[agentUUID]; ok {
+			delete(s.agents, agentUUID)
+			changed = true
+		}
+	}
+	for _, report := range changes.ReportsPut {
+		if report.AgentUUID == "" {
+			return store.CommitResult{}, fmt.Errorf("%w: agent UUID is required", store.ErrInvalidInput)
+		}
+		existing, ok := s.reports[report.AgentUUID]
+		if !ok || !reflect.DeepEqual(existing, report) {
+			s.reports[report.AgentUUID] = report
+			changed = true
+		}
+	}
+	if configChanged {
+		s.revision++
+		for ch := range s.watchers {
+			select {
+			case ch <- store.ChangeEvent{Revision: s.revision}:
+			default:
+			}
+		}
+	}
+	return store.CommitResult{Revision: s.revision, Changed: changed}, nil
+}
+
+func (s *Store) Watch(ctx context.Context) (<-chan store.ChangeEvent, error) {
+	ch := make(chan store.ChangeEvent, 1)
+	s.mu.Lock()
+	s.watchers[ch] = struct{}{}
+	s.mu.Unlock()
+	go func() {
+		<-ctx.Done()
+		s.mu.Lock()
+		delete(s.watchers, ch)
+		close(ch)
+		s.mu.Unlock()
+	}()
+	return ch, nil
+}
+
+func jsonEqual(a, b any) bool {
+	left, errA := json.Marshal(a)
+	right, errB := json.Marshal(b)
+	return errA == nil && errB == nil && string(left) == string(right)
+}
+
+func sortVIPs(vips []store.VirtualIP) {
+	sort.Slice(vips, func(i, j int) bool {
+		if vips[i].Namespace != vips[j].Namespace {
+			return vips[i].Namespace < vips[j].Namespace
+		}
+		return vips[i].Name < vips[j].Name
+	})
+}

@@ -185,6 +185,11 @@ The Operator is configured via command-line flags:
 | `--leader-elect` | Enable leader election | `false` |
 | `--agent-status-ttl` | Fallback maximum age for per-agent VirtualIP status observations without `ttlSeconds`; `0` uses the default (`2m`). Applied TTL is capped to `1h` by status aggregation. | `0` (uses `2m`) |
 | `--agent-status-prune-interval` | How often to recheck VirtualIPs with current per-agent status; `0` uses half of `--agent-status-ttl` (or the TTL itself when `<= 2s`) | `0` |
+| `--controller-endpoint` | Optional v0.16 Controller gRPC endpoint for CRD import; empty disables import | `""` |
+| `--controller-cert-file` / `--controller-key-file` / `--controller-ca-file` | Client certificate, key and CA for Controller management mTLS | `""` |
+| `--controller-target-name` | DeploymentTarget mapped for `LBCluster` objects without `spec.targetRef` | `kubernetes` |
+| `--controller-target-type` | Imported target type (`kubernetes`, `baremetal`, `vm`) | `kubernetes` |
+| `--controller-target-region` | Region recorded on the imported target | `""` |
 
 The Operator also accepts controller-runtime zap logging flags (`--zap-devel`, `--zap-encoder`, `--zap-log-level`, `--zap-stacktrace-level`, `--zap-time-encoding`). The `config/manager/manager.yaml` manifest sets `--agent-status-ttl=2m` and `--agent-status-prune-interval=1m`.
 
@@ -361,4 +366,5 @@ path and are not used by the v2 Agent binary.
 ## Next Steps
 
 - See the [API Reference](./api.md) for the VirtualIP CRD schema
+- See [Controller, Storage Interface and Dedicated etcd](./controller-v2.md) for the v0.16 Controller configuration and mTLS setup
 - See [Troubleshooting](./troubleshooting.md) for help resolving issues

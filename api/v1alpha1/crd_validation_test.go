@@ -343,9 +343,15 @@ func TestLBClusterCRDDefinesMembershipAndPlacementPolicy(t *testing.T) {
 	if got := nodes["minItems"]; got != 1 {
 		t.Fatalf("LBCluster spec.nodes minItems = %v, want 1", got)
 	}
-	for _, field := range []string{"allowedNamespaces", "vipRanges"} {
+	for _, field := range []string{"targetRef", "allowedNamespaces", "vipRanges"} {
 		_ = nestedMap(t, spec, "properties", field)
 	}
+	targetRef := nestedMap(t, spec, "properties", "targetRef")
+	if got := targetRef["pattern"]; got != "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" {
+		t.Fatalf("LBCluster spec.targetRef pattern = %v", got)
+	}
+	assertHasValidation(t, nestedSlice(t, targetRef, "x-kubernetes-validations"),
+		"spec.targetRef is immutable", "self == oldSelf")
 	status := nestedMap(t, schema, "properties", "status")
 	for _, field := range []string{"active", "readyNodes", "totalNodes", "vipCount", "failedVIPCount", "nodeStatuses", "conditions"} {
 		_ = nestedMap(t, status, "properties", field)

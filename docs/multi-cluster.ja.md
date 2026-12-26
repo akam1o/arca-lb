@@ -53,6 +53,7 @@ spec:
 
 | フィールド | 説明 |
 | --- | --- |
+| `targetRef` | 任意の不変 DeploymentTarget 名。省略時は Operator の設定済み Kubernetes target に割り当てます。 |
 | `nodes` | 必須。Kubernetes ノード名の重複しない非空リスト。他の `LBCluster` と重複できません。 |
 | `allowedNamespaces` | 任意。許可する namespace のリスト。空の場合はすべての namespace を許可します。 |
 | `vipRanges` | 任意。IPv4/IPv6 の CIDR プレフィックスリスト。空の場合はすべてのアドレスを許可します。 |

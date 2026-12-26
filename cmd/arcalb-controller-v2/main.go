@@ -1,0 +1,110 @@
+// Command arcalb-controller-v2 runs the v0.16 arca-lb Controller with the
+// dedicated etcd storage backend and mTLS gRPC Agent/Management services.
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/akam1o/arca-lb/internal/controller/store/etcd"
+	"github.com/akam1o/arca-lb/internal/controller/v2/config"
+	"github.com/akam1o/arca-lb/internal/controller/v2/server"
+)
+
+func main() {
+	os.Exit(run())
+}
+
+func run() int {
+	var configPath string
+	flag.StringVar(&configPath, "config", "deploy/config/controller-v2.yaml", "Path to Controller configuration file")
+	flag.Parse()
+
+	cfg, err := config.LoadConfig(configPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "failed to load config: %v\n", err)
+		return 1
+	}
+	logger := newLogger(cfg.Log)
+	slog.SetDefault(logger)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	st, err := etcd.New(ctx, etcd.Config{
+		Endpoints:      cfg.Storage.Etcd.Endpoints,
+		KeyPrefix:      cfg.Storage.Etcd.KeyPrefix,
+		DialTimeout:    cfg.Storage.Etcd.DialTimeout,
+		RequestTimeout: cfg.Storage.Etcd.RequestTimeout,
+		TLS:            cfg.Storage.Etcd.TLS,
+		CertFile:       cfg.Storage.Etcd.CertFile,
+		KeyFile:        cfg.Storage.Etcd.KeyFile,
+		CAFile:         cfg.Storage.Etcd.CAFile,
+	})
+	if err != nil {
+		logger.Error("failed to initialize etcd storage", "error", err)
+		return 1
+	}
+	defer func() {
+		if err := st.Close(); err != nil {
+			logger.Error("failed to close etcd storage", "error", err)
+		}
+	}()
+
+	srv, err := server.New(cfg, st, logger)
+	if err != nil {
+		logger.Error("failed to create Controller server", "error", err)
+		return 1
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		logger.Info("starting arca-lb controller", "listen", cfg.GRPC.ListenAddress)
+		errCh <- srv.Start()
+	}()
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
+	exitCode := 0
+	select {
+	case sig := <-sigCh:
+		logger.Info("received signal, shutting down", "signal", sig)
+	case err := <-errCh:
+		if err != nil {
+			logger.Error("Controller server stopped with error", "error", err)
+			exitCode = 1
+		}
+	}
+
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer shutdownCancel()
+	if err := srv.Stop(shutdownCtx); err != nil {
+		logger.Warn("failed to stop gRPC server gracefully", "error", err)
+	}
+	return exitCode
+}
+
+func newLogger(cfg config.LogConfig) *slog.Logger {
+	var level slog.Level
+	switch cfg.Level {
+	case "debug":
+		level = slog.LevelDebug
+	case "warn":
+		level = slog.LevelWarn
+	case "error":
+		level = slog.LevelError
+	default:
+		level = slog.LevelInfo
+	}
+	opts := &slog.HandlerOptions{Level: level}
+	if cfg.Format == "text" {
+		return slog.New(slog.NewTextHandler(os.Stdout, opts))
+	}
+	return slog.New(slog.NewJSONHandler(os.Stdout, opts))
+}

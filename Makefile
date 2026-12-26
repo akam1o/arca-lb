@@ -6,6 +6,7 @@ BIN_DIR := bin
 AGENT_BIN := $(BIN_DIR)/arcalb-agent
 CONTROLLER_BIN := $(BIN_DIR)/arcalb-controller
 OPERATOR_BIN := $(BIN_DIR)/arcalb-operator
+CONTROLLER_V2_BIN := $(BIN_DIR)/arcalb-controller-v2
 
 GOCACHE_DIR := $(CURDIR)/.gocache
 GOMODCACHE_DIR := $(CURDIR)/.gomodcache
@@ -17,7 +18,7 @@ CONTROLLER_GEN_VERSION ?= v0.16.5
 
 PROTO_SRC := api/proto
 PROTO_OUT := pkg/grpc
-PROTO_PATH := $(PATH):$(shell go env GOPATH)/bin
+PROTO_PATH := $(PATH):$(shell go env GOPATH)/bin:$(TOOLS_BIN_DIR)
 
 DOCKER_OPERATOR_FILE ?= deploy/docker/Dockerfile.operator
 DOCKER_AGENT_FILE ?= deploy/docker/Dockerfile.agent
@@ -45,6 +46,7 @@ build: goenv ## Build operator, agent, and controller binaries
 	$(GO_ENV) go build -o $(OPERATOR_BIN) ./cmd/operator
 	$(GO_ENV) go build -o $(AGENT_BIN) ./cmd/arcalb-agent
 	$(GO_ENV) go build -o $(CONTROLLER_BIN) ./cmd/arcalb-controller
+	$(GO_ENV) go build -o $(CONTROLLER_V2_BIN) ./cmd/arcalb-controller-v2
 
 .PHONY: test
 test: goenv ## Run unit tests with race detector and coverage
@@ -63,13 +65,18 @@ proto: ## Generate gRPC code from protobuf
 	PATH="$(PROTO_PATH)" protoc -I $(PROTO_SRC) \
 		--go_out=$(PROTO_OUT) --go_opt=paths=source_relative \
 		--go-grpc_out=$(PROTO_OUT) --go-grpc_opt=paths=source_relative \
-		$(PROTO_SRC)/*.proto
+		$(PROTO_SRC)/config.proto $(PROTO_SRC)/sync.proto
+	@mkdir -p pkg/controllerapi/v1
+	PATH="$(PROTO_PATH)" protoc -I $(PROTO_SRC) \
+		--go_out=. --go_opt=module=github.com/akam1o/arca-lb \
+		--go-grpc_out=. --go-grpc_opt=module=github.com/akam1o/arca-lb \
+		$(PROTO_SRC)/controller/v1/controller.proto
 	@# Normalize tool version headers to avoid CI diffs across protoc/plugin versions.
-	@perl -pi -e 's|^// - protoc-gen-go v.*$$|// - protoc-gen-go (version omitted)|' $(PROTO_OUT)/*.pb.go
-	@perl -pi -e 's|^// - protoc-gen-go-grpc v.*$$|// - protoc-gen-go-grpc (version omitted)|' $(PROTO_OUT)/*_grpc.pb.go
-	@perl -pi -e 's|^// - protoc[[:space:]]+v.*$$|// - protoc             (version omitted)|' $(PROTO_OUT)/*.pb.go
-	@perl -pi -e 's|^//[[:space:]]+protoc-gen-go[[:space:]]+v.*$$|//\tprotoc-gen-go (version omitted)|' $(PROTO_OUT)/*.pb.go
-	@perl -pi -e 's|^//[[:space:]]+protoc[[:space:]]+v.*$$|//\tprotoc        (version omitted)|' $(PROTO_OUT)/*.pb.go
+	@perl -pi -e 's|^// - protoc-gen-go v.*$$|// - protoc-gen-go (version omitted)|' $(PROTO_OUT)/*.pb.go pkg/controllerapi/v1/*.pb.go
+	@perl -pi -e 's|^// - protoc-gen-go-grpc v.*$$|// - protoc-gen-go-grpc (version omitted)|' $(PROTO_OUT)/*_grpc.pb.go pkg/controllerapi/v1/*_grpc.pb.go
+	@perl -pi -e 's|^// - protoc[[:space:]]+v.*$$|// - protoc             (version omitted)|' $(PROTO_OUT)/*.pb.go pkg/controllerapi/v1/*.pb.go
+	@perl -pi -e 's|^//[[:space:]]+protoc-gen-go[[:space:]]+v.*$$|//\tprotoc-gen-go (version omitted)|' $(PROTO_OUT)/*.pb.go pkg/controllerapi/v1/*.pb.go
+	@perl -pi -e 's|^//[[:space:]]+protoc[[:space:]]+v.*$$|//\tprotoc        (version omitted)|' $(PROTO_OUT)/*.pb.go pkg/controllerapi/v1/*.pb.go
 
 .PHONY: docker
 docker: ## Build operator and agent Docker images

@@ -8,6 +8,14 @@ them from the current v2 Operator + Agent CRD path, and defines a concrete
 compatibility and removal plan. It is documentation-only; no code is changed by
 this review.
 
+## v0.16 Controller (new, separate from legacy v1)
+
+The v0.16 Controller (`cmd/arcalb-controller-v2`, `internal/controller/v2/**`,
+`internal/controller/store/**`, `pkg/controllerapi/v1`) is a new implementation
+with a dedicated arca-lb etcd backend and mTLS Agent stream. It is separate
+from the legacy v1 Controller described below; see
+[Controller, Storage Interface and Dedicated etcd](./controller-v2.md).
+
 ## Current v2 path (supported)
 
 The supported deployment path is the Kubernetes CRD/Operator/Agent stack:

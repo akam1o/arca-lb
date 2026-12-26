@@ -94,10 +94,10 @@ P0 は最優先の作業とリリースの必須条件、P1 は本番運用に�
 
 ## v0.16.0：Controller 基盤・Storage Interface・etcd
 
-- [ ] [旧 v1 Controller](docs/legacy-components.ja.md) と区別し、共通のストレージ API と arca-lb 専用 etcd を実装する。Kubernetes 内部の etcd は直接操作しない。確定済みの変更だけを配布し、読み取り失敗と明示的な全削除を区別する。
-- [ ] `DeploymentTarget`（種類・リージョン）と `AgentRegistration`（UUID・展開先・認証識別子）を Controller で管理する。Operator から既存 CRD を冪等に取り込み、`targetRef` 未指定時は元の Kubernetes に対応付け、`clusterRef` と所有元を保持する。
-- [ ] Protocol Buffers で Agent 起点の双方向 gRPC ストリームを定義する。mTLS の認証情報と登録済みノード・所属クラスタを照合し、設定取得と状態報告の範囲を制限する。
-- [ ] **完了条件：** テスト用クライアントで登録、初回の全量配布、Revision 付き ACK/NACK、Heartbeat を確認する。他ノードへのなりすましを拒否し、Controller 再起動後に同じ配置から設定を再構築できる。
+- [x] [旧 v1 Controller](docs/legacy-components.ja.md) と区別し、共通のストレージ API と arca-lb 専用 etcd を実装する。Kubernetes 内部の etcd は直接操作しない。確定済みの変更だけを配布し、読み取り失敗と明示的な全削除を区別する。`internal/controller/store`（原子的リビジョン付き `Commit`、watch、冪等 `ImportSnapshot`）、`/arca-lb/controller/v1` の専用 etcd バックエンド、インメモリテストバックエンドを追加。読み取り失敗はエラーとなり空スナップショットにならず、全 VIP の明示的な削除では空スナップショットを送信。[Controller、ストレージインターフェース、専用 etcd](docs/controller-v2.ja.md) を参照。
+- [x] `DeploymentTarget`（種類・リージョン）と `AgentRegistration`（UUID・展開先・認証識別子）を Controller で管理する。Operator から既存 CRD を冪等に取り込み、`targetRef` 未指定時は元の Kubernetes に対応付け、`clusterRef` と所有元を保持する。Controller は target、LB cluster、VIP、登録、レポートを保存。Operator の `ControllerImportReconciler` は CRD 変更時と定期実行でインポートし、`LBCluster.spec.targetRef` 未指定を設定済み Kubernetes target に割り当て、`clusterRef` と所有元を保持。再インポートでリビジョンは進まない。
+- [x] Protocol Buffers で Agent 起点の双方向 gRPC ストリームを定義する。mTLS の認証情報と登録済みノード・所属クラスタを照合し、設定取得と状態報告の範囲を制限する。`api/proto/controller/v1/controller.proto` / `pkg/controllerapi/v1` に `ManagementService` と `AgentService.Enroll/Stream` を追加。登録は不変 UUID を mTLS identity に結び付け、各ストリームは自クラスタのスナップショットだけを受信し、ACK/NACK/Heartbeat はリビジョン別。Agent 証明書は management API を呼べず、他 Agent のレポートを更新できない。
+- [x] **完了条件：** テスト用クライアントで登録、初回の全量配布、Revision 付き ACK/NACK、Heartbeat を確認する。他ノードへのなりすましを拒否し、Controller 再起動後に同じ配置から設定を再構築できる。Go mTLS テストクライアントで登録、スナップショット分離、ACK/NACK、Heartbeat/再同期、なりすまし・別クラスタアクセス拒否を確認。実 etcd 統合テストで Controller 再起動後の同一配置再構築と再起動後のリビジョン配信を確認。
 
 ## v0.17.0：PostgreSQL・MySQL と共通テスト
 

@@ -1,0 +1,560 @@
+// Package server implements the v0.16 Controller mTLS gRPC services:
+// ManagementService for Operator import/admin operations and AgentService for
+// enrollment, configuration snapshots, ACK/NACK results and heartbeats.
+package server
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/akam1o/arca-lb/internal/controller/store"
+	"github.com/akam1o/arca-lb/internal/controller/v2/config"
+	pb "github.com/akam1o/arca-lb/pkg/controllerapi/v1"
+	"github.com/google/uuid"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/status"
+)
+
+// Server hosts the Controller gRPC services.
+type Server struct {
+	pb.UnimplementedManagementServiceServer
+	pb.UnimplementedAgentServiceServer
+
+	cfg                  *config.Config
+	store                store.Store
+	logger               *slog.Logger
+	grpcServer           *grpc.Server
+	listener             net.Listener
+	managementIdentities map[string]struct{}
+}
+
+// New creates a Controller gRPC server with mutual TLS.
+func New(cfg *config.Config, st store.Store, logger *slog.Logger) (*Server, error) {
+	if cfg == nil {
+		return nil, fmt.Errorf("config is required")
+	}
+	if st == nil {
+		return nil, fmt.Errorf("store is required")
+	}
+	if logger == nil {
+		logger = slog.Default()
+	}
+	tlsConfig, err := loadServerTLSConfig(cfg.GRPC)
+	if err != nil {
+		return nil, err
+	}
+	identities := make(map[string]struct{}, len(cfg.GRPC.ManagementIdentities))
+	for _, identity := range cfg.GRPC.ManagementIdentities {
+		if strings.TrimSpace(identity) != "" {
+			identities[identity] = struct{}{}
+		}
+	}
+	s := &Server{
+		cfg:                  cfg,
+		store:                st,
+		logger:               logger.With("component", "controller-v2"),
+		managementIdentities: identities,
+	}
+	s.grpcServer = grpc.NewServer(grpc.Creds(credentials.NewTLS(tlsConfig)))
+	pb.RegisterManagementServiceServer(s.grpcServer, s)
+	pb.RegisterAgentServiceServer(s.grpcServer, s)
+	return s, nil
+}
+
+func loadServerTLSConfig(cfg config.GRPCConfig) (*tls.Config, error) {
+	if cfg.CertFile == "" || cfg.KeyFile == "" || cfg.ClientCAFile == "" {
+		return nil, fmt.Errorf("grpc certFile, keyFile and clientCAFile are required")
+	}
+	cert, err := tls.LoadX509KeyPair(cfg.CertFile, cfg.KeyFile)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load server certificate: %w", err)
+	}
+	caData, err := os.ReadFile(cfg.ClientCAFile)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read client CA file: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(caData) {
+		return nil, fmt.Errorf("failed to parse client CA file")
+	}
+	return &tls.Config{
+		Certificates: []tls.Certificate{cert},
+		ClientCAs:    pool,
+		ClientAuth:   tls.RequireAndVerifyClientCert,
+		MinVersion:   tls.VersionTLS12,
+	}, nil
+}
+
+// Start listens on the configured address and serves gRPC.
+func (s *Server) Start() error {
+	listener, err := net.Listen("tcp", s.cfg.GRPC.ListenAddress)
+	if err != nil {
+		return fmt.Errorf("failed to listen on %s: %w", s.cfg.GRPC.ListenAddress, err)
+	}
+	s.listener = listener
+	return s.Serve(listener)
+}
+
+// Serve serves gRPC on an existing listener.
+func (s *Server) Serve(listener net.Listener) error {
+	s.listener = listener
+	err := s.grpcServer.Serve(listener)
+	if errors.Is(err, grpc.ErrServerStopped) {
+		return nil
+	}
+	return err
+}
+
+// Stop gracefully stops the gRPC server.
+func (s *Server) Stop(ctx context.Context) error {
+	if s.grpcServer == nil {
+		return nil
+	}
+	done := make(chan struct{})
+	go func() {
+		s.grpcServer.GracefulStop()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		s.grpcServer.Stop()
+		<-done
+		return ctx.Err()
+	}
+}
+
+// GRPCServer exposes the underlying gRPC server for in-process tests.
+func (s *Server) GRPCServer() *grpc.Server { return s.grpcServer }
+
+// --- ManagementService ---
+
+func (s *Server) UpsertDeploymentTarget(ctx context.Context, req *pb.UpsertDeploymentTargetRequest) (*pb.UpsertDeploymentTargetResponse, error) {
+	if _, err := s.requireManagement(ctx); err != nil {
+		return nil, err
+	}
+	target, err := targetFromProto(req.GetTarget())
+	if err != nil {
+		return nil, invalidArgument("%v", err)
+	}
+	result, err := store.UpsertTarget(ctx, s.store, target)
+	if err != nil {
+		return nil, mapStoreError(err)
+	}
+	return &pb.UpsertDeploymentTargetResponse{Revision: result.Revision, Changed: result.Changed}, nil
+}
+
+func (s *Server) UpsertAgentRegistration(ctx context.Context, req *pb.UpsertAgentRegistrationRequest) (*pb.UpsertAgentRegistrationResponse, error) {
+	if _, err := s.requireManagement(ctx); err != nil {
+		return nil, err
+	}
+	agent, err := agentFromProto(req.GetAgent())
+	if err != nil {
+		return nil, invalidArgument("%v", err)
+	}
+	if err := s.validateRegistrationPlacement(ctx, &agent); err != nil {
+		return nil, err
+	}
+	result, err := store.UpsertAgent(ctx, s.store, agent)
+	if err != nil {
+		return nil, mapStoreError(err)
+	}
+	return &pb.UpsertAgentRegistrationResponse{Agent: agentToProto(agent), Revision: result.Revision, Changed: result.Changed}, nil
+}
+
+func (s *Server) ImportSnapshot(ctx context.Context, req *pb.ImportSnapshotRequest) (*pb.ImportSnapshotResponse, error) {
+	if _, err := s.requireManagement(ctx); err != nil {
+		return nil, err
+	}
+	if req.GetSource() == "" {
+		return nil, invalidArgument("source is required")
+	}
+	target, err := targetFromProto(req.GetTarget())
+	if err != nil {
+		return nil, invalidArgument("%v", err)
+	}
+	clusters := make([]store.LBCluster, 0, len(req.GetClusters()))
+	clusterNames := make(map[string]struct{}, len(req.GetClusters()))
+	for _, raw := range req.GetClusters() {
+		cluster, err := clusterFromProto(raw)
+		if err != nil {
+			return nil, invalidArgument("%v", err)
+		}
+		if cluster.TargetRef == "" {
+			cluster.TargetRef = target.Name
+		}
+		if cluster.TargetRef != target.Name {
+			if _, err := s.store.GetTarget(ctx, cluster.TargetRef); err != nil {
+				if errors.Is(err, store.ErrNotFound) {
+					return nil, invalidArgument("cluster %q references unknown target %q", cluster.Name, cluster.TargetRef)
+				}
+				return nil, mapStoreError(err)
+			}
+		}
+		if _, dup := clusterNames[cluster.Name]; dup {
+			return nil, invalidArgument("cluster %q is duplicated", cluster.Name)
+		}
+		clusterNames[cluster.Name] = struct{}{}
+		clusters = append(clusters, cluster)
+	}
+	vips := make([]store.VirtualIP, 0, len(req.GetVips()))
+	seenVIPs := make(map[store.VIPKey]struct{}, len(req.GetVips()))
+	for _, raw := range req.GetVips() {
+		vip, err := vipFromProto(raw)
+		if err != nil {
+			return nil, invalidArgument("%v", err)
+		}
+		if _, ok := clusterNames[vip.ClusterRef]; !ok {
+			return nil, invalidArgument("VirtualIP %s/%s references unknown cluster %q", vip.Namespace, vip.Name, vip.ClusterRef)
+		}
+		key := store.VIPKey{Namespace: vip.Namespace, Name: vip.Name}
+		if _, dup := seenVIPs[key]; dup {
+			return nil, invalidArgument("VirtualIP %s/%s is duplicated", vip.Namespace, vip.Name)
+		}
+		seenVIPs[key] = struct{}{}
+		vips = append(vips, vip)
+	}
+	result, err := store.ImportSnapshot(ctx, s.store, req.GetSource(), target, clusters, vips, req.GetPrune())
+	if err != nil {
+		return nil, mapStoreError(err)
+	}
+	return &pb.ImportSnapshotResponse{
+		Revision: result.Revision,
+		Changed:  result.Changed,
+		Clusters: int32(result.Clusters),
+		Vips:     int32(result.VIPs),
+	}, nil
+}
+
+func (s *Server) GetAgentReport(ctx context.Context, req *pb.GetAgentReportRequest) (*pb.GetAgentReportResponse, error) {
+	if _, err := s.requireManagement(ctx); err != nil {
+		return nil, err
+	}
+	if req.GetAgentUuid() == "" {
+		return nil, invalidArgument("agentUuid is required")
+	}
+	report, err := s.store.GetAgentReport(ctx, req.GetAgentUuid())
+	if errors.Is(err, store.ErrNotFound) {
+		return &pb.GetAgentReportResponse{Found: false}, nil
+	}
+	if err != nil {
+		return nil, mapStoreError(err)
+	}
+	return &pb.GetAgentReportResponse{Report: reportToProto(*report), Found: true}, nil
+}
+
+func (s *Server) GetSnapshot(ctx context.Context, req *pb.GetSnapshotRequest) (*pb.GetSnapshotResponse, error) {
+	if _, err := s.requireManagement(ctx); err != nil {
+		return nil, err
+	}
+	clusterRef := store.EffectiveClusterRef(req.GetClusterRef())
+	if req.GetClusterRef() == "" {
+		return nil, invalidArgument("clusterRef is required")
+	}
+	data, err := loadClusterSnapshot(ctx, s.store, clusterRef)
+	if err != nil {
+		return nil, mapStoreError(err)
+	}
+	return &pb.GetSnapshotResponse{Snapshot: snapshotDataToProto(data, "", "")}, nil
+}
+
+// --- AgentService ---
+
+func (s *Server) Enroll(ctx context.Context, req *pb.EnrollAgentRequest) (*pb.EnrollAgentResponse, error) {
+	identity, err := requirePeer(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if req.GetTargetRef() == "" || req.GetClusterRef() == "" || req.GetNodeName() == "" {
+		return nil, invalidArgument("targetRef, clusterRef and nodeName are required")
+	}
+	if req.GetAgentUuid() != "" {
+		if _, err := uuid.Parse(req.GetAgentUuid()); err != nil {
+			return nil, invalidArgument("agentUuid must be a valid UUID: %v", err)
+		}
+	}
+	candidate := store.AgentRegistration{
+		AgentUUID:    req.GetAgentUuid(),
+		TargetRef:    req.GetTargetRef(),
+		ClusterRef:   req.GetClusterRef(),
+		NodeName:     req.GetNodeName(),
+		AuthIdentity: identity,
+		Version:      req.GetVersion(),
+		Capabilities: append([]string(nil), req.GetCapabilities()...),
+	}
+	if err := s.validateRegistrationPlacement(ctx, &candidate); err != nil {
+		return nil, err
+	}
+	agentUUID := candidate.AgentUUID
+	if agentUUID == "" {
+		agentUUID = uuid.NewString()
+		candidate.AgentUUID = agentUUID
+	}
+	existing, err := s.store.GetAgent(ctx, agentUUID)
+	if err == nil {
+		if existing.AuthIdentity != identity {
+			return nil, permissionDenied("agent %s is bound to a different mTLS identity", agentUUID)
+		}
+		if existing.TargetRef != candidate.TargetRef || existing.ClusterRef != candidate.ClusterRef || existing.NodeName != candidate.NodeName {
+			return nil, permissionDenied("agent %s registration does not match the enrollment placement", agentUUID)
+		}
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return nil, mapStoreError(err)
+	}
+	result, err := store.UpsertAgent(ctx, s.store, candidate)
+	if err != nil {
+		return nil, mapStoreError(err)
+	}
+	s.logger.Info("agent enrolled", "agent_uuid", agentUUID, "target", candidate.TargetRef, "cluster", candidate.ClusterRef, "node", candidate.NodeName, "identity", identity)
+	return &pb.EnrollAgentResponse{AgentUuid: agentUUID, AuthIdentity: identity, Revision: result.Revision}, nil
+}
+
+func (s *Server) validateRegistrationPlacement(ctx context.Context, agent *store.AgentRegistration) error {
+	target, err := s.store.GetTarget(ctx, agent.TargetRef)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return permissionDenied("deployment target %q does not exist", agent.TargetRef)
+		}
+		return mapStoreError(err)
+	}
+	_ = target
+	cluster, err := s.store.GetCluster(ctx, agent.ClusterRef)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return permissionDenied("LB cluster %q does not exist", agent.ClusterRef)
+		}
+		return mapStoreError(err)
+	}
+	if cluster.TargetRef != agent.TargetRef {
+		return permissionDenied("LB cluster %q belongs to target %q, not %q", cluster.Name, cluster.TargetRef, agent.TargetRef)
+	}
+	if !containsString(cluster.Nodes, agent.NodeName) {
+		return permissionDenied("node %q is not a member of LB cluster %q", agent.NodeName, cluster.Name)
+	}
+	return nil
+}
+
+func (s *Server) Stream(stream pb.AgentService_StreamServer) error {
+	ctx := stream.Context()
+	first, err := stream.Recv()
+	if err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		return err
+	}
+	hello := first.GetHello()
+	if hello == nil {
+		return invalidArgument("first Agent stream message must be hello")
+	}
+	identity, err := requirePeer(ctx)
+	if err != nil {
+		return err
+	}
+	if hello.GetAgentUuid() == "" {
+		return invalidArgument("hello.agentUuid is required")
+	}
+	reg, err := s.store.GetAgent(ctx, hello.GetAgentUuid())
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return permissionDenied("agent %s is not enrolled", hello.GetAgentUuid())
+		}
+		return mapStoreError(err)
+	}
+	if reg.AuthIdentity != identity {
+		return permissionDenied("agent identity mismatch for %s", reg.AgentUUID)
+	}
+	if err := s.validateRegistrationPlacement(ctx, reg); err != nil {
+		return err
+	}
+
+	// Subscribe before reading the initial snapshot so a commit racing with the
+	// initial read is not missed.
+	changes, err := s.store.Watch(ctx)
+	if err != nil {
+		return unavailable(fmt.Errorf("failed to watch configuration: %w", err))
+	}
+
+	data, err := loadAgentSnapshot(ctx, s.store, reg)
+	if err != nil {
+		_ = stream.Send(&pb.ControllerMessage{Payload: &pb.ControllerMessage_Error{Error: &pb.ControllerError{
+			Code: "snapshot_read_failed", Message: err.Error(), Retryable: true,
+		}}})
+		return unavailable(fmt.Errorf("failed to read configuration snapshot: %w", err))
+	}
+	if err := stream.Send(&pb.ControllerMessage{Payload: &pb.ControllerMessage_Snapshot{Snapshot: snapshotDataToProto(data, reg.AgentUUID, reg.NodeName)}}); err != nil {
+		return err
+	}
+	lastSentRevision := data.Revision
+
+	inCh := make(chan *pb.AgentMessage, 8)
+	recvErrCh := make(chan error, 1)
+	go func() {
+		for {
+			msg, err := stream.Recv()
+			if err != nil {
+				recvErrCh <- err
+				return
+			}
+			select {
+			case inCh <- msg:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case err := <-recvErrCh:
+			if errors.Is(err, io.EOF) || status.Code(err) == codes.Canceled {
+				return nil
+			}
+			return err
+		case event, ok := <-changes:
+			if !ok {
+				changes = nil
+				continue
+			}
+			if event.Err != nil {
+				if err := stream.Send(controllerError("watch_failed", event.Err.Error(), true)); err != nil {
+					return err
+				}
+				continue
+			}
+			if event.Revision <= lastSentRevision {
+				continue
+			}
+			data, err := loadAgentSnapshot(ctx, s.store, reg)
+			if err != nil {
+				// Never convert a failed read into an empty snapshot/deletion.
+				if err := stream.Send(controllerError("snapshot_read_failed", err.Error(), true)); err != nil {
+					return err
+				}
+				continue
+			}
+			if err := stream.Send(&pb.ControllerMessage{Payload: &pb.ControllerMessage_Snapshot{Snapshot: snapshotDataToProto(data, reg.AgentUUID, reg.NodeName)}}); err != nil {
+				return err
+			}
+			lastSentRevision = data.Revision
+		case msg := <-inCh:
+			if msg == nil {
+				continue
+			}
+			switch payload := msg.Payload.(type) {
+			case *pb.AgentMessage_ApplyResult:
+				if err := s.handleApplyResult(ctx, stream, reg, lastSentRevision, payload.ApplyResult); err != nil {
+					return err
+				}
+			case *pb.AgentMessage_Heartbeat:
+				if err := s.handleHeartbeat(ctx, stream, reg, payload.Heartbeat); err != nil {
+					return err
+				}
+			case *pb.AgentMessage_Hello:
+				if err := stream.Send(controllerError("unexpected_hello", "hello was already processed", false)); err != nil {
+					return err
+				}
+			default:
+				if err := stream.Send(controllerError("invalid_message", "unsupported Agent message", false)); err != nil {
+					return err
+				}
+			}
+		}
+	}
+}
+
+func (s *Server) handleApplyResult(ctx context.Context, stream pb.AgentService_StreamServer, reg *store.AgentRegistration, lastSentRevision int64, result *pb.ApplyResult) error {
+	if result == nil || result.Revision <= 0 || result.Revision > lastSentRevision {
+		rev := int64(0)
+		if result != nil {
+			rev = result.Revision
+		}
+		return stream.Send(&pb.ControllerMessage{Payload: &pb.ControllerMessage_ApplyAck{ApplyAck: &pb.ApplyAck{
+			Revision: rev, Accepted: false, Message: "unknown or unsent revision",
+		}}})
+	}
+	var applyStatus store.ApplyStatus
+	switch result.Status {
+	case pb.ApplyStatus_APPLY_STATUS_APPLIED:
+		applyStatus = store.ApplyStatusApplied
+	case pb.ApplyStatus_APPLY_STATUS_FAILED:
+		applyStatus = store.ApplyStatusFailed
+	default:
+		return stream.Send(&pb.ControllerMessage{Payload: &pb.ControllerMessage_ApplyAck{ApplyAck: &pb.ApplyAck{
+			Revision: result.Revision, Accepted: false, Message: "status must be APPLIED or FAILED",
+		}}})
+	}
+	report := store.AgentReport{
+		AgentUUID:     reg.AgentUUID,
+		Revision:      result.Revision,
+		Status:        applyStatus,
+		Error:         result.Error,
+		LastHeartbeat: time.Now().UTC(),
+	}
+	if _, err := store.PutAgentReport(ctx, s.store, report); err != nil {
+		return stream.Send(controllerError("report_store_failed", err.Error(), true))
+	}
+	return stream.Send(&pb.ControllerMessage{Payload: &pb.ControllerMessage_ApplyAck{ApplyAck: &pb.ApplyAck{
+		Revision: result.Revision, Accepted: true, Message: "recorded",
+	}}})
+}
+
+func (s *Server) handleHeartbeat(ctx context.Context, stream pb.AgentService_StreamServer, reg *store.AgentRegistration, heartbeat *pb.AgentHeartbeat) error {
+	currentRevision, err := s.store.GetRevision(ctx)
+	if err != nil {
+		return stream.Send(controllerError("revision_read_failed", err.Error(), true))
+	}
+	report := store.AgentReport{AgentUUID: reg.AgentUUID, Revision: heartbeat.GetAppliedRevision(), LastHeartbeat: time.Now().UTC()}
+	if existing, err := s.store.GetAgentReport(ctx, reg.AgentUUID); err == nil {
+		report = *existing
+		report.LastHeartbeat = time.Now().UTC()
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return stream.Send(controllerError("report_read_failed", err.Error(), true))
+	}
+	if _, err := store.PutAgentReport(ctx, s.store, report); err != nil {
+		return stream.Send(controllerError("report_store_failed", err.Error(), true))
+	}
+	return stream.Send(&pb.ControllerMessage{Payload: &pb.ControllerMessage_HeartbeatAck{HeartbeatAck: &pb.HeartbeatAck{
+		Revision:       currentRevision,
+		ResyncRequired: currentRevision != heartbeat.GetAppliedRevision(),
+	}}})
+}
+
+func controllerError(code, message string, retryable bool) *pb.ControllerMessage {
+	return &pb.ControllerMessage{Payload: &pb.ControllerMessage_Error{Error: &pb.ControllerError{
+		Code: code, Message: message, Retryable: retryable,
+	}}}
+}
+
+func mapStoreError(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, store.ErrNotFound):
+		return status.Error(codes.NotFound, err.Error())
+	case errors.Is(err, store.ErrConflict):
+		return status.Error(codes.FailedPrecondition, err.Error())
+	case errors.Is(err, store.ErrInvalidInput):
+		return status.Error(codes.InvalidArgument, err.Error())
+	case errors.Is(err, context.Canceled):
+		return status.Error(codes.Canceled, err.Error())
+	case errors.Is(err, context.DeadlineExceeded):
+		return status.Error(codes.DeadlineExceeded, err.Error())
+	default:
+		return status.Error(codes.Internal, err.Error())
+	}
+}

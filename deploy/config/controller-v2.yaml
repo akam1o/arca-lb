@@ -1,0 +1,31 @@
+# arca-lb v0.16 Controller configuration
+#
+# The Controller uses a dedicated arca-lb etcd cluster (never Kubernetes etcd)
+# and authenticates Agents with mutual TLS. The client CA must verify Agent and
+# Operator client certificates.
+grpc:
+  listenAddress: ":9443"
+  certFile: /etc/arca-lb/controller/server.crt
+  keyFile: /etc/arca-lb/controller/server.key
+  clientCAFile: /etc/arca-lb/controller/ca.crt
+  # mTLS identities allowed to call ManagementService (Operator/admin clients).
+  # Agent identities are authorized separately by AgentRegistration.
+  managementIdentities:
+    - operator
+
+storage:
+  type: etcd
+  etcd:
+    endpoints:
+      - https://127.0.0.1:2379
+    keyPrefix: /arca-lb/controller/v1
+    tls: true
+    certFile: /etc/arca-lb/controller/etcd-client.crt
+    keyFile: /etc/arca-lb/controller/etcd-client.key
+    caFile: /etc/arca-lb/controller/etcd-ca.crt
+    dialTimeout: 5s
+    requestTimeout: 5s
+
+log:
+  level: info
+  format: json

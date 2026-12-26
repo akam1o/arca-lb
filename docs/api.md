@@ -224,6 +224,7 @@ activation gating, migration and Octavia placement.
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
+| `targetRef` | string (DNS label) | No | DeploymentTarget that owns this LB cluster; omitted maps to the Operator's configured Kubernetes target. Immutable. |
 | `nodes` | []string | Yes | Kubernetes node names belonging to this cluster; each node may belong to at most one LBCluster. |
 | `allowedNamespaces` | []string | No | Namespaces allowed to place VIPs in this cluster; empty allows all. |
 | `vipRanges` | []string (CIDR) | No | Allowed VIP IPv4/IPv6 CIDR prefixes; empty allows all. |
@@ -245,6 +246,7 @@ activation gating, migration and Octavia placement.
 
 ### Validation Rules
 
+- `spec.targetRef`, when set, must be a valid DNS label and is immutable.
 - `spec.nodes` must be non-empty and unique; node membership must not overlap
   another `LBCluster`.
 - `spec.allowedNamespaces` entries must be valid namespaces and unique.

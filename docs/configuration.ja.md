@@ -185,6 +185,11 @@ Operator はコマンドラインフラグで設定します：
 | `--leader-elect` | Leader Election を有効化 | `false` |
 | `--agent-status-ttl` | `ttlSeconds` を持たない Agent ごとの VirtualIP status 観測値のフォールバック最大経過時間。`0` はデフォルト（`2m`）を使用。status 集約時に `1h` を上限として丸められます。 | `0`（`2m` を使用） |
 | `--agent-status-prune-interval` | 現在の Agent ごとの status を持つ VirtualIP を再確認する間隔。`0` は `--agent-status-ttl` の半分（`<= 2s` の場合は TTL 自体） | `0` |
+| `--controller-endpoint` | v0.16 Controller への CRD インポート用 gRPC エンドポイント（空で無効） | `""` |
+| `--controller-cert-file` / `--controller-key-file` / `--controller-ca-file` | Controller management mTLS 用クライアント証明書・鍵・CA | `""` |
+| `--controller-target-name` | `spec.targetRef` 未設定の `LBCluster` に割り当てる DeploymentTarget 名 | `kubernetes` |
+| `--controller-target-type` | インポートする target 種別（`kubernetes`、`baremetal`、`vm`） | `kubernetes` |
+| `--controller-target-region` | インポートする target の region | `""` |
 
 Operator は controller-runtime の zap ログフラグ（`--zap-devel`、`--zap-encoder`、`--zap-log-level`、`--zap-stacktrace-level`、`--zap-time-encoding`）も受け付けます。`config/manager/manager.yaml` は `--agent-status-ttl=2m` と `--agent-status-prune-interval=1m` を設定しています。
 
@@ -356,4 +361,5 @@ v2 Agent バイナリでは使用されません。
 ## 次のステップ
 
 - [API リファレンス](./api.ja.md) を参照して、VirtualIP CRD スキーマを確認します
+- v0.16 Controller の設定と mTLS 手順は [Controller、ストレージインターフェース、専用 etcd](./controller-v2.ja.md) を参照してください
 - [トラブルシューティング](./troubleshooting.ja.md) を参照して、問題の解決方法を確認します

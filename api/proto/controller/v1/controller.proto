@@ -1,0 +1,238 @@
+syntax = "proto3";
+
+package arcalb.controller.v1;
+
+option go_package = "github.com/akam1o/arca-lb/pkg/controllerapi/v1;controllerapiv1";
+
+// DeploymentTargetType identifies the deployment environment of an LB target.
+enum DeploymentTargetType {
+  DEPLOYMENT_TARGET_TYPE_UNSPECIFIED = 0;
+  DEPLOYMENT_TARGET_TYPE_KUBERNETES = 1;
+  DEPLOYMENT_TARGET_TYPE_BARE_METAL = 2;
+  DEPLOYMENT_TARGET_TYPE_VM = 3;
+}
+
+// DeploymentTarget is a Kubernetes cluster, bare-metal site or VM group.
+message DeploymentTarget {
+  string name = 1;
+  DeploymentTargetType type = 2;
+  string region = 3;
+  string owner = 4;
+}
+
+// LBClusterConfig is the Controller's view of an LB cluster placement policy.
+message LBClusterConfig {
+  string name = 1;
+  string target_ref = 2;
+  repeated string nodes = 3;
+  repeated string allowed_namespaces = 4;
+  repeated string vip_ranges = 5;
+  bool active = 6;
+  string owner = 7;
+}
+
+message BackendConfig {
+  string address = 1;
+  string monitor_address = 2;
+  int32 weight = 3;
+}
+
+message HTTPHealthCheckConfig {
+  int32 port = 1;
+  string path = 2;
+  string method = 3;
+  string host = 4;
+  map<string, string> headers = 5;
+  repeated int32 expected_codes = 6;
+  bool skip_tls_verify = 7;
+}
+
+message TCPHealthCheckConfig {
+  int32 port = 1;
+  string send = 2;
+  string expected_response = 3;
+}
+
+message HealthCheckConfig {
+  string type = 1;
+  int32 interval_seconds = 2;
+  int32 timeout_seconds = 3;
+  int32 rise_count = 4;
+  int32 fall_count = 5;
+  HTTPHealthCheckConfig http = 6;
+  TCPHealthCheckConfig tcp = 7;
+}
+
+message VirtualIPConfig {
+  string namespace = 1;
+  string name = 2;
+  string cluster_ref = 3;
+  string owner = 4;
+  string address = 5;
+  int32 port = 6;
+  string protocol = 7;
+  string encap_type = 8;
+  optional uint32 dscp = 9;
+  repeated BackendConfig backends = 11;
+  HealthCheckConfig health_check = 12;
+}
+
+// AgentRegistration binds an immutable Agent UUID to a target, cluster, node
+// and authenticated mTLS identity.
+message AgentRegistration {
+  string agent_uuid = 1;
+  string target_ref = 2;
+  string cluster_ref = 3;
+  string node_name = 4;
+  string auth_identity = 5;
+  string version = 6;
+  repeated string capabilities = 7;
+}
+
+enum ApplyStatus {
+  APPLY_STATUS_UNSPECIFIED = 0;
+  APPLY_STATUS_APPLIED = 1;
+  APPLY_STATUS_FAILED = 2;
+}
+
+message AgentReport {
+  string agent_uuid = 1;
+  int64 revision = 2;
+  ApplyStatus status = 3;
+  string error = 4;
+  int64 last_heartbeat_unix_nano = 5;
+}
+
+// ConfigSnapshot is the complete committed configuration visible to one Agent.
+message ConfigSnapshot {
+  int64 revision = 1;
+  DeploymentTarget target = 2;
+  LBClusterConfig cluster = 3;
+  string agent_uuid = 4;
+  string node_name = 5;
+  repeated VirtualIPConfig vips = 6;
+}
+
+message UpsertDeploymentTargetRequest {
+  DeploymentTarget target = 1;
+}
+message UpsertDeploymentTargetResponse {
+  int64 revision = 1;
+  bool changed = 2;
+}
+
+message UpsertAgentRegistrationRequest {
+  AgentRegistration agent = 1;
+}
+message UpsertAgentRegistrationResponse {
+  AgentRegistration agent = 1;
+  int64 revision = 2;
+  bool changed = 3;
+}
+
+message ImportSnapshotRequest {
+  string source = 1;
+  DeploymentTarget target = 2;
+  repeated LBClusterConfig clusters = 3;
+  repeated VirtualIPConfig vips = 4;
+  bool prune = 5;
+}
+message ImportSnapshotResponse {
+  int64 revision = 1;
+  bool changed = 2;
+  int32 clusters = 3;
+  int32 vips = 4;
+}
+
+message GetAgentReportRequest {
+  string agent_uuid = 1;
+}
+message GetAgentReportResponse {
+  AgentReport report = 1;
+  bool found = 2;
+}
+
+message GetSnapshotRequest {
+  string cluster_ref = 1;
+}
+message GetSnapshotResponse {
+  ConfigSnapshot snapshot = 1;
+}
+
+service ManagementService {
+  rpc UpsertDeploymentTarget(UpsertDeploymentTargetRequest) returns (UpsertDeploymentTargetResponse);
+  rpc UpsertAgentRegistration(UpsertAgentRegistrationRequest) returns (UpsertAgentRegistrationResponse);
+  rpc ImportSnapshot(ImportSnapshotRequest) returns (ImportSnapshotResponse);
+  rpc GetAgentReport(GetAgentReportRequest) returns (GetAgentReportResponse);
+  rpc GetSnapshot(GetSnapshotRequest) returns (GetSnapshotResponse);
+}
+
+message EnrollAgentRequest {
+  string agent_uuid = 1;
+  string target_ref = 2;
+  string cluster_ref = 3;
+  string node_name = 4;
+  string version = 5;
+  repeated string capabilities = 6;
+}
+message EnrollAgentResponse {
+  string agent_uuid = 1;
+  string auth_identity = 2;
+  int64 revision = 3;
+}
+
+message AgentHello {
+  string agent_uuid = 1;
+  int64 last_applied_revision = 2;
+  string version = 3;
+  repeated string capabilities = 4;
+}
+
+message ApplyResult {
+  int64 revision = 1;
+  ApplyStatus status = 2;
+  string error = 3;
+}
+
+message AgentHeartbeat {
+  int64 applied_revision = 1;
+}
+
+message AgentMessage {
+  oneof payload {
+    AgentHello hello = 1;
+    ApplyResult apply_result = 2;
+    AgentHeartbeat heartbeat = 3;
+  }
+}
+
+message ApplyAck {
+  int64 revision = 1;
+  bool accepted = 2;
+  string message = 3;
+}
+
+message HeartbeatAck {
+  int64 revision = 1;
+  bool resync_required = 2;
+}
+
+message ControllerError {
+  string code = 1;
+  string message = 2;
+  bool retryable = 3;
+}
+
+message ControllerMessage {
+  oneof payload {
+    ConfigSnapshot snapshot = 1;
+    ApplyAck apply_ack = 2;
+    HeartbeatAck heartbeat_ack = 3;
+    ControllerError error = 4;
+  }
+}
+
+service AgentService {
+  rpc Enroll(EnrollAgentRequest) returns (EnrollAgentResponse);
+  rpc Stream(stream AgentMessage) returns (stream ControllerMessage);
+}

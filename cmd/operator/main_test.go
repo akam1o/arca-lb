@@ -55,6 +55,13 @@ func TestBindOperatorFlagsAcceptsZapAndOperatorOptions(t *testing.T) {
 		"--leader-elect=true",
 		"--agent-status-ttl=30s",
 		"--agent-status-prune-interval=10s",
+		"--controller-endpoint=controller.example.test:9443",
+		"--controller-cert-file=/etc/operator/client.crt",
+		"--controller-key-file=/etc/operator/client.key",
+		"--controller-ca-file=/etc/operator/ca.crt",
+		"--controller-target-name=k8s-orig",
+		"--controller-target-type=kubernetes",
+		"--controller-target-region=tokyo",
 		"--zap-devel=true",
 		"--zap-encoder=console",
 		"--zap-log-level=debug",
@@ -82,6 +89,9 @@ func TestBindOperatorFlagsAcceptsZapAndOperatorOptions(t *testing.T) {
 	}
 	if opts.agentStatusPruneInterval != 10*time.Second {
 		t.Fatalf("agentStatusPruneInterval = %s, want 10s", opts.agentStatusPruneInterval)
+	}
+	if opts.controllerEndpoint != "controller.example.test:9443" || opts.controllerTargetName != "k8s-orig" || opts.controllerTargetRegion != "tokyo" {
+		t.Fatalf("controller options = endpoint=%q target=%q region=%q", opts.controllerEndpoint, opts.controllerTargetName, opts.controllerTargetRegion)
 	}
 	if !zapOpts.Development {
 		t.Fatal("expected zap development mode to be enabled")

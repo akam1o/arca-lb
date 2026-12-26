@@ -211,6 +211,7 @@ For detailed documentation, see the `docs/` directory:
 - [High Availability and Recovery Verification](docs/ha-recovery.md) - failure scenarios, measurements, and limitations
 - [Data-Plane Partitions and Path Exclusion](docs/data-plane-partitions.md) - vantage points, automatic/manual exclusion, BFD coverage
 - [Multiple LB Clusters](docs/multi-cluster.md) - LBCluster membership, placement, activation gate, migration, and Octavia placement
+- [Controller, Storage Interface and etcd](docs/controller-v2.md) - v0.16 Controller, dedicated etcd, mTLS Agent stream, CRD import
 - [Observability and Operations](docs/observability.md) - metrics, alerts, dashboards, runbooks, and diagnostics
 - [Performance and Scalability Verification](docs/performance.md) - load test procedures, measurements, bottlenecks, and verified ranges
 - [Security Hardening](docs/security.md) - RBAC, container hardening, NetworkPolicy, SBOMs, and signed images

@@ -63,6 +63,7 @@ spec:
 
 | Field | Description |
 | --- | --- |
+| `targetRef` | Optional immutable DeploymentTarget name. When omitted, the Operator maps it to its configured Kubernetes target. |
 | `nodes` | Required non-empty list of Kubernetes node names. Nodes must be unique and may not overlap another `LBCluster`. |
 | `allowedNamespaces` | Optional namespace allow-list. Empty allows all namespaces. |
 | `vipRanges` | Optional list of IPv4/IPv6 CIDR prefixes. Empty allows all addresses. |

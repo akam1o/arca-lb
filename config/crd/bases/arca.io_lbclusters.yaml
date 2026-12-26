@@ -81,6 +81,16 @@ spec:
                 maxItems: 256
                 minItems: 1
                 type: array
+              targetRef:
+                description: |-
+                  TargetRef selects the DeploymentTarget for this LB cluster. When omitted,
+                  the Operator maps the cluster to its configured Kubernetes target.
+                maxLength: 63
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                type: string
+                x-kubernetes-validations:
+                - message: spec.targetRef is immutable
+                  rule: self == oldSelf
               vipRanges:
                 description: |-
                   VIPRanges restricts VirtualIP addresses that may select this cluster.

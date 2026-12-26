@@ -7,6 +7,10 @@ gRPC 設定同期、旧 VPP Syncer のコードを棚卸しし、現在の v2 Op
 CRD 経路と区別したうえで、互換性の維持範囲と削除手順を具体的に定義します。
 このレビューはドキュメントのみで、コードは変更しません。
 
+## v0.16 Controller（旧 v1 と別の新実装）
+
+v0.16 の Controller（`cmd/arcalb-controller-v2`、`internal/controller/v2/**`、`internal/controller/store/**`、`pkg/controllerapi/v1`）は、専用 arca-lb etcd バックエンドと mTLS Agent ストリームを備えた新しい実装です。下記の旧 v1 Controller とは分離しています。詳細は [Controller、ストレージインターフェース、専用 etcd](./controller-v2.ja.md) を参照してください。
+
 ## 現在の v2 経路（サポート対象）
 
 サポート対象のデプロイ経路は Kubernetes CRD/Operator/Agent スタックです：

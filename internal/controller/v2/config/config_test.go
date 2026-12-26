@@ -1,0 +1,66 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestLoadConfigAppliesDefaultsAndValidatesMTLS(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "controller.yaml")
+	data := []byte(`grpc:
+  listenAddress: ":9444"
+  certFile: server.crt
+  keyFile: server.key
+  clientCAFile: ca.crt
+  managementIdentities: [operator]
+storage:
+  type: etcd
+  etcd:
+    endpoints: ["http://127.0.0.1:2379"]
+`)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.GRPC.ListenAddress != ":9444" || len(cfg.GRPC.ManagementIdentities) != 1 {
+		t.Fatalf("grpc config = %+v", cfg.GRPC)
+	}
+	if cfg.Storage.Etcd.KeyPrefix != "/arca-lb/controller/v1" || cfg.Storage.Etcd.DialTimeout != 5*time.Second || cfg.Storage.Etcd.RequestTimeout != 5*time.Second {
+		t.Fatalf("etcd defaults = %+v", cfg.Storage.Etcd)
+	}
+	if cfg.Log.Level != "info" || cfg.Log.Format != "json" {
+		t.Fatalf("log defaults = %+v", cfg.Log)
+	}
+
+	badPath := filepath.Join(dir, "bad.yaml")
+	if err := os.WriteFile(badPath, []byte("grpc:\n  listenAddress: \":9444\"\n  certFile: server.crt\n  keyFile: server.key\nstorage:\n  type: etcd\n  etcd:\n    endpoints: [http://127.0.0.1:2379]\n"), 0600); err != nil {
+		t.Fatalf("write bad config: %v", err)
+	}
+	if _, err := LoadConfig(badPath); err == nil {
+		t.Fatal("LoadConfig accepted config without clientCAFile")
+	}
+}
+
+func TestValidateRejectsUnknownStorageAndTLSWithoutCA(t *testing.T) {
+	cfg := &Config{
+		GRPC: GRPCConfig{ListenAddress: ":9443", CertFile: "s.crt", KeyFile: "s.key", ClientCAFile: "ca.crt"},
+		Storage: StorageConfig{Type: "etcd", Etcd: EtcdConfig{
+			Endpoints: []string{"https://127.0.0.1:2379"}, TLS: true, DialTimeout: time.Second, RequestTimeout: time.Second,
+		}},
+		Log: LogConfig{Level: "info", Format: "json"},
+	}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("Validate accepted etcd TLS without CA file")
+	}
+	cfg.Storage.Etcd.CAFile = "etcd-ca.crt"
+	cfg.Storage.Type = "memory"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("Validate accepted unsupported storage type")
+	}
+}

@@ -36,6 +36,13 @@ type operatorOptions struct {
 	enableLeaderElection     bool
 	agentStatusTTL           time.Duration
 	agentStatusPruneInterval time.Duration
+	controllerEndpoint       string
+	controllerCertFile       string
+	controllerKeyFile        string
+	controllerCAFile         string
+	controllerTargetName     string
+	controllerTargetType     string
+	controllerTargetRegion   string
 }
 
 func init() {
@@ -124,6 +131,38 @@ func runOperator(fs *flag.FlagSet, rt operatorRuntime) int {
 		return 1
 	}
 
+	// Optional import of Kubernetes CRDs into the v0.16 Controller.
+	if opts.controllerEndpoint != "" {
+		targetType, err := parseTargetType(opts.controllerTargetType)
+		if err != nil {
+			logger.Error("invalid controller target type", "error", err)
+			return 1
+		}
+		mgmtClient, conn, err := newControllerManagementClient(opts.controllerEndpoint, opts.controllerCertFile, opts.controllerKeyFile, opts.controllerCAFile)
+		if err != nil {
+			logger.Error("unable to create controller client", "error", err)
+			return 1
+		}
+		defer func() {
+			if err := conn.Close(); err != nil {
+				logger.Warn("failed to close controller client connection", "error", err)
+			}
+		}()
+		if err := (&controller.ControllerImportReconciler{
+			Client:       mgr.GetClient(),
+			Scheme:       mgr.GetScheme(),
+			Recorder:     eventRecorder,
+			Controller:   mgmtClient,
+			Source:       "kubernetes",
+			TargetName:   opts.controllerTargetName,
+			TargetType:   targetType,
+			TargetRegion: opts.controllerTargetRegion,
+		}).SetupWithManager(mgr); err != nil {
+			logger.Error("unable to create controller import reconciler", "error", err)
+			return 1
+		}
+	}
+
 	// Register webhooks
 	if opts.enableWebhooks {
 		if err := (&webhook.VirtualIPValidator{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
@@ -161,5 +200,12 @@ func bindOperatorFlags(fs *flag.FlagSet, opts *operatorOptions, zapOpts *zap.Opt
 	fs.BoolVar(&opts.enableLeaderElection, "leader-elect", false, "Enable leader election.")
 	fs.DurationVar(&opts.agentStatusTTL, "agent-status-ttl", 0, "Fallback maximum age for per-agent VirtualIP status observations without ttlSeconds. Zero uses the default.")
 	fs.DurationVar(&opts.agentStatusPruneInterval, "agent-status-prune-interval", 0, "How often to recheck VirtualIPs with current per-agent status. Zero uses half of --agent-status-ttl.")
+	fs.StringVar(&opts.controllerEndpoint, "controller-endpoint", "", "Optional v0.16 Controller gRPC endpoint for CRD import; empty disables import.")
+	fs.StringVar(&opts.controllerCertFile, "controller-cert-file", "", "Client certificate for Controller management mTLS.")
+	fs.StringVar(&opts.controllerKeyFile, "controller-key-file", "", "Client key for Controller management mTLS.")
+	fs.StringVar(&opts.controllerCAFile, "controller-ca-file", "", "CA bundle for Controller management mTLS.")
+	fs.StringVar(&opts.controllerTargetName, "controller-target-name", "kubernetes", "DeploymentTarget name mapped for LBClusters without spec.targetRef.")
+	fs.StringVar(&opts.controllerTargetType, "controller-target-type", "kubernetes", "DeploymentTarget type for the imported Kubernetes target (kubernetes, baremetal, vm).")
+	fs.StringVar(&opts.controllerTargetRegion, "controller-target-region", "", "Region recorded on the imported Kubernetes DeploymentTarget.")
 	zapOpts.BindFlags(fs)
 }

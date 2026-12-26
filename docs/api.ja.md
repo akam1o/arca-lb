@@ -221,6 +221,7 @@ Condition の変化は Operator から reason `<ConditionType>Changed` の Event
 
 | フィールド | 型 | 必須 | 説明 |
 |----------|----|------|------|
+| `targetRef` | string (DNS ラベル) | いいえ | この LB クラスタを所有する DeploymentTarget。省略時は Operator の設定済み Kubernetes target に割り当て。作成後は変更不可。 |
 | `nodes` | []string | はい | このクラスタに所属する Kubernetes ノード名。各ノードは最大 1 つの LBCluster に所属。 |
 | `allowedNamespaces` | []string | いいえ | このクラスタに VIP を配置できる namespace。空はすべて許可。 |
 | `vipRanges` | []string (CIDR) | いいえ | 許可する VIP の IPv4/IPv6 CIDR プレフィックス。空はすべて許可。 |
@@ -241,6 +242,7 @@ Condition の変化は Operator から reason `<ConditionType>Changed` の Event
 
 ### バリデーションルール
 
+- `spec.targetRef` は指定時、有効な DNS ラベルで不変です。
 - `spec.nodes` は非空・重複なしで、他の `LBCluster` とノードが重複してはいけません。
 - `spec.allowedNamespaces` は有効な namespace 名で重複してはいけません。
 - `spec.vipRanges` は有効な CIDR プレフィックスで重複してはいけません。

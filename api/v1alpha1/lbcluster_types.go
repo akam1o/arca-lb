@@ -19,6 +19,14 @@ const (
 // Uniqueness and CIDR syntax are validated by the operator, webhook and Agent
 // so the CRD schema stays within Kubernetes CEL cost budgets.
 type LBClusterSpec struct {
+	// TargetRef selects the DeploymentTarget for this LB cluster. When omitted,
+	// the Operator maps the cluster to its configured Kubernetes target.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.targetRef is immutable"
+	TargetRef string `json:"targetRef,omitempty"`
+
 	// Nodes lists the Kubernetes node names that belong to this LB cluster.
 	// Each node may belong to at most one LBCluster.
 	// +kubebuilder:validation:Required

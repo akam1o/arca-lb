@@ -65,6 +65,13 @@ type DataPlane interface {
 	Close() error
 }
 
+// ReconnectNotifier is optionally implemented by data planes that can notify
+// the reconciler after re-establishing a lost data-plane connection so all
+// desired state can be resynchronized immediately.
+type ReconnectNotifier interface {
+	SetReconnectHandler(handler func())
+}
+
 // TuningDriftReporter is optionally implemented by data planes that can detect
 // tuning drift while adopting retained dataplane state after an agent restart.
 type TuningDriftReporter interface {

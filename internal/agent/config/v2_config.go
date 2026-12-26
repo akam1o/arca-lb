@@ -53,6 +53,7 @@ type DataPlaneSettings struct {
 type VPPSettings struct {
 	SocketPath                   *string        `yaml:"socket_path,omitempty"`
 	ConnectTimeout               *time.Duration `yaml:"connect_timeout,omitempty"`
+	APITimeout                   *time.Duration `yaml:"api_timeout,omitempty"`
 	ReconnectInterval            *time.Duration `yaml:"reconnect_interval,omitempty"`
 	EncapType                    *string        `yaml:"encap_type,omitempty"`
 	DSCP                         *int64         `yaml:"dscp,omitempty"`
@@ -69,6 +70,7 @@ type VPPSettings struct {
 type VPPDataPlaneConfig struct {
 	SocketPath                   string
 	ConnectTimeout               time.Duration
+	APITimeout                   time.Duration
 	ReconnectInterval            time.Duration
 	EncapType                    string
 	DSCP                         uint8
@@ -332,6 +334,7 @@ func defaultV2VPPSettings() VPPDataPlaneConfig {
 	return VPPDataPlaneConfig{
 		SocketPath:                "/run/vpp/api.sock",
 		ConnectTimeout:            10 * time.Second,
+		APITimeout:                5 * time.Second,
 		ReconnectInterval:         5 * time.Second,
 		EncapType:                 "L3DSR",
 		DSCP:                      10,
@@ -391,6 +394,12 @@ func parseV2VPPSettings(vpp *VPPSettings) (VPPDataPlaneConfig, error) {
 			return cfg, fmt.Errorf("dataplane.vpp.connect_timeout must be a positive duration")
 		}
 		cfg.ConnectTimeout = *vpp.ConnectTimeout
+	}
+	if vpp.APITimeout != nil {
+		if *vpp.APITimeout <= 0 {
+			return cfg, fmt.Errorf("dataplane.vpp.api_timeout must be a positive duration")
+		}
+		cfg.APITimeout = *vpp.APITimeout
 	}
 	if vpp.ReconnectInterval != nil {
 		if *vpp.ReconnectInterval <= 0 {
@@ -457,6 +466,12 @@ func (s *VPPSettings) UnmarshalYAML(value *yaml.Node) error {
 				return err
 			}
 			s.ConnectTimeout = field
+		case "api_timeout":
+			field, err := decodeV2DurationSetting(path, valueNode)
+			if err != nil {
+				return err
+			}
+			s.APITimeout = field
 		case "reconnect_interval":
 			field, err := decodeV2DurationSetting(path, valueNode)
 			if err != nil {
@@ -526,6 +541,7 @@ func knownV2VPPSetting(key string) bool {
 	switch key {
 	case "socket_path",
 		"connect_timeout",
+		"api_timeout",
 		"reconnect_interval",
 		"encap_type",
 		"dscp",

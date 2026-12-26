@@ -100,9 +100,10 @@ ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/create-lab.sh
 4. バックエンドに loopback VIP（`10.80.0.100`、`10.80.0.102`）、両 LB ノードへの
    GRE トンネル、ポート 80 の HTTP サーバー（`/healthz` は `ok`、`/` は
    バックエンドのホスト名を返す）を設定します。
-5. `arcalb-operator`/`arcalb-agent` イメージをビルド・ロードし（既存イメージを
-   使う場合は `BUILD_IMAGES=0`）、CRD、RBAC、Operator、Agent DaemonSet を
-   デプロイしてロールアウトを待ちます。
+5. `arcalb-operator`/`arcalb-agent` イメージを Linux control-plane VM 上で
+   ネイティブにビルドし（必要なら Docker を導入。macOS での遅いクロスビルドを
+   回避）、両 LB ノードへロードします（既存イメージは `BUILD_IMAGES=0`）。
+   CRD、RBAC、Operator、Agent DaemonSet をデプロイしてロールアウトを待ちます。
 
 ### ライフサイクル・通信スモークテスト
 
@@ -127,6 +128,26 @@ export KUBECONFIG=/tmp/arcalb-kubeconfig
 - 削除後の Kubernetes オブジェクト、active VPP VIP、FRR 経路、BGP 経路、
   通信の消滅
 
+### 高可用性・障害テストの実行
+
+```bash
+./test/e2e/proxmox/failure-tests.sh
+```
+
+`failure-tests.sh` は v0.9.0 のシナリオ（同一設定再適用と backend 追加/削除で
+VIP と既存 keep-alive 接続を維持、VIP 属性変更の drain/再作成、Agent Pod 強制終了、
+VPP 再起動後の自動再接続/再同期、FRR 再起動後の経路再広報、全 backend 障害時の
+BGP 撤回/復旧、LB ノード障害と ECMP フェイルオーバー、ヘルスチェック flapping 時の
+経路遷移計測、データプレーンのみのネットワーク分断、ノード単位の Kubernetes API 切断）を自動化します。
+実測値・制約は [高可用性と障害復旧の検証](./ha-recovery.ja.md) に記載しています。
+
+ローカル DB 破損、Agent store ファイルシステムのディスク枯渇、Operator 停止、
+Kubernetes API サーバ停止は次で実行します。
+
+```bash
+./test/e2e/proxmox/chaos-tests.sh
+```
+
 ### ラボのデータプレーン補足
 
 - **GRE4 VIP**（`10.80.0.102`）を通信検証に使用します。VPP がクライアント
@@ -143,6 +164,9 @@ export KUBECONFIG=/tmp/arcalb-kubeconfig
 - ラボでは VPP を `25.10-release` に固定しています（`govpp v0.13.0` の
   binapi が VPP 25.10 向けに生成されているため）。Agent は既知の VPP LB API
   の癖も吸収します（[トラブルシューティング](./troubleshooting.ja.md) 参照）。
+- `arcalb-vpp-config.timer` が VPP host-interface と `lb conf` を 5 秒ごとに
+  再適用するため、VPP 再起動後も設定が復元されます。Agent は VPP 再起動後に
+  自動再接続し、キャッシュを破棄して全 VirtualIP を再同期します。
 
 ### 検証結果（v0.8.0 ラボ実行時）
 
@@ -154,6 +178,8 @@ export KUBECONFIG=/tmp/arcalb-kubeconfig
   BGP peer へ広報された。削除時は VPP・FRR・BGP のすべてから撤回された
 - `web-vip` L3DSR 制御プレーン VIP が VPP に 2 backend で programming され、
   FRR/BGP で広報された
+- `failure-tests.sh` の v0.9.0 障害・復旧 8 シナリオがすべて成功しました。詳細は
+  [高可用性と障害復旧の検証](./ha-recovery.ja.md) を参照してください
 
 ### ラボ削除
 
@@ -171,4 +197,7 @@ REMOVE_BRIDGE=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.s
 | `test/e2e/proxmox/create-lab.sh` | Proxmox VM と隔離ブリッジの作成 |
 | `test/e2e/proxmox/provision.sh` | k3s、VPP、FRR、バックエンド、クライアント、arca-lb の構築 |
 | `test/e2e/proxmox/smoke-test.sh` | VirtualIP ライフサイクル、VPP/FRR/BGP、通信、ECMP の検証 |
+| `test/e2e/proxmox/failure-tests.sh` | v0.9.0 高可用性/障害テスト（drain/再作成、再起動、フェイルオーバー、経路撤回、flapping、分断、API 切断） |
+| `test/e2e/proxmox/chaos-tests.sh` | Agent ローカル DB 破損、ディスク枯渇、Operator 停止、Kubernetes API サーバ停止の検証 |
+| `test/e2e/proxmox/conn_probe.py` | 障害テスト用 keep-alive 接続プローブ |
 | `test/e2e/proxmox/destroy-lab.sh` | ラボ VM の削除 |

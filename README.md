@@ -208,6 +208,7 @@ For detailed documentation, see the `docs/` directory:
 - [Agent Update Flow](docs/agent-update-flow.md) - Watcher → reconciler → VPP ApplyVIP trace
 - [Legacy Components](docs/legacy-components.md) - v1 compatibility and deprecation plan
 - [E2E Verification Environment](docs/e2e-lab.md) - kind and Proxmox VPP/FRR lab
+- [High Availability and Recovery Verification](docs/ha-recovery.md) - failure scenarios, measurements, and limitations
 - [Contribution Guide](docs/contributing.md) - How to contribute to the project
 
 ## Contributing

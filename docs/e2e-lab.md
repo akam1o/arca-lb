@@ -102,7 +102,9 @@ The script:
 4. Configures the backends with loopback VIPs (`10.80.0.100`, `10.80.0.102`),
    GRE tunnels to both LB nodes, and an HTTP server on port 80 (`/healthz`
    returns `ok`; `/` returns the backend hostname).
-5. Builds and loads `arcalb-operator`/`arcalb-agent` images (set
+5. Builds `arcalb-operator`/`arcalb-agent` images natively on the Linux
+   control-plane VM (Docker is installed there if needed, avoiding slow
+   cross-platform builds on macOS) and loads them into both LB nodes (set
    `BUILD_IMAGES=0` to reuse already loaded images), deploys the CRD, RBAC,
    Operator, and Agent DaemonSet, and waits for rollout.
 
@@ -129,6 +131,28 @@ export KUBECONFIG=/tmp/arcalb-kubeconfig
 - deletion: Kubernetes object, active VPP VIP, FRR route, BGP route, and traffic
   are all removed.
 
+### Run the high-availability and failure tests
+
+```bash
+./test/e2e/proxmox/failure-tests.sh
+```
+
+`failure-tests.sh` automates the v0.9.0 scenarios: identical reapply and
+backend add/remove preserving the VIP and existing keep-alive connections, VIP
+attribute change drain/recreate, abrupt Agent pod termination, VPP restart
+automatic reconnect/resync, FRR restart route re-advertisement, all-backends
+failure BGP withdrawal/recovery, LB node failure/ECMP failover, rapid
+health-check flapping route transition measurement, data-plane-only network
+partition behavior, and per-node Kubernetes API disconnection. Results, measurements, and limitations are
+documented in [High Availability and Recovery Verification](./ha-recovery.md).
+
+For local DB corruption, disk exhaustion on the Agent store filesystem,
+Operator outage, and Kubernetes API server outage:
+
+```bash
+./test/e2e/proxmox/chaos-tests.sh
+```
+
 ### Notes on the lab data plane
 
 - **GRE4 VIP** (`10.80.0.102`) is used for traffic verification: VPP
@@ -146,6 +170,10 @@ export KUBECONFIG=/tmp/arcalb-kubeconfig
 - The lab pins VPP to `25.10-release` because `govpp v0.13.0` binapi is
   generated from VPP 25.10. The agent also compensates for known VPP LB API
   quirks (see [Troubleshooting](./troubleshooting.md)).
+- `arcalb-vpp-config.timer` re-applies the VPP host-interface and `lb conf`
+  settings every 5 seconds so they survive a VPP restart. The Agent reconnects
+  automatically after a VPP restart, clears cached state, and triggers a full
+  VirtualIP resync.
 
 ### Verified results (v0.8.0 lab run)
 
@@ -158,6 +186,8 @@ export KUBECONFIG=/tmp/arcalb-kubeconfig
   and BGP.
 - `web-vip` L3DSR control-plane VIP was programmed in VPP with 2 backends and
   advertised via FRR/BGP.
+- `failure-tests.sh` passed all eight v0.9.0 failure/recovery scenarios; see
+  [High Availability and Recovery Verification](./ha-recovery.md).
 
 ### Destroy the lab
 
@@ -175,4 +205,7 @@ REMOVE_BRIDGE=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.s
 | `test/e2e/proxmox/create-lab.sh` | Create Proxmox VMs and isolated bridge |
 | `test/e2e/proxmox/provision.sh` | Provision k3s, VPP, FRR, backends, client, and arca-lb |
 | `test/e2e/proxmox/smoke-test.sh` | Full VirtualIP lifecycle, VPP/FRR/BGP, traffic, ECMP checks |
+| `test/e2e/proxmox/failure-tests.sh` | v0.9.0 HA/failure tests (drain/recreate, restart, failover, route withdrawal, flapping, partition, API disconnect) |
+| `test/e2e/proxmox/chaos-tests.sh` | Local Agent DB corruption, disk exhaustion, Operator outage, and Kubernetes API server outage checks |
+| `test/e2e/proxmox/conn_probe.py` | Keep-alive connection probe used by failure tests |
 | `test/e2e/proxmox/destroy-lab.sh` | Destroy lab VMs |

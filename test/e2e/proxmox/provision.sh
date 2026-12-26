@@ -115,7 +115,12 @@ netplan apply
 cat >/usr/local/sbin/arcalb-vpp-config.sh <<SCRIPT
 #!/bin/bash
 set -e
-for i in \$(seq 1 30); do [ -S /run/vpp/cli.sock ] && break; sleep 1; done
+for i in \$(seq 1 30); do
+  if vppctl show version >/dev/null 2>&1; then
+    break
+  fi
+  sleep 1
+done
 ip link set ens19 up || true
 vppctl create host-interface name ens19 >/dev/null 2>&1 || true
 vppctl set interface ip address host-ens19 ${VPP_IP}/24 >/dev/null 2>&1 || true
@@ -128,19 +133,26 @@ cat >/etc/systemd/system/arcalb-vpp-config.service <<UNIT
 [Unit]
 Description=Configure arca-lb VPP host interface
 After=vpp.service
-Requires=vpp.service
 [Service]
 Type=oneshot
-RemainAfterExit=yes
 ExecStart=/usr/local/sbin/arcalb-vpp-config.sh
-[Install]
-WantedBy=multi-user.target
 UNIT
+cat >/etc/systemd/system/arcalb-vpp-config.timer <<'TIMER'
+[Unit]
+Description=Keep arca-lb VPP host interface configured across VPP restarts
+[Timer]
+OnBootSec=5s
+OnUnitActiveSec=5s
+AccuracySec=1s
+[Install]
+WantedBy=timers.target
+TIMER
 systemctl daemon-reload
-systemctl enable arcalb-vpp-config.service >/dev/null
+systemctl reset-failed arcalb-vpp-config.service >/dev/null 2>&1 || true
+systemctl enable --now arcalb-vpp-config.timer >/dev/null
 systemctl restart vpp
 sleep 3
-/usr/local/sbin/arcalb-vpp-config.sh
+systemctl start arcalb-vpp-config.service
 
 sed -i 's/^zebra=no/zebra=yes/; s/^bgpd=no/bgpd=yes/; s/^mgmtd=no/mgmtd=yes/' /etc/frr/daemons
 cat >/etc/frr/frr.conf <<FRR
@@ -248,20 +260,27 @@ for pair in "lb01 10.80.0.21" "lb02 10.80.0.22"; do
 done
 mkdir -p /opt/arcalb-lab
 cat >/opt/arcalb-lab/backend.py <<'PY'
-import http.server, socket, sys
+import http.server, os, socket, sys, threading
 class H(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
     def do_GET(self):
+        status = 200
         if self.path.startswith('/healthz'):
-            body = b'ok\n'
+            if os.path.exists('/tmp/arcalb-unhealthy'):
+                status = 503
+                body = b'unhealthy\n'
+            else:
+                body = b'ok\n'
         else:
             body = (socket.gethostname() + '\n').encode()
-        self.send_response(200)
+        self.send_response(status)
         self.send_header('Content-Type', 'text/plain')
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
         self.wfile.write(body)
     def log_message(self, fmt, *args):
         sys.stderr.write('%s - %s\n' % (self.address_string(), fmt % args))
+threading.Thread(target=lambda: http.server.ThreadingHTTPServer(('0.0.0.0', 8080), H).serve_forever(), daemon=True).start()
 http.server.ThreadingHTTPServer(('0.0.0.0', 80), H).serve_forever()
 PY
 cat >/etc/systemd/system/arcalb-backend.service <<'UNIT'
@@ -300,14 +319,34 @@ done
 kubectl get nodes -o wide
 
 if [ "$BUILD_IMAGES" = "1" ]; then
-  echo "==> building and loading images"
-  docker build --platform linux/amd64 -f "$ROOT/deploy/docker/Dockerfile.operator" \
-    -t "arcalb-operator:${IMAGE_TAG}" "$ROOT"
-  docker build --platform linux/amd64 -f "$ROOT/deploy/docker/Dockerfile.agent" \
-    -t "arcalb-agent:${IMAGE_TAG}" "$ROOT"
+  echo "==> building images on the Linux control-plane VM ($CP)"
+  run_root_script "$CP" <<'EOF'
+set -e
+if ! command -v docker >/dev/null 2>&1; then
+  apt-get update -qq
+  DEBIAN_FRONTEND=noninteractive apt-get install -y docker.io >/dev/null
+fi
+EOF
+  TMP_SRC="$(mktemp -d)"
+  COPYFILE_DISABLE=1 tar --exclude=.git --exclude=.gocache --exclude=.gomodcache \
+    --exclude=.gotmp --exclude=bin --exclude='octavia-driver/.venv' \
+    -czf "$TMP_SRC/src.tar.gz" -C "$ROOT" .
+  scp "${SSH_OPTS[@]}" "$TMP_SRC/src.tar.gz" "${SSH_USER}@${CP}:/tmp/arcalb-src.tar.gz"
+  run_root_script "$CP" "$IMAGE_TAG" <<'EOF'
+set -e
+TAG=$1
+SRC_DIR="$(mktemp -d /tmp/arcalb-src.XXXXXX)"
+tar --no-same-owner -xzf /tmp/arcalb-src.tar.gz -C "$SRC_DIR"
+cd "$SRC_DIR"
+docker build -f deploy/docker/Dockerfile.operator -t "arcalb-operator:${TAG}" .
+docker build -f deploy/docker/Dockerfile.agent -t "arcalb-agent:${TAG}" .
+docker save "arcalb-operator:${TAG}" | gzip >/tmp/arcalb-operator.tar.gz
+docker save "arcalb-agent:${TAG}" | gzip >/tmp/arcalb-agent.tar.gz
+rm -rf "$SRC_DIR"
+EOF
   TMP_IMG="$(mktemp -d)"
-  docker save "arcalb-operator:${IMAGE_TAG}" | gzip >"$TMP_IMG/operator.tar.gz"
-  docker save "arcalb-agent:${IMAGE_TAG}" | gzip >"$TMP_IMG/agent.tar.gz"
+  ssh "${SSH_OPTS[@]}" "${SSH_USER}@${CP}" 'cat /tmp/arcalb-operator.tar.gz' >"$TMP_IMG/operator.tar.gz"
+  ssh "${SSH_OPTS[@]}" "${SSH_USER}@${CP}" 'cat /tmp/arcalb-agent.tar.gz' >"$TMP_IMG/agent.tar.gz"
   for host in "$LB1" "$LB2"; do
     scp "${SSH_OPTS[@]}" "$TMP_IMG/operator.tar.gz" "$TMP_IMG/agent.tar.gz" "${SSH_USER}@${host}:/tmp/"
     run_root_script "$host" <<'EOF'
@@ -316,7 +355,7 @@ k3s ctr images import /tmp/operator.tar.gz >/dev/null
 k3s ctr images import /tmp/agent.tar.gz >/dev/null
 EOF
   done
-  rm -rf "$TMP_IMG"
+  rm -rf "$TMP_SRC" "$TMP_IMG"
 fi
 
 echo "==> deploying arca-lb"
@@ -327,11 +366,6 @@ sed "s|image: arcalb-operator:latest|image: arcalb-operator:${IMAGE_TAG}\n      
 sed "s|image: arcalb-agent:latest|image: arcalb-agent:${IMAGE_TAG}\n          imagePullPolicy: IfNotPresent|" \
   "$ROOT/config/agent/daemonset.yaml" | kubectl apply -f -
 kubectl rollout status deployment/arca-lb-operator -n arca-lb-system --timeout=120s
-kubectl rollout status daemonset/arca-lb-agent -n arca-lb-system --timeout=120s
-# VPP was restarted above; restart the Agent pods so they establish a fresh
-# VPP API connection (automatic VPP reconnect after an established connection
-# breaks is tracked for v0.9.0).
-kubectl rollout restart daemonset/arca-lb-agent -n arca-lb-system >/dev/null
 kubectl rollout status daemonset/arca-lb-agent -n arca-lb-system --timeout=120s
 kubectl get pods -n arca-lb-system -o wide
 echo "provisioning complete"

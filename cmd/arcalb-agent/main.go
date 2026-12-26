@@ -184,6 +184,12 @@ func run() int {
 	reconMgr.SetStatusUpdater(statusUpdater)
 	reconMgr.SetTuningDriftConfig(retainedVIPTuningDriftConfig(cfg.DataPlane.VPPConfig))
 	reconMgr.SetRolloutCoordinator(rolloutCoordinator)
+	if notifier, ok := dp.(dataplane.ReconnectNotifier); ok {
+		notifier.SetReconnectHandler(func() {
+			logger.Info("data plane reconnected; triggering full VirtualIP resync")
+			reconMgr.ReconcileAll()
+		})
+	}
 
 	// Wire health change callback: when health changes, trigger reconcile
 	hcCallback := func(vipKey, backendAddr string, oldState, newState healthcheck.V2BackendState) {

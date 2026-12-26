@@ -27,6 +27,7 @@ dataplane:
   vpp:
     socket_path: "/run/vpp/api.sock"
     connect_timeout: "10s"
+    api_timeout: "5s"
     reconnect_interval: "5s"
     encap_type: "L3DSR"
     dscp: 10
@@ -94,6 +95,7 @@ log:
 | `dataplane.type` | データプレーンバックエンド (`vpp` または `noop`)。必須。 | なし（必須） |
 | `dataplane.vpp.socket_path` | VPP API ソケットパス（空でない文字列） | `/run/vpp/api.sock` |
 | `dataplane.vpp.connect_timeout` | VPP への初回接続タイムアウト。正の値が必要 | `10s` |
+| `dataplane.vpp.api_timeout` | 個々の VPP API リクエストのタイムアウト。正の値が必要 | `5s` |
 | `dataplane.vpp.reconnect_interval` | VPP 接続時のリトライ間隔。正の値が必要 | `5s` |
 | `dataplane.vpp.encap_type` | カプセル化タイプ (`GRE4`、`GRE6`、`L3DSR`、`NAT4`、`NAT6`) | `L3DSR` |
 | `dataplane.vpp.dscp` | L3DSR VIP のデフォルト DSCP（整数 `1`-`63`。L3DSR 以外では無視） | `10` |

@@ -254,11 +254,14 @@ Known VPP LB API behaviors handled by the Agent:
   not resurrect a removed VIP. `show lb vips verbose` may still list `removed`
   entries; check only active entries and `used` backends.
 
-In v0.8.0 the Agent establishes its VPP API connection at startup and does not
-automatically reconnect after an established connection breaks (automatic VPP
-restart recovery is tracked for v0.9.0). After restarting VPP, restart the
-Agent pods (for example `kubectl rollout restart daemonset/arca-lb-agent -n
-arca-lb-system`) so they reconnect and resynchronize configuration.
+The Agent detects a broken VPP connection on its next reconcile, reconnects,
+clears cached VPP state, and triggers a full VirtualIP resync. Recovery time is
+bounded by `agent.reconcileInterval` (30s default) unless a health transition
+triggers an earlier reconcile. Individual VPP API calls are bounded by
+`dataplane.vpp.api_timeout` (5s default); a timeout does not reconnect by
+itself, but the operation retries on the next reconcile. Make sure node-local
+VPP interface/`lb conf` settings persist across a VPP restart (the Proxmox lab
+uses `arcalb-vpp-config.timer`).
 
 ## FRR reports "mgmtd is not running"
 

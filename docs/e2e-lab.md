@@ -142,12 +142,12 @@ backend add/remove preserving the VIP and existing keep-alive connections, VIP
 attribute change drain/recreate, abrupt Agent pod termination, VPP restart
 automatic reconnect/resync, FRR restart route re-advertisement, all-backends
 failure BGP withdrawal/recovery, LB node failure/ECMP failover, rapid
-health-check flapping route transition measurement, and data-plane-only
-network partition behavior. Results, measurements, and limitations are
+health-check flapping route transition measurement, data-plane-only network
+partition behavior, and per-node Kubernetes API disconnection. Results, measurements, and limitations are
 documented in [High Availability and Recovery Verification](./ha-recovery.md).
 
-For local DB corruption, disk exhaustion on the Agent store filesystem, and
-Operator outage:
+For local DB corruption, disk exhaustion on the Agent store filesystem,
+Operator outage, and Kubernetes API server outage:
 
 ```bash
 ./test/e2e/proxmox/chaos-tests.sh
@@ -205,7 +205,7 @@ REMOVE_BRIDGE=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.s
 | `test/e2e/proxmox/create-lab.sh` | Create Proxmox VMs and isolated bridge |
 | `test/e2e/proxmox/provision.sh` | Provision k3s, VPP, FRR, backends, client, and arca-lb |
 | `test/e2e/proxmox/smoke-test.sh` | Full VirtualIP lifecycle, VPP/FRR/BGP, traffic, ECMP checks |
-| `test/e2e/proxmox/failure-tests.sh` | v0.9.0 HA/failure tests (drain/recreate, restart, failover, route withdrawal, flapping, partition) |
-| `test/e2e/proxmox/chaos-tests.sh` | Local Agent DB corruption, disk exhaustion, and Operator outage checks |
+| `test/e2e/proxmox/failure-tests.sh` | v0.9.0 HA/failure tests (drain/recreate, restart, failover, route withdrawal, flapping, partition, API disconnect) |
+| `test/e2e/proxmox/chaos-tests.sh` | Local Agent DB corruption, disk exhaustion, Operator outage, and Kubernetes API server outage checks |
 | `test/e2e/proxmox/conn_probe.py` | Keep-alive connection probe used by failure tests |
 | `test/e2e/proxmox/destroy-lab.sh` | Destroy lab VMs |

@@ -8,6 +8,7 @@
 set -euo pipefail
 
 SSH_USER="${SSH_USER:-ubuntu}"
+CP="${CP:-192.168.1.41}"
 LB1="${LB1:-192.168.1.42}"
 LB2="${LB2:-192.168.1.43}"
 LB1_NODE="${LB1_NODE:-arcalb-lb01}"
@@ -29,6 +30,9 @@ run_lb() {
   local host="$1"
   shift
   ssh "${SSH_OPTS[@]}" "${SSH_USER}@${host}" "$@"
+}
+run_cp() {
+  ssh "${SSH_OPTS[@]}" "${SSH_USER}@${CP}" "$@"
 }
 run_client() {
   ssh "${SSH_OPTS[@]}" "${SSH_USER}@${CLIENT}" "$@"
@@ -70,6 +74,9 @@ EOF
 
 set_client_via_lb1() {
   run_client "sudo ip route replace ${VIP_ADDRESS}/32 via ${LB1_DATA_IP} dev ens19"
+}
+set_client_via_lb2() {
+  run_client "sudo ip route replace ${VIP_ADDRESS}/32 via ${LB2_DATA_IP} dev ens19"
 }
 set_client_ecmp() {
   run_client "sudo ip route replace ${VIP_ADDRESS}/32 nexthop via ${LB1_DATA_IP} dev ens19 nexthop via ${LB2_DATA_IP} dev ens19"
@@ -151,13 +158,14 @@ lb1_agent_store_error_logged() {
 
 restore_all() {
   set +e
-  if run_lb "$LB1" "! mountpoint -q /var/lib/arca-lb && systemctl is-active --quiet k3s-agent && [ ! -f /tmp/arcalb-agent-db.bak ]" >/dev/null 2>&1; then
+  if run_lb "$LB1" "! mountpoint -q /var/lib/arca-lb && systemctl is-active --quiet k3s-agent && [ ! -f /tmp/arcalb-agent-db.bak ]" >/dev/null 2>&1 && run_cp "systemctl is-active --quiet k3s" >/dev/null 2>&1; then
     return 0
   fi
   stop_lb1_agent_runtime >/dev/null 2>&1
   run_lb "$LB1" "if mountpoint -q /var/lib/arca-lb; then sudo umount /var/lib/arca-lb; fi" >/dev/null 2>&1
   run_lb "$LB1" "if [ -f /tmp/arcalb-agent-db.bak ]; then sudo cp -a /tmp/arcalb-agent-db.bak /var/lib/arca-lb/agent.db; sudo rm -f /tmp/arcalb-agent-db.bak; fi" >/dev/null 2>&1
   run_lb "$LB1" "sudo systemctl start k3s-agent" >/dev/null 2>&1
+  run_cp "sudo systemctl start k3s" >/dev/null 2>&1
   apply_vip_manifest 80 1 1 >/dev/null 2>&1
   set_client_ecmp >/dev/null 2>&1
 }
@@ -232,6 +240,25 @@ echo "    PASS: VIP traffic continued during Operator outage"
 kubectl scale deployment/arca-lb-operator -n arca-lb-system --replicas=2 >/dev/null
 kubectl rollout status deployment/arca-lb-operator -n arca-lb-system --timeout=90s >/dev/null
 apply_vip_manifest 80 1 1
+active_vpp_vip_section() {
+  local host="$1"
+  run_lb "$host" "sudo vppctl show lb vips verbose" | awk -v vip="$VIP_ADDRESS" '
+    /^ ip[46]-/ {
+      in_vip = (index($0, vip) > 0 && $0 !~ / removed/)
+      if (in_vip) print
+      next
+    }
+    in_vip { print }
+  '
+}
+active_backend_count() {
+  local host="$1"
+  active_vpp_vip_section "$host" | grep -c ' used' || true
+}
+both_lb_backends_is() {
+  local want="$1"
+  [ "$(active_backend_count "$LB1")" = "$want" ] && [ "$(active_backend_count "$LB2")" = "$want" ]
+}
 vip_status_caught_up() {
   local gen obs
   gen="$(kubectl get virtualip "$VIP_NAME" -o jsonpath='{.metadata.generation}' 2>/dev/null)"
@@ -245,5 +272,63 @@ if ! curl_vip 80; then
 fi
 elapsed=$(( $(date +%s) - start ))
 echo "    PASS: Operator outage recovery completed in ${elapsed}s"
+
+vip_status_caught_up() {
+  local gen obs
+  gen="$(kubectl get virtualip "$VIP_NAME" -o jsonpath='{.metadata.generation}' 2>/dev/null)"
+  obs="$(kubectl get virtualip "$VIP_NAME" -o jsonpath='{.status.observedGeneration}' 2>/dev/null)"
+  [ -n "$gen" ] && [ "$gen" = "$obs" ]
+}
+api_ready() {
+  kubectl --request-timeout=3s get nodes >/dev/null 2>&1
+}
+api_unreachable() {
+  ! kubectl --request-timeout=2s get nodes >/dev/null 2>&1
+}
+all_agents_ready() {
+  local status
+  status="$(kubectl get daemonset arca-lb-agent -n arca-lb-system -o jsonpath='{.status.numberReady}/{.status.desiredNumberScheduled}' 2>/dev/null)"
+  [ "$status" = "2/2" ]
+}
+operator_ready() {
+  local status
+  status="$(kubectl get deployment arca-lb-operator -n arca-lb-system -o jsonpath='{.status.availableReplicas}' 2>/dev/null)"
+  [ "$status" = "2" ]
+}
+
+echo "==> 4. Kubernetes API server outage: traffic continues; cluster recovers"
+start=$(date +%s)
+run_cp "sudo systemctl stop k3s" >/dev/null
+wait_until "Kubernetes API unreachable" 30 api_unreachable
+set_client_via_lb1
+if ! curl_vip 80; then
+  echo "error: VIP traffic via LB1 failed during Kubernetes API outage" >&2
+  exit 1
+fi
+set_client_via_lb2
+if ! curl_vip 80; then
+  echo "error: VIP traffic via LB2 failed during Kubernetes API outage" >&2
+  exit 1
+fi
+set_client_ecmp
+echo "    PASS: VIP traffic via both LB nodes continued during Kubernetes API outage"
+run_cp "sudo systemctl start k3s" >/dev/null
+wait_until "Kubernetes API recovered" 90 api_ready
+wait_until "Operator ready after API recovery" 60 operator_ready
+wait_until "Agent DaemonSet ready after API recovery" 60 all_agents_ready
+wait_until "VIP status observedGeneration caught up after API recovery" 60 vip_status_caught_up
+# Verify both Agents actually resume receiving VirtualIP updates after recovery.
+kubectl patch virtualip "$VIP_NAME" --type=json \
+  -p="[{\"op\":\"replace\",\"path\":\"/spec/backends\",\"value\":[{\"address\":\"${BACKEND1}\",\"weight\":1}]}]" >/dev/null
+wait_until "both Agents applied a VIP change after API recovery" 120 both_lb_backends_is 1
+apply_vip_manifest 80 1 1 >/dev/null
+wait_until "both Agents restored both backends after API recovery" 120 both_lb_backends_is 2
+wait_until "VIP status observedGeneration caught up after post-recovery change" 60 vip_status_caught_up
+if ! curl_vip 80; then
+  echo "error: VIP traffic failed after Kubernetes API recovery" >&2
+  exit 1
+fi
+elapsed=$(( $(date +%s) - start ))
+echo "    PASS: Kubernetes API outage recovery completed in ${elapsed}s"
 
 echo "all Proxmox chaos tests passed"

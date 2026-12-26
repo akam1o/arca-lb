@@ -138,11 +138,11 @@ export KUBECONFIG=/tmp/arcalb-kubeconfig
 VIP と既存 keep-alive 接続を維持、VIP 属性変更の drain/再作成、Agent Pod 強制終了、
 VPP 再起動後の自動再接続/再同期、FRR 再起動後の経路再広報、全 backend 障害時の
 BGP 撤回/復旧、LB ノード障害と ECMP フェイルオーバー、ヘルスチェック flapping 時の
-経路遷移計測、データプレーンのみのネットワーク分断）を自動化します。
+経路遷移計測、データプレーンのみのネットワーク分断、ノード単位の Kubernetes API 切断）を自動化します。
 実測値・制約は [高可用性と障害復旧の検証](./ha-recovery.ja.md) に記載しています。
 
-ローカル DB 破損、Agent store ファイルシステムのディスク枯渇、Operator 停止は
-次で実行します。
+ローカル DB 破損、Agent store ファイルシステムのディスク枯渇、Operator 停止、
+Kubernetes API サーバ停止は次で実行します。
 
 ```bash
 ./test/e2e/proxmox/chaos-tests.sh
@@ -197,7 +197,7 @@ REMOVE_BRIDGE=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.s
 | `test/e2e/proxmox/create-lab.sh` | Proxmox VM と隔離ブリッジの作成 |
 | `test/e2e/proxmox/provision.sh` | k3s、VPP、FRR、バックエンド、クライアント、arca-lb の構築 |
 | `test/e2e/proxmox/smoke-test.sh` | VirtualIP ライフサイクル、VPP/FRR/BGP、通信、ECMP の検証 |
-| `test/e2e/proxmox/failure-tests.sh` | v0.9.0 高可用性/障害テスト（drain/再作成、再起動、フェイルオーバー、経路撤回、flapping、分断） |
-| `test/e2e/proxmox/chaos-tests.sh` | Agent ローカル DB 破損、ディスク枯渇、Operator 停止の検証 |
+| `test/e2e/proxmox/failure-tests.sh` | v0.9.0 高可用性/障害テスト（drain/再作成、再起動、フェイルオーバー、経路撤回、flapping、分断、API 切断） |
+| `test/e2e/proxmox/chaos-tests.sh` | Agent ローカル DB 破損、ディスク枯渇、Operator 停止、Kubernetes API サーバ停止の検証 |
 | `test/e2e/proxmox/conn_probe.py` | 障害テスト用 keep-alive 接続プローブ |
 | `test/e2e/proxmox/destroy-lab.sh` | ラボ VM の削除 |

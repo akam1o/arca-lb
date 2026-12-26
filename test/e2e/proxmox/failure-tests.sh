@@ -210,6 +210,23 @@ both_lb_port_ready() {
 }
 both_lb_port80_ready() { both_lb_port_ready 80; }
 
+block_lb1_api() {
+  run_lb "$LB1" "for spec in 'OUTPUT -d 192.168.1.41 --dport 6443' 'INPUT -s 192.168.1.41 --sport 6443' 'OUTPUT -d 10.43.0.1 --dport 443' 'INPUT -s 10.43.0.1 --sport 443'; do set -- \$spec; chain=\$1; shift; if ! sudo iptables -C \$chain -p tcp \$@ -j REJECT --reject-with tcp-reset 2>/dev/null; then sudo iptables -I \$chain 1 -p tcp \$@ -j REJECT --reject-with tcp-reset; fi; done; sudo ss -K dst 10.43.0.1 dport = 443 >/dev/null 2>&1 || true"
+}
+unblock_lb1_api() {
+  run_lb "$LB1" "for spec in 'OUTPUT -d 192.168.1.41 --dport 6443' 'INPUT -s 192.168.1.41 --sport 6443' 'OUTPUT -d 10.43.0.1 --dport 443' 'INPUT -s 10.43.0.1 --sport 443'; do set -- \$spec; chain=\$1; shift; while sudo iptables -C \$chain -p tcp \$@ -j REJECT --reject-with tcp-reset 2>/dev/null; do sudo iptables -D \$chain -p tcp \$@ -j REJECT --reject-with tcp-reset; done; done; true"
+}
+lb1_active_backends_is_1() { [ "$(active_backend_count "$LB1")" = "1" ]; }
+lb2_active_backends_is_1() { [ "$(active_backend_count "$LB2")" = "1" ]; }
+lb1_active_backends_is_2() { [ "$(active_backend_count "$LB1")" = "2" ]; }
+lb2_active_backends_is_2() { [ "$(active_backend_count "$LB2")" = "2" ]; }
+vip_status_caught_up() {
+  local gen obs
+  gen="$(kubectl get virtualip "$VIP_NAME" -o jsonpath='{.metadata.generation}' 2>/dev/null)"
+  obs="$(kubectl get virtualip "$VIP_NAME" -o jsonpath='{.status.observedGeneration}' 2>/dev/null)"
+  [ -n "$gen" ] && [ "$gen" = "$obs" ]
+}
+
 restore_all() {
   set +e
   for host in "$BE1" "$BE2"; do
@@ -221,6 +238,7 @@ restore_all() {
     run_backend "$host" "sudo rm -f /tmp/arcalb-unhealthy" >/dev/null 2>&1
   done
   run_client "sudo tc qdisc del dev ens19 root >/dev/null 2>&1 || true" >/dev/null 2>&1
+  unblock_lb1_api >/dev/null 2>&1 || true
   apply_vip_manifest 80 "$(both_backends_yaml)" >/dev/null 2>&1
   set_client_ecmp >/dev/null 2>&1
   rm -f /tmp/arcalb-conn-probe.out
@@ -530,5 +548,41 @@ set_client_via_lb1
 wait_until "traffic restored via LB1 after partition cleared" 30 run_client "curl -sf --max-time 2 http://${VIP_ADDRESS}/ >/dev/null"
 set_client_ecmp
 echo "    PASS: partition cleared and traffic restored (manual convergence required; BFD not available in v0.9.0)"
+
+echo "==> 11. Kubernetes API disconnection from LB1: cached config serves; pending change applies after reconnect"
+set_client_via_lb1
+wait_until "baseline traffic via LB1 before API disconnect" 15 run_client "curl -sf --max-time 2 http://${VIP_ADDRESS}/ >/dev/null"
+block_lb1_api
+sleep 2
+kubectl patch virtualip "$VIP_NAME" --type=json \
+  -p="[{\"op\":\"replace\",\"path\":\"/spec/backends\",\"value\":[{\"address\":\"${BACKEND1}\",\"weight\":1}]}]" >/dev/null
+wait_until "LB2 applied pending backend change while LB1 API was blocked" 30 lb2_active_backends_is_1
+sleep 3
+if [ "$(active_backend_count "$LB1")" != "2" ]; then
+  echo "error: LB1 applied VIP change while its Kubernetes API connection was blocked" >&2
+  exit 1
+fi
+if ! curl_vip 80 >/dev/null; then
+  echo "error: LB1 stopped serving cached VIP configuration during API disconnect" >&2
+  exit 1
+fi
+echo "    PASS: LB1 kept serving cached config (2 backends) while disconnected; LB2 applied the change"
+start=$(date +%s)
+unblock_lb1_api
+wait_until "LB1 reconnected and applied pending backend change" 60 lb1_active_backends_is_1
+wait_until "VIP status observedGeneration caught up after LB1 reconnect" 60 vip_status_caught_up
+reconnect_elapsed=$(( $(date +%s) - start ))
+echo "    PASS: LB1 reconnected and applied pending change in ${reconnect_elapsed}s"
+apply_vip_manifest 80 "$(both_backends_yaml)"
+wait_vip_healthy "" 2
+for _ in $(seq 1 30); do
+  if lb1_active_backends_is_2 && lb2_active_backends_is_2; then break; fi
+  sleep 1
+done
+if ! lb1_active_backends_is_2 || ! lb2_active_backends_is_2; then
+  echo "error: backend restore did not return both nodes to 2 active backends" >&2
+  exit 1
+fi
+set_client_ecmp
 
 echo "all Proxmox failure tests passed"

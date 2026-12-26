@@ -6,7 +6,7 @@ This document records the failure scenarios, automation, measurements, known
 limitations, and manual recovery conditions verified for v0.9.0. The
 reproducible environment is the Proxmox lab described in
 [E2E Verification Environment](./e2e-lab.md); the automated checks live in
-`test/e2e/proxmox/failure-tests.sh`.
+`test/e2e/proxmox/failure-tests.sh` and `test/e2e/proxmox/chaos-tests.sh`.
 
 ## Test environment
 
@@ -28,13 +28,20 @@ observed by `failure-tests.sh` or the manual chaos checks below.
 | Scenario | Expected behavior | Observed result | Manual action |
 | --- | --- | --- | --- |
 | Agent restart (including abrupt pod deletion) | Existing traffic continues; Agent resynchronizes after restart | Existing HTTP keep-alive connection through the VIP survived `kubectl delete pod --grace-period=0 --force`; new Agent adopted the retained VPP VIP and backends and reconciled within ~1-2s | None |
-| Operator outage / Kubernetes API disconnection | Traffic continues with last known good configuration; pending changes apply after recovery | Operator outage automated in `chaos-tests.sh` (test 3): scaling Operator to 0 kept VIP traffic working, VIP updates still applied via Agents, and scaling back to 2 restored status aggregation (`observedGeneration` caught up) in ~14s. Kubernetes API disconnection is not automated: Agents keep VPP state and cached desired config and resync on informer reconnect; status aggregation is stale until recovery. | None; verify API connectivity and Operator health |
-| VPP restart | VIP and backend configuration restored automatically | Agent reconnects on the next reconcile, clears cached VPP state, and triggers full VirtualIP resync. Measured traffic recovery: 11s, 23s, and 24s across runs. `arcalb-vpp-config.timer` restores the lab host-interface and `lb conf` within ~5s. Existing TCP connections reset because VPP state is lost. | None in production when VPP startup config persists; lab uses the timer |
-| FRR restart | Eligible routes are advertised again | Agent safety-net reconcile re-announces the static VIP route and BGP path; measured 21s-58s depending on reconcile phase (28s in the latest run) | None |
+| Operator outage / Kubernetes API disconnection | Traffic continues with last known good configuration; pending changes apply after recovery | Operator outage automated in `chaos-tests.sh` (test 3): scaling Operator to 0 kept VIP traffic working, VIP updates still applied via Agents, and scaling back to 2 restored status aggregation (`observedGeneration` caught up) in ~13-16s. Kubernetes API server outage automated in `chaos-tests.sh` (test 4): stopping `k3s` on the control-plane VM left VIP traffic working through both LB nodes; after restarting, API, Operator, Agents, and a post-recovery VIP change converged in ~11-19s total (Agents applied the change in ~7s). Per-node API disconnection automated in `failure-tests.sh` (test 11): blocking LB1's API traffic kept LB1 serving its cached configuration (2 backends) while LB2 applied a 1-backend change; after unblocking, LB1 reconnected and applied the pending change in ~3s. | None; verify API connectivity and Operator health |
+| VPP restart | VIP and backend configuration restored automatically | Agent reconnects on the next reconcile, clears cached VPP state, and triggers full VirtualIP resync. Measured traffic recovery: 11s, 22s, 23s, and 24s across runs. `arcalb-vpp-config.timer` restores the lab host-interface and `lb conf` within ~5s. Existing TCP connections reset because VPP state is lost. | None in production when VPP startup config persists; lab uses the timer |
+| FRR restart | Eligible routes are advertised again | Agent safety-net reconcile re-announces the static VIP route and BGP path; measured 21s-59s depending on reconcile phase (58s in the latest run) | None |
 | Partial backend failure | New connections go to healthy backends | Removing a backend from the VIP does not recreate the VIP; new connections use only healthy backends. Existing keep-alive connections to the removed backend continued to be forwarded until closed (VPP flow entry retained). | None |
 | All backends fail and recover | Routes withdrawn and re-advertised according to policy | Client BGP route withdrawn in ~3-8s after health checks failed; VIP `Serving=False` and `RouteAdvertised=False`; traffic failed. Recovery re-advertised BGP route and traffic within ~4-5s. | None |
-| LB node failure | ECMP converges and surviving nodes accept new connections | Stopping FRR+VPP on LB1 withdrew its BGP path immediately; LB2 served traffic immediately after client route convergence. LB1 recovered in ~46-50s (44-48s in recent runs; VPP timer + Agent reconnect + route re-advertise) and ECMP resumed on both nodes. Existing connections on failed LB1 reset. | Upstream BGP/ECMP must converge; no BFD in v0.9.0 |
+| LB node failure | ECMP converges and surviving nodes accept new connections | Stopping FRR+VPP on LB1 withdrew its BGP path immediately; LB2 served traffic immediately after client route convergence. LB1 recovered in ~46-50s (43-49s in recent runs; VPP timer + Agent reconnect + route re-advertise) and ECMP resumed on both nodes. Existing connections on failed LB1 reset. | Upstream BGP/ECMP must converge; no BFD in v0.9.0 |
 | Local database corruption | State can be safely restored from Kubernetes | Automated in `test/e2e/proxmox/chaos-tests.sh`: stop LB1 Agent runtime, delete `/var/lib/arca-lb/agent.db`, restart. Agent rebuilt local state from Kubernetes/VPP and traffic/route recovered in ~10-15s. | Remove corrupted DB and restart Agent (automated in lab) |
+
+- **Kubernetes API disconnection**: per-node disconnection (test 11) blocked
+  LB1's API traffic in both directions and reset its watch connection. The
+  Agent kept the last known configuration in VPP and kept serving; pending
+  changes on the API server applied after connectivity returned. A full API
+  server outage (chaos test 4) showed the same cached-config behavior, and
+  both Agents resumed receiving updates after the control plane returned.
 
 ## VIP recreation rules
 

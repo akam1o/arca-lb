@@ -86,6 +86,6 @@ targets get separate UUIDs, snapshots and status reports.
 
 - CRD-source Agents still use the local bbolt store for compatibility; the
   Controller source is stateless.
-- Delta synchronization and active-active Controller failover are planned for
-  v0.19.
+- Delta synchronization and active-active Controller behavior are covered in
+  [Controller Availability and Delta Synchronization](./controller-availability.md).
 - Bare-metal/VM packaging and systemd deployment are planned for v0.20.

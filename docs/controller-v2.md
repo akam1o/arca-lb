@@ -238,6 +238,6 @@ configuration and history persist across reconnects.
 - v0.18 adds a stateless Controller-stream Agent source (`agent.source: controller`);
   the CRD watch source remains available for incremental node migration. See
   [Stateless Controller-Stream Agent](./stateless-agent.md).
-- Active-active Controllers and delta synchronization are planned for v0.19.
+- v0.19 adds active-active Controllers, session epochs and delta synchronization; see [Controller Availability and Delta Synchronization](./controller-availability.md).
 - Dedicated etcd backup/restore and certificate rotation procedures are
   expanded in v0.23.

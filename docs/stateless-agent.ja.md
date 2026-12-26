@@ -57,5 +57,5 @@ Agent 証明書の識別子（URI SAN 優先、次に DNS SAN、CN）を不変�
 ## 制限事項
 
 - CRD ソース Agent は互換性のためローカル bbolt store を使用します。Controller ソースはステートレスです。
-- 差分同期と Active-Active Controller フェイルオーバーは v0.19 で予定しています。
+- 差分同期と Active-Active Controller の動作は [Controller 高可用性と差分同期](./controller-availability.ja.md) を参照してください。
 - ベアメタル/VM 向けパッケージと systemd 展開は v0.20 で予定しています。

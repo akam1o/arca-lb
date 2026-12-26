@@ -161,6 +161,9 @@ func (s *Store) changeKey(revision int64) string {
 	return fmt.Sprintf("%s/changes/%020d", s.keyPrefix, revision)
 }
 func (s *Store) changePrefix() string { return s.keyPrefix + "/changes/" }
+func (s *Store) sessionKey(uuid string) string {
+	return s.keyPrefix + "/sessions/" + uuid
+}
 
 func (s *Store) GetRevision(ctx context.Context) (int64, error) {
 	ctx, cancel := s.contextWithTimeout(ctx)
@@ -314,6 +317,97 @@ type idempotencyRecord struct {
 	Changed     bool   `json:"changed"`
 }
 
+func (s *Store) NextAgentSession(ctx context.Context, agentUUID string) (int64, error) {
+	if agentUUID == "" {
+		return 0, fmt.Errorf("%w: agent UUID is required", store.ErrInvalidInput)
+	}
+	for attempt := 0; attempt < commitMaxRetries; attempt++ {
+		reqCtx, cancel := s.contextWithTimeout(ctx)
+		resp, err := s.client.Get(reqCtx, s.sessionKey(agentUUID))
+		if err != nil {
+			cancel()
+			return 0, fmt.Errorf("failed to read agent session epoch: %w", err)
+		}
+		current := int64(0)
+		modRevision := int64(0)
+		exists := len(resp.Kvs) > 0
+		if exists {
+			modRevision = resp.Kvs[0].ModRevision
+			current, err = strconv.ParseInt(string(resp.Kvs[0].Value), 10, 64)
+			if err != nil {
+				cancel()
+				return 0, fmt.Errorf("invalid agent session epoch: %w", err)
+			}
+		}
+		next := current + 1
+		var cmp clientv3.Cmp
+		if exists {
+			cmp = clientv3.Compare(clientv3.ModRevision(s.sessionKey(agentUUID)), "=", modRevision)
+		} else {
+			cmp = clientv3.Compare(clientv3.Version(s.sessionKey(agentUUID)), "=", 0)
+		}
+		txn, err := s.client.Txn(reqCtx).If(cmp).Then(clientv3.OpPut(s.sessionKey(agentUUID), strconv.FormatInt(next, 10))).Commit()
+		cancel()
+		if err != nil {
+			return 0, fmt.Errorf("failed to allocate agent session epoch: %w", err)
+		}
+		if txn.Succeeded {
+			return next, nil
+		}
+	}
+	return 0, fmt.Errorf("failed to allocate agent session epoch after %d attempts", commitMaxRetries)
+}
+
+func (s *Store) RecordAgentReport(ctx context.Context, report store.AgentReport) (bool, error) {
+	if report.AgentUUID == "" {
+		return false, fmt.Errorf("%w: agent UUID is required", store.ErrInvalidInput)
+	}
+	for attempt := 0; attempt < commitMaxRetries; attempt++ {
+		reqCtx, cancel := s.contextWithTimeout(ctx)
+		key := s.reportKey(report.AgentUUID)
+		resp, err := s.client.Get(reqCtx, key)
+		if err != nil {
+			cancel()
+			return false, fmt.Errorf("failed to read agent report: %w", err)
+		}
+		exists := len(resp.Kvs) > 0
+		modRevision := int64(0)
+		if exists {
+			modRevision = resp.Kvs[0].ModRevision
+			var existing store.AgentReport
+			if err := json.Unmarshal(resp.Kvs[0].Value, &existing); err != nil {
+				cancel()
+				return false, fmt.Errorf("failed to decode agent report: %w", err)
+			}
+			if report.SessionEpoch < existing.SessionEpoch ||
+				(report.SessionEpoch == existing.SessionEpoch && report.Revision < existing.Revision) {
+				cancel()
+				return false, nil
+			}
+		}
+		data, err := json.Marshal(report)
+		if err != nil {
+			cancel()
+			return false, err
+		}
+		var cmp clientv3.Cmp
+		if exists {
+			cmp = clientv3.Compare(clientv3.ModRevision(key), "=", modRevision)
+		} else {
+			cmp = clientv3.Compare(clientv3.Version(key), "=", 0)
+		}
+		txn, err := s.client.Txn(reqCtx).If(cmp).Then(clientv3.OpPut(key, string(data))).Commit()
+		cancel()
+		if err != nil {
+			return false, fmt.Errorf("failed to store agent report: %w", err)
+		}
+		if txn.Succeeded {
+			return true, nil
+		}
+	}
+	return false, fmt.Errorf("failed to store agent report after %d attempts", commitMaxRetries)
+}
+
 func (s *Store) Commit(ctx context.Context, changes store.ChangeSet) (store.CommitResult, error) {
 	if err := store.ValidateChangeSet(changes); err != nil {
 		return store.CommitResult{}, err
@@ -454,13 +548,24 @@ func (s *Store) commitOnce(ctx context.Context, changes store.ChangeSet, fingerp
 		}
 	}
 	for _, key := range changes.VIPsDelete {
+		existingResp, err := s.client.Get(ctx, s.vipKey(key.Namespace, key.Name))
+		if err != nil {
+			return store.CommitResult{}, false, fmt.Errorf("failed to read VIP before delete: %w", err)
+		}
 		changed, err := del(s.vipKey(key.Namespace, key.Name), &mutations)
 		if err != nil {
 			return store.CommitResult{}, false, err
 		}
 		if changed {
 			configChanged = true
-			appliedConfig.VIPsDelete = append(appliedConfig.VIPsDelete, key)
+			deletedKey := key
+			if len(existingResp.Kvs) > 0 {
+				var existing store.VirtualIP
+				if err := json.Unmarshal(existingResp.Kvs[0].Value, &existing); err == nil {
+					deletedKey.ClusterRef = existing.ClusterRef
+				}
+			}
+			appliedConfig.VIPsDelete = append(appliedConfig.VIPsDelete, deletedKey)
 		}
 	}
 	for _, agent := range changes.AgentsPut {

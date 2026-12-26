@@ -967,6 +967,126 @@ func (x *ConfigSnapshot) GetVips() []*VirtualIPConfig {
 	return nil
 }
 
+type VirtualIPRef struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Namespace     string                 `protobuf:"bytes,1,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VirtualIPRef) Reset() {
+	*x = VirtualIPRef{}
+	mi := &file_controller_v1_controller_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VirtualIPRef) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VirtualIPRef) ProtoMessage() {}
+
+func (x *VirtualIPRef) ProtoReflect() protoreflect.Message {
+	mi := &file_controller_v1_controller_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VirtualIPRef.ProtoReflect.Descriptor instead.
+func (*VirtualIPRef) Descriptor() ([]byte, []int) {
+	return file_controller_v1_controller_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *VirtualIPRef) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
+func (x *VirtualIPRef) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+type ConfigDelta struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	BaseRevision  int64                  `protobuf:"varint,1,opt,name=base_revision,json=baseRevision,proto3" json:"base_revision,omitempty"`
+	Revision      int64                  `protobuf:"varint,2,opt,name=revision,proto3" json:"revision,omitempty"`
+	UpsertVips    []*VirtualIPConfig     `protobuf:"bytes,3,rep,name=upsert_vips,json=upsertVips,proto3" json:"upsert_vips,omitempty"`
+	DeleteVips    []*VirtualIPRef        `protobuf:"bytes,4,rep,name=delete_vips,json=deleteVips,proto3" json:"delete_vips,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConfigDelta) Reset() {
+	*x = ConfigDelta{}
+	mi := &file_controller_v1_controller_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConfigDelta) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConfigDelta) ProtoMessage() {}
+
+func (x *ConfigDelta) ProtoReflect() protoreflect.Message {
+	mi := &file_controller_v1_controller_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConfigDelta.ProtoReflect.Descriptor instead.
+func (*ConfigDelta) Descriptor() ([]byte, []int) {
+	return file_controller_v1_controller_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *ConfigDelta) GetBaseRevision() int64 {
+	if x != nil {
+		return x.BaseRevision
+	}
+	return 0
+}
+
+func (x *ConfigDelta) GetRevision() int64 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
+}
+
+func (x *ConfigDelta) GetUpsertVips() []*VirtualIPConfig {
+	if x != nil {
+		return x.UpsertVips
+	}
+	return nil
+}
+
+func (x *ConfigDelta) GetDeleteVips() []*VirtualIPRef {
+	if x != nil {
+		return x.DeleteVips
+	}
+	return nil
+}
+
 type UpsertDeploymentTargetRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Target        *DeploymentTarget      `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
@@ -976,7 +1096,7 @@ type UpsertDeploymentTargetRequest struct {
 
 func (x *UpsertDeploymentTargetRequest) Reset() {
 	*x = UpsertDeploymentTargetRequest{}
-	mi := &file_controller_v1_controller_proto_msgTypes[10]
+	mi := &file_controller_v1_controller_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -988,7 +1108,7 @@ func (x *UpsertDeploymentTargetRequest) String() string {
 func (*UpsertDeploymentTargetRequest) ProtoMessage() {}
 
 func (x *UpsertDeploymentTargetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controller_v1_controller_proto_msgTypes[10]
+	mi := &file_controller_v1_controller_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1001,7 +1121,7 @@ func (x *UpsertDeploymentTargetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpsertDeploymentTargetRequest.ProtoReflect.Descriptor instead.
 func (*UpsertDeploymentTargetRequest) Descriptor() ([]byte, []int) {
-	return file_controller_v1_controller_proto_rawDescGZIP(), []int{10}
+	return file_controller_v1_controller_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *UpsertDeploymentTargetRequest) GetTarget() *DeploymentTarget {
@@ -1021,7 +1141,7 @@ type UpsertDeploymentTargetResponse struct {
 
 func (x *UpsertDeploymentTargetResponse) Reset() {
 	*x = UpsertDeploymentTargetResponse{}
-	mi := &file_controller_v1_controller_proto_msgTypes[11]
+	mi := &file_controller_v1_controller_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1033,7 +1153,7 @@ func (x *UpsertDeploymentTargetResponse) String() string {
 func (*UpsertDeploymentTargetResponse) ProtoMessage() {}
 
 func (x *UpsertDeploymentTargetResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controller_v1_controller_proto_msgTypes[11]
+	mi := &file_controller_v1_controller_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1046,7 +1166,7 @@ func (x *UpsertDeploymentTargetResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpsertDeploymentTargetResponse.ProtoReflect.Descriptor instead.
 func (*UpsertDeploymentTargetResponse) Descriptor() ([]byte, []int) {
-	return file_controller_v1_controller_proto_rawDescGZIP(), []int{11}
+	return file_controller_v1_controller_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *UpsertDeploymentTargetResponse) GetRevision() int64 {
@@ -1072,7 +1192,7 @@ type UpsertAgentRegistrationRequest struct {
 
 func (x *UpsertAgentRegistrationRequest) Reset() {
 	*x = UpsertAgentRegistrationRequest{}
-	mi := &file_controller_v1_controller_proto_msgTypes[12]
+	mi := &file_controller_v1_controller_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1084,7 +1204,7 @@ func (x *UpsertAgentRegistrationRequest) String() string {
 func (*UpsertAgentRegistrationRequest) ProtoMessage() {}
 
 func (x *UpsertAgentRegistrationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controller_v1_controller_proto_msgTypes[12]
+	mi := &file_controller_v1_controller_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1097,7 +1217,7 @@ func (x *UpsertAgentRegistrationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpsertAgentRegistrationRequest.ProtoReflect.Descriptor instead.
 func (*UpsertAgentRegistrationRequest) Descriptor() ([]byte, []int) {
-	return file_controller_v1_controller_proto_rawDescGZIP(), []int{12}
+	return file_controller_v1_controller_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *UpsertAgentRegistrationRequest) GetAgent() *AgentRegistration {
@@ -1118,7 +1238,7 @@ type UpsertAgentRegistrationResponse struct {
 
 func (x *UpsertAgentRegistrationResponse) Reset() {
 	*x = UpsertAgentRegistrationResponse{}
-	mi := &file_controller_v1_controller_proto_msgTypes[13]
+	mi := &file_controller_v1_controller_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1130,7 +1250,7 @@ func (x *UpsertAgentRegistrationResponse) String() string {
 func (*UpsertAgentRegistrationResponse) ProtoMessage() {}
 
 func (x *UpsertAgentRegistrationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controller_v1_controller_proto_msgTypes[13]
+	mi := &file_controller_v1_controller_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1143,7 +1263,7 @@ func (x *UpsertAgentRegistrationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpsertAgentRegistrationResponse.ProtoReflect.Descriptor instead.
 func (*UpsertAgentRegistrationResponse) Descriptor() ([]byte, []int) {
-	return file_controller_v1_controller_proto_rawDescGZIP(), []int{13}
+	return file_controller_v1_controller_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *UpsertAgentRegistrationResponse) GetAgent() *AgentRegistration {
@@ -1180,7 +1300,7 @@ type ImportSnapshotRequest struct {
 
 func (x *ImportSnapshotRequest) Reset() {
 	*x = ImportSnapshotRequest{}
-	mi := &file_controller_v1_controller_proto_msgTypes[14]
+	mi := &file_controller_v1_controller_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1192,7 +1312,7 @@ func (x *ImportSnapshotRequest) String() string {
 func (*ImportSnapshotRequest) ProtoMessage() {}
 
 func (x *ImportSnapshotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controller_v1_controller_proto_msgTypes[14]
+	mi := &file_controller_v1_controller_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1205,7 +1325,7 @@ func (x *ImportSnapshotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportSnapshotRequest.ProtoReflect.Descriptor instead.
 func (*ImportSnapshotRequest) Descriptor() ([]byte, []int) {
-	return file_controller_v1_controller_proto_rawDescGZIP(), []int{14}
+	return file_controller_v1_controller_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ImportSnapshotRequest) GetSource() string {
@@ -1255,7 +1375,7 @@ type ImportSnapshotResponse struct {
 
 func (x *ImportSnapshotResponse) Reset() {
 	*x = ImportSnapshotResponse{}
-	mi := &file_controller_v1_controller_proto_msgTypes[15]
+	mi := &file_controller_v1_controller_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1267,7 +1387,7 @@ func (x *ImportSnapshotResponse) String() string {
 func (*ImportSnapshotResponse) ProtoMessage() {}
 
 func (x *ImportSnapshotResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controller_v1_controller_proto_msgTypes[15]
+	mi := &file_controller_v1_controller_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1280,7 +1400,7 @@ func (x *ImportSnapshotResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportSnapshotResponse.ProtoReflect.Descriptor instead.
 func (*ImportSnapshotResponse) Descriptor() ([]byte, []int) {
-	return file_controller_v1_controller_proto_rawDescGZIP(), []int{15}
+	return file_controller_v1_controller_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ImportSnapshotResponse) GetRevision() int64 {
@@ -1320,7 +1440,7 @@ type GetAgentReportRequest struct {
 
 func (x *GetAgentReportRequest) Reset() {
 	*x = GetAgentReportRequest{}
-	mi := &file_controller_v1_controller_proto_msgTypes[16]
+	mi := &file_controller_v1_controller_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1332,7 +1452,7 @@ func (x *GetAgentReportRequest) String() string {
 func (*GetAgentReportRequest) ProtoMessage() {}
 
 func (x *GetAgentReportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controller_v1_controller_proto_msgTypes[16]
+	mi := &file_controller_v1_controller_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1345,7 +1465,7 @@ func (x *GetAgentReportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAgentReportRequest.ProtoReflect.Descriptor instead.
 func (*GetAgentReportRequest) Descriptor() ([]byte, []int) {
-	return file_controller_v1_controller_proto_rawDescGZIP(), []int{16}
+	return file_controller_v1_controller_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *GetAgentReportRequest) GetAgentUuid() string {
@@ -1365,7 +1485,7 @@ type GetAgentReportResponse struct {
 
 func (x *GetAgentReportResponse) Reset() {
 	*x = GetAgentReportResponse{}
-	mi := &file_controller_v1_controller_proto_msgTypes[17]
+	mi := &file_controller_v1_controller_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1377,7 +1497,7 @@ func (x *GetAgentReportResponse) String() string {
 func (*GetAgentReportResponse) ProtoMessage() {}
 
 func (x *GetAgentReportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controller_v1_controller_proto_msgTypes[17]
+	mi := &file_controller_v1_controller_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1390,7 +1510,7 @@ func (x *GetAgentReportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAgentReportResponse.ProtoReflect.Descriptor instead.
 func (*GetAgentReportResponse) Descriptor() ([]byte, []int) {
-	return file_controller_v1_controller_proto_rawDescGZIP(), []int{17}
+	return file_controller_v1_controller_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *GetAgentReportResponse) GetReport() *AgentReport {
@@ -1416,7 +1536,7 @@ type GetSnapshotRequest struct {
 
 func (x *GetSnapshotRequest) Reset() {
 	*x = GetSnapshotRequest{}
-	mi := &file_controller_v1_controller_proto_msgTypes[18]
+	mi := &file_controller_v1_controller_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1428,7 +1548,7 @@ func (x *GetSnapshotRequest) String() string {
 func (*GetSnapshotRequest) ProtoMessage() {}
 
 func (x *GetSnapshotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controller_v1_controller_proto_msgTypes[18]
+	mi := &file_controller_v1_controller_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1441,7 +1561,7 @@ func (x *GetSnapshotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSnapshotRequest.ProtoReflect.Descriptor instead.
 func (*GetSnapshotRequest) Descriptor() ([]byte, []int) {
-	return file_controller_v1_controller_proto_rawDescGZIP(), []int{18}
+	return file_controller_v1_controller_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *GetSnapshotRequest) GetClusterRef() string {
@@ -1460,7 +1580,7 @@ type GetSnapshotResponse struct {
 
 func (x *GetSnapshotResponse) Reset() {
 	*x = GetSnapshotResponse{}
-	mi := &file_controller_v1_controller_proto_msgTypes[19]
+	mi := &file_controller_v1_controller_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1472,7 +1592,7 @@ func (x *GetSnapshotResponse) String() string {
 func (*GetSnapshotResponse) ProtoMessage() {}
 
 func (x *GetSnapshotResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controller_v1_controller_proto_msgTypes[19]
+	mi := &file_controller_v1_controller_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1485,7 +1605,7 @@ func (x *GetSnapshotResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSnapshotResponse.ProtoReflect.Descriptor instead.
 func (*GetSnapshotResponse) Descriptor() ([]byte, []int) {
-	return file_controller_v1_controller_proto_rawDescGZIP(), []int{19}
+	return file_controller_v1_controller_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *GetSnapshotResponse) GetSnapshot() *ConfigSnapshot {
@@ -1503,7 +1623,7 @@ type ListAgentRegistrationsRequest struct {
 
 func (x *ListAgentRegistrationsRequest) Reset() {
 	*x = ListAgentRegistrationsRequest{}
-	mi := &file_controller_v1_controller_proto_msgTypes[20]
+	mi := &file_controller_v1_controller_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1515,7 +1635,7 @@ func (x *ListAgentRegistrationsRequest) String() string {
 func (*ListAgentRegistrationsRequest) ProtoMessage() {}
 
 func (x *ListAgentRegistrationsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controller_v1_controller_proto_msgTypes[20]
+	mi := &file_controller_v1_controller_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1528,7 +1648,7 @@ func (x *ListAgentRegistrationsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAgentRegistrationsRequest.ProtoReflect.Descriptor instead.
 func (*ListAgentRegistrationsRequest) Descriptor() ([]byte, []int) {
-	return file_controller_v1_controller_proto_rawDescGZIP(), []int{20}
+	return file_controller_v1_controller_proto_rawDescGZIP(), []int{22}
 }
 
 type ListAgentRegistrationsResponse struct {
@@ -1540,7 +1660,7 @@ type ListAgentRegistrationsResponse struct {
 
 func (x *ListAgentRegistrationsResponse) Reset() {
 	*x = ListAgentRegistrationsResponse{}
-	mi := &file_controller_v1_controller_proto_msgTypes[21]
+	mi := &file_controller_v1_controller_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1552,7 +1672,7 @@ func (x *ListAgentRegistrationsResponse) String() string {
 func (*ListAgentRegistrationsResponse) ProtoMessage() {}
 
 func (x *ListAgentRegistrationsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controller_v1_controller_proto_msgTypes[21]
+	mi := &file_controller_v1_controller_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1565,7 +1685,7 @@ func (x *ListAgentRegistrationsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAgentRegistrationsResponse.ProtoReflect.Descriptor instead.
 func (*ListAgentRegistrationsResponse) Descriptor() ([]byte, []int) {
-	return file_controller_v1_controller_proto_rawDescGZIP(), []int{21}
+	return file_controller_v1_controller_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *ListAgentRegistrationsResponse) GetAgents() []*AgentRegistration {
@@ -1589,7 +1709,7 @@ type EnrollAgentRequest struct {
 
 func (x *EnrollAgentRequest) Reset() {
 	*x = EnrollAgentRequest{}
-	mi := &file_controller_v1_controller_proto_msgTypes[22]
+	mi := &file_controller_v1_controller_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1601,7 +1721,7 @@ func (x *EnrollAgentRequest) String() string {
 func (*EnrollAgentRequest) ProtoMessage() {}
 
 func (x *EnrollAgentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controller_v1_controller_proto_msgTypes[22]
+	mi := &file_controller_v1_controller_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1614,7 +1734,7 @@ func (x *EnrollAgentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnrollAgentRequest.ProtoReflect.Descriptor instead.
 func (*EnrollAgentRequest) Descriptor() ([]byte, []int) {
-	return file_controller_v1_controller_proto_rawDescGZIP(), []int{22}
+	return file_controller_v1_controller_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *EnrollAgentRequest) GetAgentUuid() string {
@@ -1670,7 +1790,7 @@ type EnrollAgentResponse struct {
 
 func (x *EnrollAgentResponse) Reset() {
 	*x = EnrollAgentResponse{}
-	mi := &file_controller_v1_controller_proto_msgTypes[23]
+	mi := &file_controller_v1_controller_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1682,7 +1802,7 @@ func (x *EnrollAgentResponse) String() string {
 func (*EnrollAgentResponse) ProtoMessage() {}
 
 func (x *EnrollAgentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controller_v1_controller_proto_msgTypes[23]
+	mi := &file_controller_v1_controller_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1695,7 +1815,7 @@ func (x *EnrollAgentResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnrollAgentResponse.ProtoReflect.Descriptor instead.
 func (*EnrollAgentResponse) Descriptor() ([]byte, []int) {
-	return file_controller_v1_controller_proto_rawDescGZIP(), []int{23}
+	return file_controller_v1_controller_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *EnrollAgentResponse) GetAgentUuid() string {
@@ -1731,7 +1851,7 @@ type AgentHello struct {
 
 func (x *AgentHello) Reset() {
 	*x = AgentHello{}
-	mi := &file_controller_v1_controller_proto_msgTypes[24]
+	mi := &file_controller_v1_controller_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1743,7 +1863,7 @@ func (x *AgentHello) String() string {
 func (*AgentHello) ProtoMessage() {}
 
 func (x *AgentHello) ProtoReflect() protoreflect.Message {
-	mi := &file_controller_v1_controller_proto_msgTypes[24]
+	mi := &file_controller_v1_controller_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1756,7 +1876,7 @@ func (x *AgentHello) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentHello.ProtoReflect.Descriptor instead.
 func (*AgentHello) Descriptor() ([]byte, []int) {
-	return file_controller_v1_controller_proto_rawDescGZIP(), []int{24}
+	return file_controller_v1_controller_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *AgentHello) GetAgentUuid() string {
@@ -1798,7 +1918,7 @@ type ApplyResult struct {
 
 func (x *ApplyResult) Reset() {
 	*x = ApplyResult{}
-	mi := &file_controller_v1_controller_proto_msgTypes[25]
+	mi := &file_controller_v1_controller_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1810,7 +1930,7 @@ func (x *ApplyResult) String() string {
 func (*ApplyResult) ProtoMessage() {}
 
 func (x *ApplyResult) ProtoReflect() protoreflect.Message {
-	mi := &file_controller_v1_controller_proto_msgTypes[25]
+	mi := &file_controller_v1_controller_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1823,7 +1943,7 @@ func (x *ApplyResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyResult.ProtoReflect.Descriptor instead.
 func (*ApplyResult) Descriptor() ([]byte, []int) {
-	return file_controller_v1_controller_proto_rawDescGZIP(), []int{25}
+	return file_controller_v1_controller_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ApplyResult) GetRevision() int64 {
@@ -1856,7 +1976,7 @@ type AgentHeartbeat struct {
 
 func (x *AgentHeartbeat) Reset() {
 	*x = AgentHeartbeat{}
-	mi := &file_controller_v1_controller_proto_msgTypes[26]
+	mi := &file_controller_v1_controller_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1868,7 +1988,7 @@ func (x *AgentHeartbeat) String() string {
 func (*AgentHeartbeat) ProtoMessage() {}
 
 func (x *AgentHeartbeat) ProtoReflect() protoreflect.Message {
-	mi := &file_controller_v1_controller_proto_msgTypes[26]
+	mi := &file_controller_v1_controller_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1881,7 +2001,7 @@ func (x *AgentHeartbeat) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentHeartbeat.ProtoReflect.Descriptor instead.
 func (*AgentHeartbeat) Descriptor() ([]byte, []int) {
-	return file_controller_v1_controller_proto_rawDescGZIP(), []int{26}
+	return file_controller_v1_controller_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *AgentHeartbeat) GetAppliedRevision() int64 {
@@ -1905,7 +2025,7 @@ type AgentMessage struct {
 
 func (x *AgentMessage) Reset() {
 	*x = AgentMessage{}
-	mi := &file_controller_v1_controller_proto_msgTypes[27]
+	mi := &file_controller_v1_controller_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1917,7 +2037,7 @@ func (x *AgentMessage) String() string {
 func (*AgentMessage) ProtoMessage() {}
 
 func (x *AgentMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_controller_v1_controller_proto_msgTypes[27]
+	mi := &file_controller_v1_controller_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1930,7 +2050,7 @@ func (x *AgentMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentMessage.ProtoReflect.Descriptor instead.
 func (*AgentMessage) Descriptor() ([]byte, []int) {
-	return file_controller_v1_controller_proto_rawDescGZIP(), []int{27}
+	return file_controller_v1_controller_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *AgentMessage) GetPayload() isAgentMessage_Payload {
@@ -2000,7 +2120,7 @@ type ApplyAck struct {
 
 func (x *ApplyAck) Reset() {
 	*x = ApplyAck{}
-	mi := &file_controller_v1_controller_proto_msgTypes[28]
+	mi := &file_controller_v1_controller_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2012,7 +2132,7 @@ func (x *ApplyAck) String() string {
 func (*ApplyAck) ProtoMessage() {}
 
 func (x *ApplyAck) ProtoReflect() protoreflect.Message {
-	mi := &file_controller_v1_controller_proto_msgTypes[28]
+	mi := &file_controller_v1_controller_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2025,7 +2145,7 @@ func (x *ApplyAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyAck.ProtoReflect.Descriptor instead.
 func (*ApplyAck) Descriptor() ([]byte, []int) {
-	return file_controller_v1_controller_proto_rawDescGZIP(), []int{28}
+	return file_controller_v1_controller_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *ApplyAck) GetRevision() int64 {
@@ -2059,7 +2179,7 @@ type HeartbeatAck struct {
 
 func (x *HeartbeatAck) Reset() {
 	*x = HeartbeatAck{}
-	mi := &file_controller_v1_controller_proto_msgTypes[29]
+	mi := &file_controller_v1_controller_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2071,7 +2191,7 @@ func (x *HeartbeatAck) String() string {
 func (*HeartbeatAck) ProtoMessage() {}
 
 func (x *HeartbeatAck) ProtoReflect() protoreflect.Message {
-	mi := &file_controller_v1_controller_proto_msgTypes[29]
+	mi := &file_controller_v1_controller_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2084,7 +2204,7 @@ func (x *HeartbeatAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HeartbeatAck.ProtoReflect.Descriptor instead.
 func (*HeartbeatAck) Descriptor() ([]byte, []int) {
-	return file_controller_v1_controller_proto_rawDescGZIP(), []int{29}
+	return file_controller_v1_controller_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *HeartbeatAck) GetRevision() int64 {
@@ -2112,7 +2232,7 @@ type ControllerError struct {
 
 func (x *ControllerError) Reset() {
 	*x = ControllerError{}
-	mi := &file_controller_v1_controller_proto_msgTypes[30]
+	mi := &file_controller_v1_controller_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2124,7 +2244,7 @@ func (x *ControllerError) String() string {
 func (*ControllerError) ProtoMessage() {}
 
 func (x *ControllerError) ProtoReflect() protoreflect.Message {
-	mi := &file_controller_v1_controller_proto_msgTypes[30]
+	mi := &file_controller_v1_controller_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2137,7 +2257,7 @@ func (x *ControllerError) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ControllerError.ProtoReflect.Descriptor instead.
 func (*ControllerError) Descriptor() ([]byte, []int) {
-	return file_controller_v1_controller_proto_rawDescGZIP(), []int{30}
+	return file_controller_v1_controller_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *ControllerError) GetCode() string {
@@ -2169,6 +2289,7 @@ type ControllerMessage struct {
 	//	*ControllerMessage_ApplyAck
 	//	*ControllerMessage_HeartbeatAck
 	//	*ControllerMessage_Error
+	//	*ControllerMessage_Delta
 	Payload       isControllerMessage_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2176,7 +2297,7 @@ type ControllerMessage struct {
 
 func (x *ControllerMessage) Reset() {
 	*x = ControllerMessage{}
-	mi := &file_controller_v1_controller_proto_msgTypes[31]
+	mi := &file_controller_v1_controller_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2188,7 +2309,7 @@ func (x *ControllerMessage) String() string {
 func (*ControllerMessage) ProtoMessage() {}
 
 func (x *ControllerMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_controller_v1_controller_proto_msgTypes[31]
+	mi := &file_controller_v1_controller_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2201,7 +2322,7 @@ func (x *ControllerMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ControllerMessage.ProtoReflect.Descriptor instead.
 func (*ControllerMessage) Descriptor() ([]byte, []int) {
-	return file_controller_v1_controller_proto_rawDescGZIP(), []int{31}
+	return file_controller_v1_controller_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *ControllerMessage) GetPayload() isControllerMessage_Payload {
@@ -2247,6 +2368,15 @@ func (x *ControllerMessage) GetError() *ControllerError {
 	return nil
 }
 
+func (x *ControllerMessage) GetDelta() *ConfigDelta {
+	if x != nil {
+		if x, ok := x.Payload.(*ControllerMessage_Delta); ok {
+			return x.Delta
+		}
+	}
+	return nil
+}
+
 type isControllerMessage_Payload interface {
 	isControllerMessage_Payload()
 }
@@ -2267,6 +2397,10 @@ type ControllerMessage_Error struct {
 	Error *ControllerError `protobuf:"bytes,4,opt,name=error,proto3,oneof"`
 }
 
+type ControllerMessage_Delta struct {
+	Delta *ConfigDelta `protobuf:"bytes,5,opt,name=delta,proto3,oneof"`
+}
+
 func (*ControllerMessage_Snapshot) isControllerMessage_Payload() {}
 
 func (*ControllerMessage_ApplyAck) isControllerMessage_Payload() {}
@@ -2274,6 +2408,8 @@ func (*ControllerMessage_ApplyAck) isControllerMessage_Payload() {}
 func (*ControllerMessage_HeartbeatAck) isControllerMessage_Payload() {}
 
 func (*ControllerMessage_Error) isControllerMessage_Payload() {}
+
+func (*ControllerMessage_Delta) isControllerMessage_Payload() {}
 
 var File_controller_v1_controller_proto protoreflect.FileDescriptor
 
@@ -2430,7 +2566,25 @@ var file_controller_v1_controller_proto_rawDesc = []byte{
 	0x6d, 0x65, 0x12, 0x39, 0x0a, 0x04, 0x76, 0x69, 0x70, 0x73, 0x18, 0x06, 0x20, 0x03, 0x28, 0x0b,
 	0x32, 0x25, 0x2e, 0x61, 0x72, 0x63, 0x61, 0x6c, 0x62, 0x2e, 0x63, 0x6f, 0x6e, 0x74, 0x72, 0x6f,
 	0x6c, 0x6c, 0x65, 0x72, 0x2e, 0x76, 0x31, 0x2e, 0x56, 0x69, 0x72, 0x74, 0x75, 0x61, 0x6c, 0x49,
-	0x50, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x52, 0x04, 0x76, 0x69, 0x70, 0x73, 0x22, 0x5f, 0x0a,
+	0x50, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x52, 0x04, 0x76, 0x69, 0x70, 0x73, 0x22, 0x40, 0x0a,
+	0x0c, 0x56, 0x69, 0x72, 0x74, 0x75, 0x61, 0x6c, 0x49, 0x50, 0x52, 0x65, 0x66, 0x12, 0x1c, 0x0a,
+	0x09, 0x6e, 0x61, 0x6d, 0x65, 0x73, 0x70, 0x61, 0x63, 0x65, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09,
+	0x52, 0x09, 0x6e, 0x61, 0x6d, 0x65, 0x73, 0x70, 0x61, 0x63, 0x65, 0x12, 0x12, 0x0a, 0x04, 0x6e,
+	0x61, 0x6d, 0x65, 0x18, 0x02, 0x20, 0x01, 0x28, 0x09, 0x52, 0x04, 0x6e, 0x61, 0x6d, 0x65, 0x22,
+	0xdb, 0x01, 0x0a, 0x0b, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x44, 0x65, 0x6c, 0x74, 0x61, 0x12,
+	0x23, 0x0a, 0x0d, 0x62, 0x61, 0x73, 0x65, 0x5f, 0x72, 0x65, 0x76, 0x69, 0x73, 0x69, 0x6f, 0x6e,
+	0x18, 0x01, 0x20, 0x01, 0x28, 0x03, 0x52, 0x0c, 0x62, 0x61, 0x73, 0x65, 0x52, 0x65, 0x76, 0x69,
+	0x73, 0x69, 0x6f, 0x6e, 0x12, 0x1a, 0x0a, 0x08, 0x72, 0x65, 0x76, 0x69, 0x73, 0x69, 0x6f, 0x6e,
+	0x18, 0x02, 0x20, 0x01, 0x28, 0x03, 0x52, 0x08, 0x72, 0x65, 0x76, 0x69, 0x73, 0x69, 0x6f, 0x6e,
+	0x12, 0x46, 0x0a, 0x0b, 0x75, 0x70, 0x73, 0x65, 0x72, 0x74, 0x5f, 0x76, 0x69, 0x70, 0x73, 0x18,
+	0x03, 0x20, 0x03, 0x28, 0x0b, 0x32, 0x25, 0x2e, 0x61, 0x72, 0x63, 0x61, 0x6c, 0x62, 0x2e, 0x63,
+	0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x6c, 0x65, 0x72, 0x2e, 0x76, 0x31, 0x2e, 0x56, 0x69, 0x72,
+	0x74, 0x75, 0x61, 0x6c, 0x49, 0x50, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x52, 0x0a, 0x75, 0x70,
+	0x73, 0x65, 0x72, 0x74, 0x56, 0x69, 0x70, 0x73, 0x12, 0x43, 0x0a, 0x0b, 0x64, 0x65, 0x6c, 0x65,
+	0x74, 0x65, 0x5f, 0x76, 0x69, 0x70, 0x73, 0x18, 0x04, 0x20, 0x03, 0x28, 0x0b, 0x32, 0x22, 0x2e,
+	0x61, 0x72, 0x63, 0x61, 0x6c, 0x62, 0x2e, 0x63, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x6c, 0x65,
+	0x72, 0x2e, 0x76, 0x31, 0x2e, 0x56, 0x69, 0x72, 0x74, 0x75, 0x61, 0x6c, 0x49, 0x50, 0x52, 0x65,
+	0x66, 0x52, 0x0a, 0x64, 0x65, 0x6c, 0x65, 0x74, 0x65, 0x56, 0x69, 0x70, 0x73, 0x22, 0x5f, 0x0a,
 	0x1d, 0x55, 0x70, 0x73, 0x65, 0x72, 0x74, 0x44, 0x65, 0x70, 0x6c, 0x6f, 0x79, 0x6d, 0x65, 0x6e,
 	0x74, 0x54, 0x61, 0x72, 0x67, 0x65, 0x74, 0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x12, 0x3e,
 	0x0a, 0x06, 0x74, 0x61, 0x72, 0x67, 0x65, 0x74, 0x18, 0x01, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x26,
@@ -2583,7 +2737,7 @@ var file_controller_v1_controller_proto_rawDesc = []byte{
 	0x6d, 0x65, 0x73, 0x73, 0x61, 0x67, 0x65, 0x18, 0x02, 0x20, 0x01, 0x28, 0x09, 0x52, 0x07, 0x6d,
 	0x65, 0x73, 0x73, 0x61, 0x67, 0x65, 0x12, 0x1c, 0x0a, 0x09, 0x72, 0x65, 0x74, 0x72, 0x79, 0x61,
 	0x62, 0x6c, 0x65, 0x18, 0x03, 0x20, 0x01, 0x28, 0x08, 0x52, 0x09, 0x72, 0x65, 0x74, 0x72, 0x79,
-	0x61, 0x62, 0x6c, 0x65, 0x22, 0xab, 0x02, 0x0a, 0x11, 0x43, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c,
+	0x61, 0x62, 0x6c, 0x65, 0x22, 0xe6, 0x02, 0x0a, 0x11, 0x43, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c,
 	0x6c, 0x65, 0x72, 0x4d, 0x65, 0x73, 0x73, 0x61, 0x67, 0x65, 0x12, 0x42, 0x0a, 0x08, 0x73, 0x6e,
 	0x61, 0x70, 0x73, 0x68, 0x6f, 0x74, 0x18, 0x01, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x24, 0x2e, 0x61,
 	0x72, 0x63, 0x61, 0x6c, 0x62, 0x2e, 0x63, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x6c, 0x65, 0x72,
@@ -2601,88 +2755,92 @@ var file_controller_v1_controller_proto_rawDesc = []byte{
 	0x72, 0x18, 0x04, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x25, 0x2e, 0x61, 0x72, 0x63, 0x61, 0x6c, 0x62,
 	0x2e, 0x63, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x6c, 0x65, 0x72, 0x2e, 0x76, 0x31, 0x2e, 0x43,
 	0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x6c, 0x65, 0x72, 0x45, 0x72, 0x72, 0x6f, 0x72, 0x48, 0x00,
-	0x52, 0x05, 0x65, 0x72, 0x72, 0x6f, 0x72, 0x42, 0x09, 0x0a, 0x07, 0x70, 0x61, 0x79, 0x6c, 0x6f,
-	0x61, 0x64, 0x2a, 0xab, 0x01, 0x0a, 0x14, 0x44, 0x65, 0x70, 0x6c, 0x6f, 0x79, 0x6d, 0x65, 0x6e,
-	0x74, 0x54, 0x61, 0x72, 0x67, 0x65, 0x74, 0x54, 0x79, 0x70, 0x65, 0x12, 0x26, 0x0a, 0x22, 0x44,
-	0x45, 0x50, 0x4c, 0x4f, 0x59, 0x4d, 0x45, 0x4e, 0x54, 0x5f, 0x54, 0x41, 0x52, 0x47, 0x45, 0x54,
-	0x5f, 0x54, 0x59, 0x50, 0x45, 0x5f, 0x55, 0x4e, 0x53, 0x50, 0x45, 0x43, 0x49, 0x46, 0x49, 0x45,
-	0x44, 0x10, 0x00, 0x12, 0x25, 0x0a, 0x21, 0x44, 0x45, 0x50, 0x4c, 0x4f, 0x59, 0x4d, 0x45, 0x4e,
-	0x54, 0x5f, 0x54, 0x41, 0x52, 0x47, 0x45, 0x54, 0x5f, 0x54, 0x59, 0x50, 0x45, 0x5f, 0x4b, 0x55,
-	0x42, 0x45, 0x52, 0x4e, 0x45, 0x54, 0x45, 0x53, 0x10, 0x01, 0x12, 0x25, 0x0a, 0x21, 0x44, 0x45,
-	0x50, 0x4c, 0x4f, 0x59, 0x4d, 0x45, 0x4e, 0x54, 0x5f, 0x54, 0x41, 0x52, 0x47, 0x45, 0x54, 0x5f,
-	0x54, 0x59, 0x50, 0x45, 0x5f, 0x42, 0x41, 0x52, 0x45, 0x5f, 0x4d, 0x45, 0x54, 0x41, 0x4c, 0x10,
-	0x02, 0x12, 0x1d, 0x0a, 0x19, 0x44, 0x45, 0x50, 0x4c, 0x4f, 0x59, 0x4d, 0x45, 0x4e, 0x54, 0x5f,
-	0x54, 0x41, 0x52, 0x47, 0x45, 0x54, 0x5f, 0x54, 0x59, 0x50, 0x45, 0x5f, 0x56, 0x4d, 0x10, 0x03,
-	0x2a, 0x5e, 0x0a, 0x0b, 0x41, 0x70, 0x70, 0x6c, 0x79, 0x53, 0x74, 0x61, 0x74, 0x75, 0x73, 0x12,
-	0x1c, 0x0a, 0x18, 0x41, 0x50, 0x50, 0x4c, 0x59, 0x5f, 0x53, 0x54, 0x41, 0x54, 0x55, 0x53, 0x5f,
-	0x55, 0x4e, 0x53, 0x50, 0x45, 0x43, 0x49, 0x46, 0x49, 0x45, 0x44, 0x10, 0x00, 0x12, 0x18, 0x0a,
-	0x14, 0x41, 0x50, 0x50, 0x4c, 0x59, 0x5f, 0x53, 0x54, 0x41, 0x54, 0x55, 0x53, 0x5f, 0x41, 0x50,
-	0x50, 0x4c, 0x49, 0x45, 0x44, 0x10, 0x01, 0x12, 0x17, 0x0a, 0x13, 0x41, 0x50, 0x50, 0x4c, 0x59,
-	0x5f, 0x53, 0x54, 0x41, 0x54, 0x55, 0x53, 0x5f, 0x46, 0x41, 0x49, 0x4c, 0x45, 0x44, 0x10, 0x02,
-	0x32, 0xe6, 0x05, 0x0a, 0x11, 0x4d, 0x61, 0x6e, 0x61, 0x67, 0x65, 0x6d, 0x65, 0x6e, 0x74, 0x53,
-	0x65, 0x72, 0x76, 0x69, 0x63, 0x65, 0x12, 0x83, 0x01, 0x0a, 0x16, 0x55, 0x70, 0x73, 0x65, 0x72,
-	0x74, 0x44, 0x65, 0x70, 0x6c, 0x6f, 0x79, 0x6d, 0x65, 0x6e, 0x74, 0x54, 0x61, 0x72, 0x67, 0x65,
-	0x74, 0x12, 0x33, 0x2e, 0x61, 0x72, 0x63, 0x61, 0x6c, 0x62, 0x2e, 0x63, 0x6f, 0x6e, 0x74, 0x72,
+	0x52, 0x05, 0x65, 0x72, 0x72, 0x6f, 0x72, 0x12, 0x39, 0x0a, 0x05, 0x64, 0x65, 0x6c, 0x74, 0x61,
+	0x18, 0x05, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x21, 0x2e, 0x61, 0x72, 0x63, 0x61, 0x6c, 0x62, 0x2e,
+	0x63, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x6c, 0x65, 0x72, 0x2e, 0x76, 0x31, 0x2e, 0x43, 0x6f,
+	0x6e, 0x66, 0x69, 0x67, 0x44, 0x65, 0x6c, 0x74, 0x61, 0x48, 0x00, 0x52, 0x05, 0x64, 0x65, 0x6c,
+	0x74, 0x61, 0x42, 0x09, 0x0a, 0x07, 0x70, 0x61, 0x79, 0x6c, 0x6f, 0x61, 0x64, 0x2a, 0xab, 0x01,
+	0x0a, 0x14, 0x44, 0x65, 0x70, 0x6c, 0x6f, 0x79, 0x6d, 0x65, 0x6e, 0x74, 0x54, 0x61, 0x72, 0x67,
+	0x65, 0x74, 0x54, 0x79, 0x70, 0x65, 0x12, 0x26, 0x0a, 0x22, 0x44, 0x45, 0x50, 0x4c, 0x4f, 0x59,
+	0x4d, 0x45, 0x4e, 0x54, 0x5f, 0x54, 0x41, 0x52, 0x47, 0x45, 0x54, 0x5f, 0x54, 0x59, 0x50, 0x45,
+	0x5f, 0x55, 0x4e, 0x53, 0x50, 0x45, 0x43, 0x49, 0x46, 0x49, 0x45, 0x44, 0x10, 0x00, 0x12, 0x25,
+	0x0a, 0x21, 0x44, 0x45, 0x50, 0x4c, 0x4f, 0x59, 0x4d, 0x45, 0x4e, 0x54, 0x5f, 0x54, 0x41, 0x52,
+	0x47, 0x45, 0x54, 0x5f, 0x54, 0x59, 0x50, 0x45, 0x5f, 0x4b, 0x55, 0x42, 0x45, 0x52, 0x4e, 0x45,
+	0x54, 0x45, 0x53, 0x10, 0x01, 0x12, 0x25, 0x0a, 0x21, 0x44, 0x45, 0x50, 0x4c, 0x4f, 0x59, 0x4d,
+	0x45, 0x4e, 0x54, 0x5f, 0x54, 0x41, 0x52, 0x47, 0x45, 0x54, 0x5f, 0x54, 0x59, 0x50, 0x45, 0x5f,
+	0x42, 0x41, 0x52, 0x45, 0x5f, 0x4d, 0x45, 0x54, 0x41, 0x4c, 0x10, 0x02, 0x12, 0x1d, 0x0a, 0x19,
+	0x44, 0x45, 0x50, 0x4c, 0x4f, 0x59, 0x4d, 0x45, 0x4e, 0x54, 0x5f, 0x54, 0x41, 0x52, 0x47, 0x45,
+	0x54, 0x5f, 0x54, 0x59, 0x50, 0x45, 0x5f, 0x56, 0x4d, 0x10, 0x03, 0x2a, 0x5e, 0x0a, 0x0b, 0x41,
+	0x70, 0x70, 0x6c, 0x79, 0x53, 0x74, 0x61, 0x74, 0x75, 0x73, 0x12, 0x1c, 0x0a, 0x18, 0x41, 0x50,
+	0x50, 0x4c, 0x59, 0x5f, 0x53, 0x54, 0x41, 0x54, 0x55, 0x53, 0x5f, 0x55, 0x4e, 0x53, 0x50, 0x45,
+	0x43, 0x49, 0x46, 0x49, 0x45, 0x44, 0x10, 0x00, 0x12, 0x18, 0x0a, 0x14, 0x41, 0x50, 0x50, 0x4c,
+	0x59, 0x5f, 0x53, 0x54, 0x41, 0x54, 0x55, 0x53, 0x5f, 0x41, 0x50, 0x50, 0x4c, 0x49, 0x45, 0x44,
+	0x10, 0x01, 0x12, 0x17, 0x0a, 0x13, 0x41, 0x50, 0x50, 0x4c, 0x59, 0x5f, 0x53, 0x54, 0x41, 0x54,
+	0x55, 0x53, 0x5f, 0x46, 0x41, 0x49, 0x4c, 0x45, 0x44, 0x10, 0x02, 0x32, 0xe6, 0x05, 0x0a, 0x11,
+	0x4d, 0x61, 0x6e, 0x61, 0x67, 0x65, 0x6d, 0x65, 0x6e, 0x74, 0x53, 0x65, 0x72, 0x76, 0x69, 0x63,
+	0x65, 0x12, 0x83, 0x01, 0x0a, 0x16, 0x55, 0x70, 0x73, 0x65, 0x72, 0x74, 0x44, 0x65, 0x70, 0x6c,
+	0x6f, 0x79, 0x6d, 0x65, 0x6e, 0x74, 0x54, 0x61, 0x72, 0x67, 0x65, 0x74, 0x12, 0x33, 0x2e, 0x61,
+	0x72, 0x63, 0x61, 0x6c, 0x62, 0x2e, 0x63, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x6c, 0x65, 0x72,
+	0x2e, 0x76, 0x31, 0x2e, 0x55, 0x70, 0x73, 0x65, 0x72, 0x74, 0x44, 0x65, 0x70, 0x6c, 0x6f, 0x79,
+	0x6d, 0x65, 0x6e, 0x74, 0x54, 0x61, 0x72, 0x67, 0x65, 0x74, 0x52, 0x65, 0x71, 0x75, 0x65, 0x73,
+	0x74, 0x1a, 0x34, 0x2e, 0x61, 0x72, 0x63, 0x61, 0x6c, 0x62, 0x2e, 0x63, 0x6f, 0x6e, 0x74, 0x72,
 	0x6f, 0x6c, 0x6c, 0x65, 0x72, 0x2e, 0x76, 0x31, 0x2e, 0x55, 0x70, 0x73, 0x65, 0x72, 0x74, 0x44,
 	0x65, 0x70, 0x6c, 0x6f, 0x79, 0x6d, 0x65, 0x6e, 0x74, 0x54, 0x61, 0x72, 0x67, 0x65, 0x74, 0x52,
-	0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x1a, 0x34, 0x2e, 0x61, 0x72, 0x63, 0x61, 0x6c, 0x62, 0x2e,
-	0x63, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x6c, 0x65, 0x72, 0x2e, 0x76, 0x31, 0x2e, 0x55, 0x70,
-	0x73, 0x65, 0x72, 0x74, 0x44, 0x65, 0x70, 0x6c, 0x6f, 0x79, 0x6d, 0x65, 0x6e, 0x74, 0x54, 0x61,
-	0x72, 0x67, 0x65, 0x74, 0x52, 0x65, 0x73, 0x70, 0x6f, 0x6e, 0x73, 0x65, 0x12, 0x86, 0x01, 0x0a,
-	0x17, 0x55, 0x70, 0x73, 0x65, 0x72, 0x74, 0x41, 0x67, 0x65, 0x6e, 0x74, 0x52, 0x65, 0x67, 0x69,
-	0x73, 0x74, 0x72, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x12, 0x34, 0x2e, 0x61, 0x72, 0x63, 0x61, 0x6c,
-	0x62, 0x2e, 0x63, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x6c, 0x65, 0x72, 0x2e, 0x76, 0x31, 0x2e,
-	0x55, 0x70, 0x73, 0x65, 0x72, 0x74, 0x41, 0x67, 0x65, 0x6e, 0x74, 0x52, 0x65, 0x67, 0x69, 0x73,
-	0x74, 0x72, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x1a, 0x35,
-	0x2e, 0x61, 0x72, 0x63, 0x61, 0x6c, 0x62, 0x2e, 0x63, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x6c,
-	0x65, 0x72, 0x2e, 0x76, 0x31, 0x2e, 0x55, 0x70, 0x73, 0x65, 0x72, 0x74, 0x41, 0x67, 0x65, 0x6e,
-	0x74, 0x52, 0x65, 0x67, 0x69, 0x73, 0x74, 0x72, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x52, 0x65, 0x73,
-	0x70, 0x6f, 0x6e, 0x73, 0x65, 0x12, 0x6b, 0x0a, 0x0e, 0x49, 0x6d, 0x70, 0x6f, 0x72, 0x74, 0x53,
-	0x6e, 0x61, 0x70, 0x73, 0x68, 0x6f, 0x74, 0x12, 0x2b, 0x2e, 0x61, 0x72, 0x63, 0x61, 0x6c, 0x62,
-	0x2e, 0x63, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x6c, 0x65, 0x72, 0x2e, 0x76, 0x31, 0x2e, 0x49,
-	0x6d, 0x70, 0x6f, 0x72, 0x74, 0x53, 0x6e, 0x61, 0x70, 0x73, 0x68, 0x6f, 0x74, 0x52, 0x65, 0x71,
-	0x75, 0x65, 0x73, 0x74, 0x1a, 0x2c, 0x2e, 0x61, 0x72, 0x63, 0x61, 0x6c, 0x62, 0x2e, 0x63, 0x6f,
-	0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x6c, 0x65, 0x72, 0x2e, 0x76, 0x31, 0x2e, 0x49, 0x6d, 0x70, 0x6f,
-	0x72, 0x74, 0x53, 0x6e, 0x61, 0x70, 0x73, 0x68, 0x6f, 0x74, 0x52, 0x65, 0x73, 0x70, 0x6f, 0x6e,
-	0x73, 0x65, 0x12, 0x6b, 0x0a, 0x0e, 0x47, 0x65, 0x74, 0x41, 0x67, 0x65, 0x6e, 0x74, 0x52, 0x65,
-	0x70, 0x6f, 0x72, 0x74, 0x12, 0x2b, 0x2e, 0x61, 0x72, 0x63, 0x61, 0x6c, 0x62, 0x2e, 0x63, 0x6f,
-	0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x6c, 0x65, 0x72, 0x2e, 0x76, 0x31, 0x2e, 0x47, 0x65, 0x74, 0x41,
-	0x67, 0x65, 0x6e, 0x74, 0x52, 0x65, 0x70, 0x6f, 0x72, 0x74, 0x52, 0x65, 0x71, 0x75, 0x65, 0x73,
-	0x74, 0x1a, 0x2c, 0x2e, 0x61, 0x72, 0x63, 0x61, 0x6c, 0x62, 0x2e, 0x63, 0x6f, 0x6e, 0x74, 0x72,
-	0x6f, 0x6c, 0x6c, 0x65, 0x72, 0x2e, 0x76, 0x31, 0x2e, 0x47, 0x65, 0x74, 0x41, 0x67, 0x65, 0x6e,
-	0x74, 0x52, 0x65, 0x70, 0x6f, 0x72, 0x74, 0x52, 0x65, 0x73, 0x70, 0x6f, 0x6e, 0x73, 0x65, 0x12,
-	0x62, 0x0a, 0x0b, 0x47, 0x65, 0x74, 0x53, 0x6e, 0x61, 0x70, 0x73, 0x68, 0x6f, 0x74, 0x12, 0x28,
-	0x2e, 0x61, 0x72, 0x63, 0x61, 0x6c, 0x62, 0x2e, 0x63, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x6c,
-	0x65, 0x72, 0x2e, 0x76, 0x31, 0x2e, 0x47, 0x65, 0x74, 0x53, 0x6e, 0x61, 0x70, 0x73, 0x68, 0x6f,
-	0x74, 0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x1a, 0x29, 0x2e, 0x61, 0x72, 0x63, 0x61, 0x6c,
-	0x62, 0x2e, 0x63, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x6c, 0x65, 0x72, 0x2e, 0x76, 0x31, 0x2e,
-	0x47, 0x65, 0x74, 0x53, 0x6e, 0x61, 0x70, 0x73, 0x68, 0x6f, 0x74, 0x52, 0x65, 0x73, 0x70, 0x6f,
-	0x6e, 0x73, 0x65, 0x12, 0x83, 0x01, 0x0a, 0x16, 0x4c, 0x69, 0x73, 0x74, 0x41, 0x67, 0x65, 0x6e,
-	0x74, 0x52, 0x65, 0x67, 0x69, 0x73, 0x74, 0x72, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x73, 0x12, 0x33,
+	0x65, 0x73, 0x70, 0x6f, 0x6e, 0x73, 0x65, 0x12, 0x86, 0x01, 0x0a, 0x17, 0x55, 0x70, 0x73, 0x65,
+	0x72, 0x74, 0x41, 0x67, 0x65, 0x6e, 0x74, 0x52, 0x65, 0x67, 0x69, 0x73, 0x74, 0x72, 0x61, 0x74,
+	0x69, 0x6f, 0x6e, 0x12, 0x34, 0x2e, 0x61, 0x72, 0x63, 0x61, 0x6c, 0x62, 0x2e, 0x63, 0x6f, 0x6e,
+	0x74, 0x72, 0x6f, 0x6c, 0x6c, 0x65, 0x72, 0x2e, 0x76, 0x31, 0x2e, 0x55, 0x70, 0x73, 0x65, 0x72,
+	0x74, 0x41, 0x67, 0x65, 0x6e, 0x74, 0x52, 0x65, 0x67, 0x69, 0x73, 0x74, 0x72, 0x61, 0x74, 0x69,
+	0x6f, 0x6e, 0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x1a, 0x35, 0x2e, 0x61, 0x72, 0x63, 0x61,
+	0x6c, 0x62, 0x2e, 0x63, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x6c, 0x65, 0x72, 0x2e, 0x76, 0x31,
+	0x2e, 0x55, 0x70, 0x73, 0x65, 0x72, 0x74, 0x41, 0x67, 0x65, 0x6e, 0x74, 0x52, 0x65, 0x67, 0x69,
+	0x73, 0x74, 0x72, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x52, 0x65, 0x73, 0x70, 0x6f, 0x6e, 0x73, 0x65,
+	0x12, 0x6b, 0x0a, 0x0e, 0x49, 0x6d, 0x70, 0x6f, 0x72, 0x74, 0x53, 0x6e, 0x61, 0x70, 0x73, 0x68,
+	0x6f, 0x74, 0x12, 0x2b, 0x2e, 0x61, 0x72, 0x63, 0x61, 0x6c, 0x62, 0x2e, 0x63, 0x6f, 0x6e, 0x74,
+	0x72, 0x6f, 0x6c, 0x6c, 0x65, 0x72, 0x2e, 0x76, 0x31, 0x2e, 0x49, 0x6d, 0x70, 0x6f, 0x72, 0x74,
+	0x53, 0x6e, 0x61, 0x70, 0x73, 0x68, 0x6f, 0x74, 0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x1a,
+	0x2c, 0x2e, 0x61, 0x72, 0x63, 0x61, 0x6c, 0x62, 0x2e, 0x63, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c,
+	0x6c, 0x65, 0x72, 0x2e, 0x76, 0x31, 0x2e, 0x49, 0x6d, 0x70, 0x6f, 0x72, 0x74, 0x53, 0x6e, 0x61,
+	0x70, 0x73, 0x68, 0x6f, 0x74, 0x52, 0x65, 0x73, 0x70, 0x6f, 0x6e, 0x73, 0x65, 0x12, 0x6b, 0x0a,
+	0x0e, 0x47, 0x65, 0x74, 0x41, 0x67, 0x65, 0x6e, 0x74, 0x52, 0x65, 0x70, 0x6f, 0x72, 0x74, 0x12,
+	0x2b, 0x2e, 0x61, 0x72, 0x63, 0x61, 0x6c, 0x62, 0x2e, 0x63, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c,
+	0x6c, 0x65, 0x72, 0x2e, 0x76, 0x31, 0x2e, 0x47, 0x65, 0x74, 0x41, 0x67, 0x65, 0x6e, 0x74, 0x52,
+	0x65, 0x70, 0x6f, 0x72, 0x74, 0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x1a, 0x2c, 0x2e, 0x61,
+	0x72, 0x63, 0x61, 0x6c, 0x62, 0x2e, 0x63, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x6c, 0x65, 0x72,
+	0x2e, 0x76, 0x31, 0x2e, 0x47, 0x65, 0x74, 0x41, 0x67, 0x65, 0x6e, 0x74, 0x52, 0x65, 0x70, 0x6f,
+	0x72, 0x74, 0x52, 0x65, 0x73, 0x70, 0x6f, 0x6e, 0x73, 0x65, 0x12, 0x62, 0x0a, 0x0b, 0x47, 0x65,
+	0x74, 0x53, 0x6e, 0x61, 0x70, 0x73, 0x68, 0x6f, 0x74, 0x12, 0x28, 0x2e, 0x61, 0x72, 0x63, 0x61,
+	0x6c, 0x62, 0x2e, 0x63, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x6c, 0x65, 0x72, 0x2e, 0x76, 0x31,
+	0x2e, 0x47, 0x65, 0x74, 0x53, 0x6e, 0x61, 0x70, 0x73, 0x68, 0x6f, 0x74, 0x52, 0x65, 0x71, 0x75,
+	0x65, 0x73, 0x74, 0x1a, 0x29, 0x2e, 0x61, 0x72, 0x63, 0x61, 0x6c, 0x62, 0x2e, 0x63, 0x6f, 0x6e,
+	0x74, 0x72, 0x6f, 0x6c, 0x6c, 0x65, 0x72, 0x2e, 0x76, 0x31, 0x2e, 0x47, 0x65, 0x74, 0x53, 0x6e,
+	0x61, 0x70, 0x73, 0x68, 0x6f, 0x74, 0x52, 0x65, 0x73, 0x70, 0x6f, 0x6e, 0x73, 0x65, 0x12, 0x83,
+	0x01, 0x0a, 0x16, 0x4c, 0x69, 0x73, 0x74, 0x41, 0x67, 0x65, 0x6e, 0x74, 0x52, 0x65, 0x67, 0x69,
+	0x73, 0x74, 0x72, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x73, 0x12, 0x33, 0x2e, 0x61, 0x72, 0x63, 0x61,
+	0x6c, 0x62, 0x2e, 0x63, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x6c, 0x65, 0x72, 0x2e, 0x76, 0x31,
+	0x2e, 0x4c, 0x69, 0x73, 0x74, 0x41, 0x67, 0x65, 0x6e, 0x74, 0x52, 0x65, 0x67, 0x69, 0x73, 0x74,
+	0x72, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x73, 0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x1a, 0x34,
 	0x2e, 0x61, 0x72, 0x63, 0x61, 0x6c, 0x62, 0x2e, 0x63, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x6c,
 	0x65, 0x72, 0x2e, 0x76, 0x31, 0x2e, 0x4c, 0x69, 0x73, 0x74, 0x41, 0x67, 0x65, 0x6e, 0x74, 0x52,
-	0x65, 0x67, 0x69, 0x73, 0x74, 0x72, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x73, 0x52, 0x65, 0x71, 0x75,
-	0x65, 0x73, 0x74, 0x1a, 0x34, 0x2e, 0x61, 0x72, 0x63, 0x61, 0x6c, 0x62, 0x2e, 0x63, 0x6f, 0x6e,
-	0x74, 0x72, 0x6f, 0x6c, 0x6c, 0x65, 0x72, 0x2e, 0x76, 0x31, 0x2e, 0x4c, 0x69, 0x73, 0x74, 0x41,
-	0x67, 0x65, 0x6e, 0x74, 0x52, 0x65, 0x67, 0x69, 0x73, 0x74, 0x72, 0x61, 0x74, 0x69, 0x6f, 0x6e,
-	0x73, 0x52, 0x65, 0x73, 0x70, 0x6f, 0x6e, 0x73, 0x65, 0x32, 0xc8, 0x01, 0x0a, 0x0c, 0x41, 0x67,
-	0x65, 0x6e, 0x74, 0x53, 0x65, 0x72, 0x76, 0x69, 0x63, 0x65, 0x12, 0x5d, 0x0a, 0x06, 0x45, 0x6e,
-	0x72, 0x6f, 0x6c, 0x6c, 0x12, 0x28, 0x2e, 0x61, 0x72, 0x63, 0x61, 0x6c, 0x62, 0x2e, 0x63, 0x6f,
-	0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x6c, 0x65, 0x72, 0x2e, 0x76, 0x31, 0x2e, 0x45, 0x6e, 0x72, 0x6f,
-	0x6c, 0x6c, 0x41, 0x67, 0x65, 0x6e, 0x74, 0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x1a, 0x29,
+	0x65, 0x67, 0x69, 0x73, 0x74, 0x72, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x73, 0x52, 0x65, 0x73, 0x70,
+	0x6f, 0x6e, 0x73, 0x65, 0x32, 0xc8, 0x01, 0x0a, 0x0c, 0x41, 0x67, 0x65, 0x6e, 0x74, 0x53, 0x65,
+	0x72, 0x76, 0x69, 0x63, 0x65, 0x12, 0x5d, 0x0a, 0x06, 0x45, 0x6e, 0x72, 0x6f, 0x6c, 0x6c, 0x12,
+	0x28, 0x2e, 0x61, 0x72, 0x63, 0x61, 0x6c, 0x62, 0x2e, 0x63, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c,
+	0x6c, 0x65, 0x72, 0x2e, 0x76, 0x31, 0x2e, 0x45, 0x6e, 0x72, 0x6f, 0x6c, 0x6c, 0x41, 0x67, 0x65,
+	0x6e, 0x74, 0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x1a, 0x29, 0x2e, 0x61, 0x72, 0x63, 0x61,
+	0x6c, 0x62, 0x2e, 0x63, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x6c, 0x65, 0x72, 0x2e, 0x76, 0x31,
+	0x2e, 0x45, 0x6e, 0x72, 0x6f, 0x6c, 0x6c, 0x41, 0x67, 0x65, 0x6e, 0x74, 0x52, 0x65, 0x73, 0x70,
+	0x6f, 0x6e, 0x73, 0x65, 0x12, 0x59, 0x0a, 0x06, 0x53, 0x74, 0x72, 0x65, 0x61, 0x6d, 0x12, 0x22,
 	0x2e, 0x61, 0x72, 0x63, 0x61, 0x6c, 0x62, 0x2e, 0x63, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x6c,
-	0x65, 0x72, 0x2e, 0x76, 0x31, 0x2e, 0x45, 0x6e, 0x72, 0x6f, 0x6c, 0x6c, 0x41, 0x67, 0x65, 0x6e,
-	0x74, 0x52, 0x65, 0x73, 0x70, 0x6f, 0x6e, 0x73, 0x65, 0x12, 0x59, 0x0a, 0x06, 0x53, 0x74, 0x72,
-	0x65, 0x61, 0x6d, 0x12, 0x22, 0x2e, 0x61, 0x72, 0x63, 0x61, 0x6c, 0x62, 0x2e, 0x63, 0x6f, 0x6e,
-	0x74, 0x72, 0x6f, 0x6c, 0x6c, 0x65, 0x72, 0x2e, 0x76, 0x31, 0x2e, 0x41, 0x67, 0x65, 0x6e, 0x74,
-	0x4d, 0x65, 0x73, 0x73, 0x61, 0x67, 0x65, 0x1a, 0x27, 0x2e, 0x61, 0x72, 0x63, 0x61, 0x6c, 0x62,
-	0x2e, 0x63, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x6c, 0x65, 0x72, 0x2e, 0x76, 0x31, 0x2e, 0x43,
-	0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x6c, 0x65, 0x72, 0x4d, 0x65, 0x73, 0x73, 0x61, 0x67, 0x65,
-	0x28, 0x01, 0x30, 0x01, 0x42, 0x40, 0x5a, 0x3e, 0x67, 0x69, 0x74, 0x68, 0x75, 0x62, 0x2e, 0x63,
-	0x6f, 0x6d, 0x2f, 0x61, 0x6b, 0x61, 0x6d, 0x31, 0x6f, 0x2f, 0x61, 0x72, 0x63, 0x61, 0x2d, 0x6c,
-	0x62, 0x2f, 0x70, 0x6b, 0x67, 0x2f, 0x63, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x6c, 0x65, 0x72,
-	0x61, 0x70, 0x69, 0x2f, 0x76, 0x31, 0x3b, 0x63, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x6c, 0x65,
-	0x72, 0x61, 0x70, 0x69, 0x76, 0x31, 0x62, 0x06, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x33,
+	0x65, 0x72, 0x2e, 0x76, 0x31, 0x2e, 0x41, 0x67, 0x65, 0x6e, 0x74, 0x4d, 0x65, 0x73, 0x73, 0x61,
+	0x67, 0x65, 0x1a, 0x27, 0x2e, 0x61, 0x72, 0x63, 0x61, 0x6c, 0x62, 0x2e, 0x63, 0x6f, 0x6e, 0x74,
+	0x72, 0x6f, 0x6c, 0x6c, 0x65, 0x72, 0x2e, 0x76, 0x31, 0x2e, 0x43, 0x6f, 0x6e, 0x74, 0x72, 0x6f,
+	0x6c, 0x6c, 0x65, 0x72, 0x4d, 0x65, 0x73, 0x73, 0x61, 0x67, 0x65, 0x28, 0x01, 0x30, 0x01, 0x42,
+	0x40, 0x5a, 0x3e, 0x67, 0x69, 0x74, 0x68, 0x75, 0x62, 0x2e, 0x63, 0x6f, 0x6d, 0x2f, 0x61, 0x6b,
+	0x61, 0x6d, 0x31, 0x6f, 0x2f, 0x61, 0x72, 0x63, 0x61, 0x2d, 0x6c, 0x62, 0x2f, 0x70, 0x6b, 0x67,
+	0x2f, 0x63, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x6c, 0x65, 0x72, 0x61, 0x70, 0x69, 0x2f, 0x76,
+	0x31, 0x3b, 0x63, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x6c, 0x65, 0x72, 0x61, 0x70, 0x69, 0x76,
+	0x31, 0x62, 0x06, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x33,
 }
 
 var (
@@ -2698,7 +2856,7 @@ func file_controller_v1_controller_proto_rawDescGZIP() []byte {
 }
 
 var file_controller_v1_controller_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_controller_v1_controller_proto_msgTypes = make([]protoimpl.MessageInfo, 33)
+var file_controller_v1_controller_proto_msgTypes = make([]protoimpl.MessageInfo, 35)
 var file_controller_v1_controller_proto_goTypes = []any{
 	(DeploymentTargetType)(0),               // 0: arcalb.controller.v1.DeploymentTargetType
 	(ApplyStatus)(0),                        // 1: arcalb.controller.v1.ApplyStatus
@@ -2712,33 +2870,35 @@ var file_controller_v1_controller_proto_goTypes = []any{
 	(*AgentRegistration)(nil),               // 9: arcalb.controller.v1.AgentRegistration
 	(*AgentReport)(nil),                     // 10: arcalb.controller.v1.AgentReport
 	(*ConfigSnapshot)(nil),                  // 11: arcalb.controller.v1.ConfigSnapshot
-	(*UpsertDeploymentTargetRequest)(nil),   // 12: arcalb.controller.v1.UpsertDeploymentTargetRequest
-	(*UpsertDeploymentTargetResponse)(nil),  // 13: arcalb.controller.v1.UpsertDeploymentTargetResponse
-	(*UpsertAgentRegistrationRequest)(nil),  // 14: arcalb.controller.v1.UpsertAgentRegistrationRequest
-	(*UpsertAgentRegistrationResponse)(nil), // 15: arcalb.controller.v1.UpsertAgentRegistrationResponse
-	(*ImportSnapshotRequest)(nil),           // 16: arcalb.controller.v1.ImportSnapshotRequest
-	(*ImportSnapshotResponse)(nil),          // 17: arcalb.controller.v1.ImportSnapshotResponse
-	(*GetAgentReportRequest)(nil),           // 18: arcalb.controller.v1.GetAgentReportRequest
-	(*GetAgentReportResponse)(nil),          // 19: arcalb.controller.v1.GetAgentReportResponse
-	(*GetSnapshotRequest)(nil),              // 20: arcalb.controller.v1.GetSnapshotRequest
-	(*GetSnapshotResponse)(nil),             // 21: arcalb.controller.v1.GetSnapshotResponse
-	(*ListAgentRegistrationsRequest)(nil),   // 22: arcalb.controller.v1.ListAgentRegistrationsRequest
-	(*ListAgentRegistrationsResponse)(nil),  // 23: arcalb.controller.v1.ListAgentRegistrationsResponse
-	(*EnrollAgentRequest)(nil),              // 24: arcalb.controller.v1.EnrollAgentRequest
-	(*EnrollAgentResponse)(nil),             // 25: arcalb.controller.v1.EnrollAgentResponse
-	(*AgentHello)(nil),                      // 26: arcalb.controller.v1.AgentHello
-	(*ApplyResult)(nil),                     // 27: arcalb.controller.v1.ApplyResult
-	(*AgentHeartbeat)(nil),                  // 28: arcalb.controller.v1.AgentHeartbeat
-	(*AgentMessage)(nil),                    // 29: arcalb.controller.v1.AgentMessage
-	(*ApplyAck)(nil),                        // 30: arcalb.controller.v1.ApplyAck
-	(*HeartbeatAck)(nil),                    // 31: arcalb.controller.v1.HeartbeatAck
-	(*ControllerError)(nil),                 // 32: arcalb.controller.v1.ControllerError
-	(*ControllerMessage)(nil),               // 33: arcalb.controller.v1.ControllerMessage
-	nil,                                     // 34: arcalb.controller.v1.HTTPHealthCheckConfig.HeadersEntry
+	(*VirtualIPRef)(nil),                    // 12: arcalb.controller.v1.VirtualIPRef
+	(*ConfigDelta)(nil),                     // 13: arcalb.controller.v1.ConfigDelta
+	(*UpsertDeploymentTargetRequest)(nil),   // 14: arcalb.controller.v1.UpsertDeploymentTargetRequest
+	(*UpsertDeploymentTargetResponse)(nil),  // 15: arcalb.controller.v1.UpsertDeploymentTargetResponse
+	(*UpsertAgentRegistrationRequest)(nil),  // 16: arcalb.controller.v1.UpsertAgentRegistrationRequest
+	(*UpsertAgentRegistrationResponse)(nil), // 17: arcalb.controller.v1.UpsertAgentRegistrationResponse
+	(*ImportSnapshotRequest)(nil),           // 18: arcalb.controller.v1.ImportSnapshotRequest
+	(*ImportSnapshotResponse)(nil),          // 19: arcalb.controller.v1.ImportSnapshotResponse
+	(*GetAgentReportRequest)(nil),           // 20: arcalb.controller.v1.GetAgentReportRequest
+	(*GetAgentReportResponse)(nil),          // 21: arcalb.controller.v1.GetAgentReportResponse
+	(*GetSnapshotRequest)(nil),              // 22: arcalb.controller.v1.GetSnapshotRequest
+	(*GetSnapshotResponse)(nil),             // 23: arcalb.controller.v1.GetSnapshotResponse
+	(*ListAgentRegistrationsRequest)(nil),   // 24: arcalb.controller.v1.ListAgentRegistrationsRequest
+	(*ListAgentRegistrationsResponse)(nil),  // 25: arcalb.controller.v1.ListAgentRegistrationsResponse
+	(*EnrollAgentRequest)(nil),              // 26: arcalb.controller.v1.EnrollAgentRequest
+	(*EnrollAgentResponse)(nil),             // 27: arcalb.controller.v1.EnrollAgentResponse
+	(*AgentHello)(nil),                      // 28: arcalb.controller.v1.AgentHello
+	(*ApplyResult)(nil),                     // 29: arcalb.controller.v1.ApplyResult
+	(*AgentHeartbeat)(nil),                  // 30: arcalb.controller.v1.AgentHeartbeat
+	(*AgentMessage)(nil),                    // 31: arcalb.controller.v1.AgentMessage
+	(*ApplyAck)(nil),                        // 32: arcalb.controller.v1.ApplyAck
+	(*HeartbeatAck)(nil),                    // 33: arcalb.controller.v1.HeartbeatAck
+	(*ControllerError)(nil),                 // 34: arcalb.controller.v1.ControllerError
+	(*ControllerMessage)(nil),               // 35: arcalb.controller.v1.ControllerMessage
+	nil,                                     // 36: arcalb.controller.v1.HTTPHealthCheckConfig.HeadersEntry
 }
 var file_controller_v1_controller_proto_depIdxs = []int32{
 	0,  // 0: arcalb.controller.v1.DeploymentTarget.type:type_name -> arcalb.controller.v1.DeploymentTargetType
-	34, // 1: arcalb.controller.v1.HTTPHealthCheckConfig.headers:type_name -> arcalb.controller.v1.HTTPHealthCheckConfig.HeadersEntry
+	36, // 1: arcalb.controller.v1.HTTPHealthCheckConfig.headers:type_name -> arcalb.controller.v1.HTTPHealthCheckConfig.HeadersEntry
 	5,  // 2: arcalb.controller.v1.HealthCheckConfig.http:type_name -> arcalb.controller.v1.HTTPHealthCheckConfig
 	6,  // 3: arcalb.controller.v1.HealthCheckConfig.tcp:type_name -> arcalb.controller.v1.TCPHealthCheckConfig
 	4,  // 4: arcalb.controller.v1.VirtualIPConfig.backends:type_name -> arcalb.controller.v1.BackendConfig
@@ -2747,44 +2907,47 @@ var file_controller_v1_controller_proto_depIdxs = []int32{
 	2,  // 7: arcalb.controller.v1.ConfigSnapshot.target:type_name -> arcalb.controller.v1.DeploymentTarget
 	3,  // 8: arcalb.controller.v1.ConfigSnapshot.cluster:type_name -> arcalb.controller.v1.LBClusterConfig
 	8,  // 9: arcalb.controller.v1.ConfigSnapshot.vips:type_name -> arcalb.controller.v1.VirtualIPConfig
-	2,  // 10: arcalb.controller.v1.UpsertDeploymentTargetRequest.target:type_name -> arcalb.controller.v1.DeploymentTarget
-	9,  // 11: arcalb.controller.v1.UpsertAgentRegistrationRequest.agent:type_name -> arcalb.controller.v1.AgentRegistration
-	9,  // 12: arcalb.controller.v1.UpsertAgentRegistrationResponse.agent:type_name -> arcalb.controller.v1.AgentRegistration
-	2,  // 13: arcalb.controller.v1.ImportSnapshotRequest.target:type_name -> arcalb.controller.v1.DeploymentTarget
-	3,  // 14: arcalb.controller.v1.ImportSnapshotRequest.clusters:type_name -> arcalb.controller.v1.LBClusterConfig
-	8,  // 15: arcalb.controller.v1.ImportSnapshotRequest.vips:type_name -> arcalb.controller.v1.VirtualIPConfig
-	10, // 16: arcalb.controller.v1.GetAgentReportResponse.report:type_name -> arcalb.controller.v1.AgentReport
-	11, // 17: arcalb.controller.v1.GetSnapshotResponse.snapshot:type_name -> arcalb.controller.v1.ConfigSnapshot
-	9,  // 18: arcalb.controller.v1.ListAgentRegistrationsResponse.agents:type_name -> arcalb.controller.v1.AgentRegistration
-	1,  // 19: arcalb.controller.v1.ApplyResult.status:type_name -> arcalb.controller.v1.ApplyStatus
-	26, // 20: arcalb.controller.v1.AgentMessage.hello:type_name -> arcalb.controller.v1.AgentHello
-	27, // 21: arcalb.controller.v1.AgentMessage.apply_result:type_name -> arcalb.controller.v1.ApplyResult
-	28, // 22: arcalb.controller.v1.AgentMessage.heartbeat:type_name -> arcalb.controller.v1.AgentHeartbeat
-	11, // 23: arcalb.controller.v1.ControllerMessage.snapshot:type_name -> arcalb.controller.v1.ConfigSnapshot
-	30, // 24: arcalb.controller.v1.ControllerMessage.apply_ack:type_name -> arcalb.controller.v1.ApplyAck
-	31, // 25: arcalb.controller.v1.ControllerMessage.heartbeat_ack:type_name -> arcalb.controller.v1.HeartbeatAck
-	32, // 26: arcalb.controller.v1.ControllerMessage.error:type_name -> arcalb.controller.v1.ControllerError
-	12, // 27: arcalb.controller.v1.ManagementService.UpsertDeploymentTarget:input_type -> arcalb.controller.v1.UpsertDeploymentTargetRequest
-	14, // 28: arcalb.controller.v1.ManagementService.UpsertAgentRegistration:input_type -> arcalb.controller.v1.UpsertAgentRegistrationRequest
-	16, // 29: arcalb.controller.v1.ManagementService.ImportSnapshot:input_type -> arcalb.controller.v1.ImportSnapshotRequest
-	18, // 30: arcalb.controller.v1.ManagementService.GetAgentReport:input_type -> arcalb.controller.v1.GetAgentReportRequest
-	20, // 31: arcalb.controller.v1.ManagementService.GetSnapshot:input_type -> arcalb.controller.v1.GetSnapshotRequest
-	22, // 32: arcalb.controller.v1.ManagementService.ListAgentRegistrations:input_type -> arcalb.controller.v1.ListAgentRegistrationsRequest
-	24, // 33: arcalb.controller.v1.AgentService.Enroll:input_type -> arcalb.controller.v1.EnrollAgentRequest
-	29, // 34: arcalb.controller.v1.AgentService.Stream:input_type -> arcalb.controller.v1.AgentMessage
-	13, // 35: arcalb.controller.v1.ManagementService.UpsertDeploymentTarget:output_type -> arcalb.controller.v1.UpsertDeploymentTargetResponse
-	15, // 36: arcalb.controller.v1.ManagementService.UpsertAgentRegistration:output_type -> arcalb.controller.v1.UpsertAgentRegistrationResponse
-	17, // 37: arcalb.controller.v1.ManagementService.ImportSnapshot:output_type -> arcalb.controller.v1.ImportSnapshotResponse
-	19, // 38: arcalb.controller.v1.ManagementService.GetAgentReport:output_type -> arcalb.controller.v1.GetAgentReportResponse
-	21, // 39: arcalb.controller.v1.ManagementService.GetSnapshot:output_type -> arcalb.controller.v1.GetSnapshotResponse
-	23, // 40: arcalb.controller.v1.ManagementService.ListAgentRegistrations:output_type -> arcalb.controller.v1.ListAgentRegistrationsResponse
-	25, // 41: arcalb.controller.v1.AgentService.Enroll:output_type -> arcalb.controller.v1.EnrollAgentResponse
-	33, // 42: arcalb.controller.v1.AgentService.Stream:output_type -> arcalb.controller.v1.ControllerMessage
-	35, // [35:43] is the sub-list for method output_type
-	27, // [27:35] is the sub-list for method input_type
-	27, // [27:27] is the sub-list for extension type_name
-	27, // [27:27] is the sub-list for extension extendee
-	0,  // [0:27] is the sub-list for field type_name
+	8,  // 10: arcalb.controller.v1.ConfigDelta.upsert_vips:type_name -> arcalb.controller.v1.VirtualIPConfig
+	12, // 11: arcalb.controller.v1.ConfigDelta.delete_vips:type_name -> arcalb.controller.v1.VirtualIPRef
+	2,  // 12: arcalb.controller.v1.UpsertDeploymentTargetRequest.target:type_name -> arcalb.controller.v1.DeploymentTarget
+	9,  // 13: arcalb.controller.v1.UpsertAgentRegistrationRequest.agent:type_name -> arcalb.controller.v1.AgentRegistration
+	9,  // 14: arcalb.controller.v1.UpsertAgentRegistrationResponse.agent:type_name -> arcalb.controller.v1.AgentRegistration
+	2,  // 15: arcalb.controller.v1.ImportSnapshotRequest.target:type_name -> arcalb.controller.v1.DeploymentTarget
+	3,  // 16: arcalb.controller.v1.ImportSnapshotRequest.clusters:type_name -> arcalb.controller.v1.LBClusterConfig
+	8,  // 17: arcalb.controller.v1.ImportSnapshotRequest.vips:type_name -> arcalb.controller.v1.VirtualIPConfig
+	10, // 18: arcalb.controller.v1.GetAgentReportResponse.report:type_name -> arcalb.controller.v1.AgentReport
+	11, // 19: arcalb.controller.v1.GetSnapshotResponse.snapshot:type_name -> arcalb.controller.v1.ConfigSnapshot
+	9,  // 20: arcalb.controller.v1.ListAgentRegistrationsResponse.agents:type_name -> arcalb.controller.v1.AgentRegistration
+	1,  // 21: arcalb.controller.v1.ApplyResult.status:type_name -> arcalb.controller.v1.ApplyStatus
+	28, // 22: arcalb.controller.v1.AgentMessage.hello:type_name -> arcalb.controller.v1.AgentHello
+	29, // 23: arcalb.controller.v1.AgentMessage.apply_result:type_name -> arcalb.controller.v1.ApplyResult
+	30, // 24: arcalb.controller.v1.AgentMessage.heartbeat:type_name -> arcalb.controller.v1.AgentHeartbeat
+	11, // 25: arcalb.controller.v1.ControllerMessage.snapshot:type_name -> arcalb.controller.v1.ConfigSnapshot
+	32, // 26: arcalb.controller.v1.ControllerMessage.apply_ack:type_name -> arcalb.controller.v1.ApplyAck
+	33, // 27: arcalb.controller.v1.ControllerMessage.heartbeat_ack:type_name -> arcalb.controller.v1.HeartbeatAck
+	34, // 28: arcalb.controller.v1.ControllerMessage.error:type_name -> arcalb.controller.v1.ControllerError
+	13, // 29: arcalb.controller.v1.ControllerMessage.delta:type_name -> arcalb.controller.v1.ConfigDelta
+	14, // 30: arcalb.controller.v1.ManagementService.UpsertDeploymentTarget:input_type -> arcalb.controller.v1.UpsertDeploymentTargetRequest
+	16, // 31: arcalb.controller.v1.ManagementService.UpsertAgentRegistration:input_type -> arcalb.controller.v1.UpsertAgentRegistrationRequest
+	18, // 32: arcalb.controller.v1.ManagementService.ImportSnapshot:input_type -> arcalb.controller.v1.ImportSnapshotRequest
+	20, // 33: arcalb.controller.v1.ManagementService.GetAgentReport:input_type -> arcalb.controller.v1.GetAgentReportRequest
+	22, // 34: arcalb.controller.v1.ManagementService.GetSnapshot:input_type -> arcalb.controller.v1.GetSnapshotRequest
+	24, // 35: arcalb.controller.v1.ManagementService.ListAgentRegistrations:input_type -> arcalb.controller.v1.ListAgentRegistrationsRequest
+	26, // 36: arcalb.controller.v1.AgentService.Enroll:input_type -> arcalb.controller.v1.EnrollAgentRequest
+	31, // 37: arcalb.controller.v1.AgentService.Stream:input_type -> arcalb.controller.v1.AgentMessage
+	15, // 38: arcalb.controller.v1.ManagementService.UpsertDeploymentTarget:output_type -> arcalb.controller.v1.UpsertDeploymentTargetResponse
+	17, // 39: arcalb.controller.v1.ManagementService.UpsertAgentRegistration:output_type -> arcalb.controller.v1.UpsertAgentRegistrationResponse
+	19, // 40: arcalb.controller.v1.ManagementService.ImportSnapshot:output_type -> arcalb.controller.v1.ImportSnapshotResponse
+	21, // 41: arcalb.controller.v1.ManagementService.GetAgentReport:output_type -> arcalb.controller.v1.GetAgentReportResponse
+	23, // 42: arcalb.controller.v1.ManagementService.GetSnapshot:output_type -> arcalb.controller.v1.GetSnapshotResponse
+	25, // 43: arcalb.controller.v1.ManagementService.ListAgentRegistrations:output_type -> arcalb.controller.v1.ListAgentRegistrationsResponse
+	27, // 44: arcalb.controller.v1.AgentService.Enroll:output_type -> arcalb.controller.v1.EnrollAgentResponse
+	35, // 45: arcalb.controller.v1.AgentService.Stream:output_type -> arcalb.controller.v1.ControllerMessage
+	38, // [38:46] is the sub-list for method output_type
+	30, // [30:38] is the sub-list for method input_type
+	30, // [30:30] is the sub-list for extension type_name
+	30, // [30:30] is the sub-list for extension extendee
+	0,  // [0:30] is the sub-list for field type_name
 }
 
 func init() { file_controller_v1_controller_proto_init() }
@@ -2793,16 +2956,17 @@ func file_controller_v1_controller_proto_init() {
 		return
 	}
 	file_controller_v1_controller_proto_msgTypes[6].OneofWrappers = []any{}
-	file_controller_v1_controller_proto_msgTypes[27].OneofWrappers = []any{
+	file_controller_v1_controller_proto_msgTypes[29].OneofWrappers = []any{
 		(*AgentMessage_Hello)(nil),
 		(*AgentMessage_ApplyResult)(nil),
 		(*AgentMessage_Heartbeat)(nil),
 	}
-	file_controller_v1_controller_proto_msgTypes[31].OneofWrappers = []any{
+	file_controller_v1_controller_proto_msgTypes[33].OneofWrappers = []any{
 		(*ControllerMessage_Snapshot)(nil),
 		(*ControllerMessage_ApplyAck)(nil),
 		(*ControllerMessage_HeartbeatAck)(nil),
 		(*ControllerMessage_Error)(nil),
+		(*ControllerMessage_Delta)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -2810,7 +2974,7 @@ func file_controller_v1_controller_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: file_controller_v1_controller_proto_rawDesc,
 			NumEnums:      2,
-			NumMessages:   33,
+			NumMessages:   35,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

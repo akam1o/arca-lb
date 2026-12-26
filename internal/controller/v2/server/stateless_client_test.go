@@ -12,6 +12,7 @@ import (
 	"github.com/akam1o/arca-lb/internal/agent/dataplane"
 	"github.com/akam1o/arca-lb/internal/agent/routing"
 	"github.com/akam1o/arca-lb/internal/agent/stateless"
+	"github.com/akam1o/arca-lb/internal/controller/store"
 	"github.com/akam1o/arca-lb/internal/controller/store/memory"
 	pb "github.com/akam1o/arca-lb/pkg/controllerapi/v1"
 )
@@ -176,4 +177,79 @@ func hasString(values []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func TestStatelessClientReconnectDeltaAfterControllerOutage(t *testing.T) {
+	pki := newTestPKI(t)
+	st := memory.New()
+	first := startTestController(t, pki, st)
+	mgmt := pb.NewManagementServiceClient(first.dial(t, "operator"))
+	importInitial(t, mgmt, testVIP("default", "web", "public", "10.80.0.100"))
+
+	certFile, keyFile := pki.clientFiles(t, "spiffe://arca/agent/lb1")
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	dp := &trackingDP{DataPlane: dataplane.NewNoop()}
+	router := &trackingRouter{Router: routing.NewNoop()}
+	applier := stateless.NewApplier(dp, router, nil, logger)
+	client, err := stateless.NewClient(stateless.ClientConfig{
+		Endpoint: first.addr, CertFile: certFile, KeyFile: keyFile, CAFile: pki.caFile,
+		TargetRef: "k8s-a", ClusterRef: "public", NodeName: "lb1", Version: "0.18.0",
+		Capabilities:      []string{"controller-source", "full-snapshot", "ack-nack", "stateless"},
+		HeartbeatInterval: 20 * time.Millisecond, ReconnectMin: 10 * time.Millisecond, ReconnectMax: 30 * time.Millisecond,
+	}, applier, logger)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	defer func() { _ = client.Close() }()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	synced := make(chan int64, 8)
+	go func() {
+		_ = client.Run(ctx, func() { synced <- client.LastAppliedRevision() })
+	}()
+	waitRevision := func(want int64) time.Duration {
+		t.Helper()
+		start := time.Now()
+		for {
+			select {
+			case rev := <-synced:
+				if rev == want {
+					return time.Since(start)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatalf("timed out waiting for revision %d", want)
+			}
+		}
+	}
+	waitRevision(1)
+
+	// Controller outage: committed changes cannot be delivered yet, but the
+	// running Agent keeps its last good configuration and forwarding state.
+	endpoint := first.addr
+	first.stop()
+	time.Sleep(80 * time.Millisecond)
+	if applier.LastGoodCount() != 1 || dp.calls.Load() == 0 || router.calls.Load() == 0 {
+		t.Fatalf("state lost during Controller outage: good=%d dpCalls=%d routerCalls=%d", applier.LastGoodCount(), dp.calls.Load(), router.calls.Load())
+	}
+	if _, err := store.UpsertVIP(context.Background(), st, store.VirtualIP{
+		Namespace: "default", Name: "web", ClusterRef: "public", Owner: "kubernetes",
+		Spec: v1alpha1.VirtualIPSpec{ClusterRef: "public", Address: "10.80.0.100", Port: 80, Protocol: v1alpha1.ProtocolTCP, EncapType: v1alpha1.EncapTypeGRE4, Backends: []v1alpha1.BackendSpec{{Address: "10.0.0.7", Weight: 1}}},
+	}); err != nil {
+		t.Fatalf("commit during outage: %v", err)
+	}
+
+	// Restart the Controller on the same endpoint against the same storage. The
+	// same Agent reconnects with base revision 1 and converges via delta.
+	restarted := startTestControllerOn(t, pki, st, endpoint)
+	_ = restarted
+	reconnectStart := time.Now()
+	select {
+	case rev := <-synced:
+		if rev != 2 {
+			t.Fatalf("post-restart applied revision = %d, want 2", rev)
+		}
+		t.Logf("post-restart delta convergence: %s", time.Since(reconnectStart))
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for post-restart revision 2")
+	}
 }

@@ -15,16 +15,17 @@ import (
 
 // Store is a thread-safe in-memory storage backend.
 type Store struct {
-	mu          sync.RWMutex
-	revision    int64
-	targets     map[string]store.DeploymentTarget
-	clusters    map[string]store.LBCluster
-	vips        map[store.VIPKey]store.VirtualIP
-	agents      map[string]store.AgentRegistration
-	reports     map[string]store.AgentReport
-	changes     map[int64]store.ChangeRecord
-	idempotency map[string]idempotencyRecord
-	watchers    map[chan store.ChangeEvent]struct{}
+	mu            sync.RWMutex
+	revision      int64
+	targets       map[string]store.DeploymentTarget
+	clusters      map[string]store.LBCluster
+	vips          map[store.VIPKey]store.VirtualIP
+	agents        map[string]store.AgentRegistration
+	reports       map[string]store.AgentReport
+	changes       map[int64]store.ChangeRecord
+	idempotency   map[string]idempotencyRecord
+	agentSessions map[string]int64
+	watchers      map[chan store.ChangeEvent]struct{}
 }
 
 type idempotencyRecord struct {
@@ -36,14 +37,15 @@ type idempotencyRecord struct {
 // New creates an empty in-memory store.
 func New() *Store {
 	return &Store{
-		targets:     make(map[string]store.DeploymentTarget),
-		clusters:    make(map[string]store.LBCluster),
-		vips:        make(map[store.VIPKey]store.VirtualIP),
-		agents:      make(map[string]store.AgentRegistration),
-		reports:     make(map[string]store.AgentReport),
-		changes:     make(map[int64]store.ChangeRecord),
-		idempotency: make(map[string]idempotencyRecord),
-		watchers:    make(map[chan store.ChangeEvent]struct{}),
+		targets:       make(map[string]store.DeploymentTarget),
+		clusters:      make(map[string]store.LBCluster),
+		vips:          make(map[store.VIPKey]store.VirtualIP),
+		agents:        make(map[string]store.AgentRegistration),
+		reports:       make(map[string]store.AgentReport),
+		changes:       make(map[int64]store.ChangeRecord),
+		idempotency:   make(map[string]idempotencyRecord),
+		agentSessions: make(map[string]int64),
+		watchers:      make(map[chan store.ChangeEvent]struct{}),
 	}
 }
 
@@ -154,6 +156,35 @@ func (s *Store) GetAgentReport(_ context.Context, agentUUID string) (*store.Agen
 	return &copy, nil
 }
 
+func (s *Store) NextAgentSession(_ context.Context, agentUUID string) (int64, error) {
+	if agentUUID == "" {
+		return 0, fmt.Errorf("%w: agent UUID is required", store.ErrInvalidInput)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.agentSessions[agentUUID]++
+	return s.agentSessions[agentUUID], nil
+}
+
+func (s *Store) RecordAgentReport(_ context.Context, report store.AgentReport) (bool, error) {
+	if report.AgentUUID == "" {
+		return false, fmt.Errorf("%w: agent UUID is required", store.ErrInvalidInput)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	existing, ok := s.reports[report.AgentUUID]
+	if ok {
+		if report.SessionEpoch < existing.SessionEpoch {
+			return false, nil
+		}
+		if report.SessionEpoch == existing.SessionEpoch && report.Revision < existing.Revision {
+			return false, nil
+		}
+	}
+	s.reports[report.AgentUUID] = report
+	return true, nil
+}
+
 func (s *Store) Commit(ctx context.Context, changes store.ChangeSet) (store.CommitResult, error) {
 	if err := ctx.Err(); err != nil {
 		return store.CommitResult{}, err
@@ -229,11 +260,13 @@ func (s *Store) Commit(ctx context.Context, changes store.ChangeSet) (store.Comm
 		}
 	}
 	for _, key := range changes.VIPsDelete {
-		if _, ok := s.vips[key]; ok {
+		if existing, ok := s.vips[key]; ok {
 			delete(s.vips, key)
 			changed = true
 			configChanged = true
-			appliedConfig.VIPsDelete = append(appliedConfig.VIPsDelete, key)
+			appliedConfig.VIPsDelete = append(appliedConfig.VIPsDelete, store.VIPKey{
+				Namespace: key.Namespace, Name: key.Name, ClusterRef: existing.ClusterRef,
+			})
 		}
 	}
 	for _, agent := range changes.AgentsPut {

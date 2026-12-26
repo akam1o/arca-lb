@@ -255,6 +255,42 @@ func Run(t *testing.T, newStore Factory) {
 		}
 	})
 
+	t.Run("StaleSessionAndRevisionReportsAreRejected", func(t *testing.T) {
+		ctx := context.Background()
+		st := newStore(t)
+		agentUUID := "11111111-1111-1111-1111-111111111111"
+		epoch1, err := st.NextAgentSession(ctx, agentUUID)
+		if err != nil || epoch1 != 1 {
+			t.Fatalf("first session epoch = %d err=%v, want 1", epoch1, err)
+		}
+		epoch2, err := st.NextAgentSession(ctx, agentUUID)
+		if err != nil || epoch2 != 2 {
+			t.Fatalf("second session epoch = %d err=%v, want 2", epoch2, err)
+		}
+		accepted, err := st.RecordAgentReport(ctx, store.AgentReport{AgentUUID: agentUUID, Revision: 2, Status: store.ApplyStatusApplied, SessionEpoch: epoch2})
+		if err != nil || !accepted {
+			t.Fatalf("new session report accepted=%v err=%v, want true", accepted, err)
+		}
+		// Old session report for an older revision must not roll back state.
+		accepted, err = st.RecordAgentReport(ctx, store.AgentReport{AgentUUID: agentUUID, Revision: 1, Status: store.ApplyStatusFailed, Error: "stale", SessionEpoch: epoch1})
+		if err != nil || accepted {
+			t.Fatalf("stale session report accepted=%v err=%v, want false", accepted, err)
+		}
+		// Same session with a lower revision must also be rejected.
+		accepted, err = st.RecordAgentReport(ctx, store.AgentReport{AgentUUID: agentUUID, Revision: 1, Status: store.ApplyStatusFailed, SessionEpoch: epoch2})
+		if err != nil || accepted {
+			t.Fatalf("stale revision report accepted=%v err=%v, want false", accepted, err)
+		}
+		report, err := st.GetAgentReport(ctx, agentUUID)
+		if err != nil || report.Revision != 2 || report.Status != store.ApplyStatusApplied || report.SessionEpoch != epoch2 {
+			t.Fatalf("stored report = %+v err=%v, want epoch 2 revision 2 applied", report, err)
+		}
+		accepted, err = st.RecordAgentReport(ctx, store.AgentReport{AgentUUID: agentUUID, Revision: 3, Status: store.ApplyStatusFailed, Error: "new failure", SessionEpoch: epoch2})
+		if err != nil || !accepted {
+			t.Fatalf("newer revision report accepted=%v err=%v, want true", accepted, err)
+		}
+	})
+
 	t.Run("SchemaMigrationIsIdempotentAndPreservesConfiguration", func(t *testing.T) {
 		st := newStore(t)
 		migrator, ok := st.(store.Migrator)

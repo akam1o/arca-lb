@@ -194,6 +194,7 @@ make clean         # ビルド成果物を削除
 - [複数 LB クラスタの一元管理](docs/multi-cluster.ja.md) - LBCluster の所属・配置、有効化ゲート、移行、Octavia からの配置指定
 - [Controller、ストレージインターフェース、専用 etcd](docs/controller-v2.ja.md) - v0.16 Controller、専用 etcd、mTLS Agent ストリーム、CRD インポート
 - [ステートレス Controller ストリーム Agent](docs/stateless-agent.ja.md) - v0.18 ステートレス Agent ソース、ロールバック、移行、障害動作
+- [Controller 高可用性と差分同期](docs/controller-availability.ja.md) - v0.19 Active-Active Controller、セッション epoch、差分同期、障害動作
 - [可観測性と運用手順](docs/observability.ja.md) - メトリクス、アラート、ダッシュボード、復旧手順、診断
 - [性能とスケーラビリティの検証](docs/performance.ja.md) - 負荷試験手順、実測値、ボトルネック、検証済み範囲
 - [セキュリティ強化](docs/security.ja.md) - RBAC、コンテナ強化、NetworkPolicy、SBOM、署名済みイメージ

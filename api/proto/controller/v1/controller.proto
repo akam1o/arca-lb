@@ -113,6 +113,18 @@ message ConfigSnapshot {
   repeated VirtualIPConfig vips = 6;
 }
 
+message VirtualIPRef {
+  string namespace = 1;
+  string name = 2;
+}
+
+message ConfigDelta {
+  int64 base_revision = 1;
+  int64 revision = 2;
+  repeated VirtualIPConfig upsert_vips = 3;
+  repeated VirtualIPRef delete_vips = 4;
+}
+
 message UpsertDeploymentTargetRequest {
   DeploymentTarget target = 1;
 }
@@ -235,6 +247,7 @@ message ControllerMessage {
     ApplyAck apply_ack = 2;
     HeartbeatAck heartbeat_ack = 3;
     ControllerError error = 4;
+    ConfigDelta delta = 5;
   }
 }
 

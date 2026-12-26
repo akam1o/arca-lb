@@ -67,8 +67,9 @@ type VirtualIP struct {
 
 // VIPKey identifies a namespaced VirtualIP.
 type VIPKey struct {
-	Namespace string
-	Name      string
+	Namespace  string `json:"namespace"`
+	Name       string `json:"name"`
+	ClusterRef string `json:"clusterRef,omitempty"`
 }
 
 // AgentRegistration binds an immutable Agent UUID to a target, LB cluster,
@@ -98,6 +99,7 @@ type AgentReport struct {
 	Status        ApplyStatus `json:"status"`
 	Error         string      `json:"error,omitempty"`
 	LastHeartbeat time.Time   `json:"lastHeartbeat"`
+	SessionEpoch  int64       `json:"sessionEpoch,omitempty"`
 }
 
 // ChangeSet is an atomic batch of storage mutations. ExpectedRevision enables
@@ -161,6 +163,12 @@ type Store interface {
 	GetAgent(ctx context.Context, agentUUID string) (*AgentRegistration, error)
 	ListAgents(ctx context.Context) ([]AgentRegistration, error)
 	GetAgentReport(ctx context.Context, agentUUID string) (*AgentReport, error)
+	// NextAgentSession allocates a monotonically increasing session epoch for an
+	// Agent stream across all Controller replicas.
+	NextAgentSession(ctx context.Context, agentUUID string) (int64, error)
+	// RecordAgentReport stores a report only if it is not stale: a newer session
+	// epoch wins, and within one session the revision must not move backwards.
+	RecordAgentReport(ctx context.Context, report AgentReport) (bool, error)
 
 	Commit(ctx context.Context, changes ChangeSet) (CommitResult, error)
 	Watch(ctx context.Context) (<-chan ChangeEvent, error)
@@ -205,12 +213,24 @@ func UpsertAgent(ctx context.Context, s Store, agent AgentRegistration) (CommitR
 	return s.Commit(ctx, ChangeSet{AgentsPut: []AgentRegistration{agent}})
 }
 
-// PutAgentReport stores the latest report for one Agent.
+// PutAgentReport stores the latest report for one Agent, rejecting stale
+// sessions/revisions.
 func PutAgentReport(ctx context.Context, s Store, report AgentReport) (CommitResult, error) {
 	if report.AgentUUID == "" {
 		return CommitResult{}, fmt.Errorf("%w: agent UUID is required", ErrInvalidInput)
 	}
-	return s.Commit(ctx, ChangeSet{ReportsPut: []AgentReport{report}})
+	accepted, err := s.RecordAgentReport(ctx, report)
+	if err != nil {
+		return CommitResult{}, err
+	}
+	if !accepted {
+		return CommitResult{}, fmt.Errorf("%w: stale agent report", ErrConflict)
+	}
+	rev, err := s.GetRevision(ctx)
+	if err != nil {
+		return CommitResult{}, err
+	}
+	return CommitResult{Revision: rev, Changed: true}, nil
 }
 
 // ImportResult summarizes an idempotent import.

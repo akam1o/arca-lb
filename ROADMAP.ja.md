@@ -34,9 +34,9 @@ P0 は最優先の作業とリリースの必須条件、P1 は本番運用に�
 
 [障害試験 10](docs/ha-recovery.ja.md) では、LB1 宛ての通信をクライアント側で遮断しても BGP 経路が残りました。まず、どこから障害を観測できるかを切り分けます。
 
-- [ ] `failure-tests.sh` に別の観測点を追加し、単一クライアントの分断と LB 全体の転送障害を区別する。各経路の疎通、BGP path、新規接続失敗期間を記録する。
-- [ ] 外形監視とノード側の転送状態を照合し、自動撤回の条件、復旧判定、手動除外手順を決める。BFD が検知できる区間も確認する。
-- [ ] LB1 の転送障害では LB1 のみを除外し、LB2 で新規接続が成功することを確認する。復旧後は再広報し、単一クライアント障害や監視断だけでは経路を撤回しないことを回帰試験にする。
+- [x] `failure-tests.sh` に別の観測点を追加し、単一クライアントの分断と LB 全体の転送障害を区別する。各経路の疎通、BGP path、新規接続失敗期間を記録する。一時 GRE4 vantage VIP（`10.80.0.105`）を client と peer/backend02 から到達可能にし、テスト 10 で client/監視のみの分断（経路・BGP・39 秒/38 秒の失敗期間・撤回なし）、テスト 11-12 でノード全体の転送/VPP 障害を記録。[データプレーン分断と経路除外](docs/data-plane-partitions.ja.md) に記載。
+- [x] 外形監視とノード側の転送状態を照合し、自動撤回の条件、復旧判定、手動除外手順を決める。BFD が検知できる区間も確認する。自動撤回/復旧条件、BGP レベルの手動除外手順、BFD の検知範囲評価を [データプレーン分断と経路除外](docs/data-plane-partitions.ja.md) に記載。
+- [x] LB1 の転送障害では LB1 のみを除外し、LB2 で新規接続が成功することを確認する。復旧後は再広報し、単一クライアント障害や監視断だけでは経路を撤回しないことを回帰試験にする。テスト 10 は client のみ/監視のみの分断を 35 秒（reconcile 間隔超）保持して撤回なしを確認、テスト 11 は手動 BGP 除外で LB1 のみ撤回・LB2 が処理、テスト 12 は VPP 障害で LB1 のみ自動撤回（BGP 撤回まで 25 秒、新規接続失敗 26 秒、復旧合計 56 秒）し VPP 復帰後に再広報することを確認。
 
 ## v0.14.0：大量更新と復旧時間
 
@@ -163,7 +163,7 @@ P0 は最優先の作業とリリースの必須条件、P1 は本番運用に�
 
 ### セキュリティ
 
-- [x] RBAC、コンテナの権限・Capabilities、VPP API ソケットへのアクセスを必要最小限にする。Operator/Agent RBAC の verb を削減（`config/rbac/role_test.go` で強制）、Agent を非 privileged・read-only rootfs・全 capability drop・RuntimeDefault seccomp・明示的な `/run/vpp` `/run/frr` `/var/lib/arca-lb` mount に変更し Proxmox ラボで検証。
+- [x] RBAC、コンテナの権限・Capabilities、VPP API ソケットへのアクセスを必要最小限にする。Operator/Agent RBAC の verb を削減（`config/rbac/role_test.go` で強制）、Agent を非 privileged・read-only rootfs・最小限の `DAC_OVERRIDE`（FRR vty ソケット）と `NET_RAW`（ping ヘルスチェック）以外の全 capability drop・RuntimeDefault seccomp・明示的な `/run/vpp` `/run/frr` `/var/lib/arca-lb` mount に変更し Proxmox ラボで検証。
 - [x] NetworkPolicy の例、SBOM、署名済みコンテナイメージを提供する。`deploy/kubernetes/networkpolicy-examples.yaml` と Helm 任意ポリシー、リリースワークフローでの CycloneDX SBOM 生成と keyless Cosign 署名を追加し、検証コマンドを [セキュリティ強化](docs/security.ja.md) に記載。
 - [x] `SECURITY.md` に脆弱性の報告窓口と対応手順を記載する。
 

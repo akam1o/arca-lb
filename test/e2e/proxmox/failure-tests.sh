@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Automate the v0.9.0 high-availability and recovery checks on the Proxmox lab.
+# Automate the high-availability, recovery, and data-plane partition checks on
+# the Proxmox lab (v0.9.0-v0.13.0).
 #
 # Covers:
 #   1. identical reapply / backend add-remove preserve the VPP VIP and existing
@@ -10,7 +11,12 @@
 #   5. FRR restart re-advertises VIP routes;
 #   6. all backends down withdraws BGP routes and recovery re-advertises them;
 #   7. LB node process failure withdraws its BGP path; the surviving node keeps
-#      serving and the failed node recovers.
+#      serving and the failed node recovers;
+#   8-9. VPP API timeout and health-check flapping;
+#   10. client/monitoring isolation never withdraws a route (second vantage);
+#   11. node-wide forwarding-only failure needs manual exclusion (no BFD);
+#   12. node-wide VPP failure withdraws/re-advertises automatically;
+#   13. per-node Kubernetes API disconnection keeps cached config serving.
 #
 # Run from the workstation after provision.sh and smoke-test.sh.
 set -euo pipefail
@@ -29,6 +35,8 @@ BACKEND1="${BACKEND1:-10.80.0.11}"
 BACKEND2="${BACKEND2:-10.80.0.12}"
 LB1_DATA_IP="${LB1_DATA_IP:-10.80.0.21}"
 LB2_DATA_IP="${LB2_DATA_IP:-10.80.0.22}"
+VANTAGE_VIP_NAME="${VANTAGE_VIP_NAME:-web-vip-vantage}"
+VANTAGE_VIP_ADDRESS="${VANTAGE_VIP_ADDRESS:-10.80.0.105}"
 SSH_OPTS=(-o BatchMode=yes -o StrictHostKeyChecking=no -o ConnectTimeout=10)
 
 if [ -z "${KUBECONFIG:-}" ]; then
@@ -186,7 +194,7 @@ bgp_lacks_vip() {
   ! bgp_has_vip
 }
 bgp_has_lb1_path() {
-  run_client "sudo vtysh -c 'show ip bgp ${VIP_ADDRESS}'" | grep -q "192.168.1.42"
+  run_client "sudo vtysh -c 'show ip bgp ${VIP_ADDRESS}'" | grep -q "192.168.1.42 from 192.168.1.42"
 }
 bgp_lacks_lb1_path() {
   ! bgp_has_lb1_path
@@ -227,17 +235,122 @@ vip_status_caught_up() {
   [ -n "$gen" ] && [ "$gen" = "$obs" ]
 }
 
+apply_vantage_vip_manifest() {
+  cat <<EOF | kubectl apply -f - >/dev/null
+apiVersion: arca.io/v1alpha1
+kind: VirtualIP
+metadata:
+  name: ${VANTAGE_VIP_NAME}
+  namespace: default
+spec:
+  address: ${VANTAGE_VIP_ADDRESS}
+  port: 80
+  protocol: TCP
+  encapType: GRE4
+  backends:
+    - address: ${BACKEND1}
+      weight: 1
+  healthCheck:
+    type: http
+    intervalSeconds: 2
+    timeoutSeconds: 1
+    riseCount: 2
+    fallCount: 2
+    http:
+      port: 80
+      path: /healthz
+      method: GET
+      expectedCodes: [200]
+EOF
+}
+
+set_client_vantage_via_lb1() {
+  run_client "sudo ip route replace ${VANTAGE_VIP_ADDRESS}/32 via ${LB1_DATA_IP} dev ens19"
+}
+set_client_vantage_via_lb2() {
+  run_client "sudo ip route replace ${VANTAGE_VIP_ADDRESS}/32 via ${LB2_DATA_IP} dev ens19"
+}
+set_peer_vantage_via_lb1() {
+  run_backend "$BE2" "sudo ip route replace ${VANTAGE_VIP_ADDRESS}/32 via ${LB1_DATA_IP} dev ens19"
+}
+set_peer_vantage_via_lb2() {
+  run_backend "$BE2" "sudo ip route replace ${VANTAGE_VIP_ADDRESS}/32 via ${LB2_DATA_IP} dev ens19"
+}
+curl_vantage_client() {
+  run_client "curl -sf --max-time 2 http://${VANTAGE_VIP_ADDRESS}/ >/dev/null 2>&1"
+}
+curl_vantage_peer() {
+  run_backend "$BE2" "curl -sf --max-time 2 http://${VANTAGE_VIP_ADDRESS}/ >/dev/null 2>&1"
+}
+vantage_route_present_lb1() {
+  run_lb "$LB1" "sudo vtysh -c 'show ip route'" | grep -q "${VANTAGE_VIP_ADDRESS}/32"
+}
+vantage_route_absent_lb1() {
+  ! vantage_route_present_lb1
+}
+vantage_bgp_has_lb1_path() {
+  run_client "sudo vtysh -c 'show ip bgp ${VANTAGE_VIP_ADDRESS}'" | grep -q "192.168.1.42 from 192.168.1.42"
+}
+vantage_bgp_lacks_lb1_path() {
+  ! vantage_bgp_has_lb1_path
+}
+vantage_bgp_has_lb2_path() {
+  run_client "sudo vtysh -c 'show ip bgp ${VANTAGE_VIP_ADDRESS}'" | grep -q "192.168.1.43 from 192.168.1.43"
+}
+vantage_healthy() {
+  [ "$(kubectl get virtualip "$VANTAGE_VIP_NAME" -o jsonpath='{.status.healthyBackends}' 2>/dev/null)" = "1" ]
+}
+vantage_both_paths_fail() {
+  ! curl_vantage_client >/dev/null 2>&1 && ! curl_vantage_peer >/dev/null 2>&1
+}
+lb1_vpp_mac() {
+  run_lb "$LB1" "sudo vppctl show hardware-interfaces host-ens19 | awk '/Ethernet address/{print \$3}'"
+}
+block_lb1_mac_from_client() {
+  run_client "sudo tc qdisc add dev ens19 root handle 1: prio >/dev/null 2>&1 || true; sudo tc filter add dev ens19 protocol ip parent 1:0 flower dst_mac ${lb1_vpp_mac} action drop"
+}
+unblock_lb1_mac_from_client() {
+  run_client "sudo tc qdisc del dev ens19 root >/dev/null 2>&1 || true"
+}
+block_lb1_mac_from_peer() {
+  run_backend "$BE2" "sudo tc qdisc add dev ens19 root handle 1: prio >/dev/null 2>&1 || true; sudo tc filter add dev ens19 protocol ip parent 1:0 flower dst_mac ${lb1_vpp_mac} action drop"
+}
+unblock_lb1_mac_from_peer() {
+  run_backend "$BE2" "sudo tc qdisc del dev ens19 root >/dev/null 2>&1 || true"
+}
+lb1_vpp_pid() {
+  run_lb "$LB1" "pgrep -x vpp_main | head -1"
+}
+setup_vantage_vip() {
+  run_backend "$BE1" "sudo ip addr add ${VANTAGE_VIP_ADDRESS}/32 dev lo 2>/dev/null || true"
+  run_backend "$BE2" "sudo ip addr del ${VANTAGE_VIP_ADDRESS}/32 dev lo 2>/dev/null || true"
+  apply_vantage_vip_manifest
+  wait_until "vantage VIP Ready/DataPlaneReady/Serving/RouteAdvertised" 60 vantage_healthy
+  for condition in Ready DataPlaneReady Serving RouteAdvertised; do
+    kubectl wait --for="condition=$condition" "virtualip/$VANTAGE_VIP_NAME" --timeout=60s >/dev/null
+  done
+  set_client_vantage_via_lb1
+  set_peer_vantage_via_lb1
+  wait_until "vantage client path via LB1" 20 curl_vantage_client
+  wait_until "vantage peer path via LB1" 20 curl_vantage_peer
+}
+
 restore_all() {
   set +e
   for host in "$BE1" "$BE2"; do
     run_backend "$host" "sudo systemctl start arcalb-backend" >/dev/null 2>&1
   done
-  run_lb "$LB1" "sudo pkill -CONT -f '/usr/bin/vpp -c' >/dev/null 2>&1 || true; sudo systemctl start vpp frr" >/dev/null 2>&1
-  run_lb "$LB2" "sudo pkill -CONT -f '/usr/bin/vpp -c' >/dev/null 2>&1 || true; sudo systemctl start vpp frr" >/dev/null 2>&1
+
+  run_lb "$LB1" "sudo pkill -CONT -x vpp_main >/dev/null 2>&1 || true; sudo systemctl start vpp frr >/dev/null 2>&1 || true; sudo vtysh -c 'configure terminal' -c 'router bgp 65000' -c 'no neighbor 192.168.1.46 shutdown' -c 'end' >/dev/null 2>&1 || true" >/dev/null 2>&1
+  run_lb "$LB2" "sudo pkill -CONT -x vpp_main >/dev/null 2>&1 || true; sudo systemctl start vpp frr >/dev/null 2>&1 || true" >/dev/null 2>&1
   for host in "$BE1" "$BE2"; do
     run_backend "$host" "sudo rm -f /tmp/arcalb-unhealthy" >/dev/null 2>&1
   done
   run_client "sudo tc qdisc del dev ens19 root >/dev/null 2>&1 || true" >/dev/null 2>&1
+  run_backend "$BE2" "sudo tc qdisc del dev ens19 root >/dev/null 2>&1 || true; sudo ip route del ${VANTAGE_VIP_ADDRESS}/32 >/dev/null 2>&1 || true; sudo ip addr del ${VANTAGE_VIP_ADDRESS}/32 dev lo >/dev/null 2>&1 || true" >/dev/null 2>&1
+  run_backend "$BE1" "sudo ip addr del ${VANTAGE_VIP_ADDRESS}/32 dev lo >/dev/null 2>&1 || true" >/dev/null 2>&1
+  run_client "sudo ip route del ${VANTAGE_VIP_ADDRESS}/32 >/dev/null 2>&1 || true" >/dev/null 2>&1
+  kubectl delete virtualip "$VANTAGE_VIP_NAME" --ignore-not-found >/dev/null 2>&1
   unblock_lb1_api >/dev/null 2>&1 || true
   apply_vip_manifest 80 "$(both_backends_yaml)" >/dev/null 2>&1
   set_client_ecmp >/dev/null 2>&1
@@ -442,7 +555,7 @@ echo "    PASS: LB1 recovered in ${recover_elapsed}s and ECMP resumed on both no
 
 echo "==> 8. VPP API timeout keeps the Agent alive and resumes after VPP responds"
 set_client_via_lb1
-vpp_pid="$(run_lb "$LB1" "pgrep -f '/usr/bin/vpp -c' | head -1")"
+vpp_pid="$(run_lb "$LB1" "pgrep -x vpp_main | head -1")"
 if [ -z "$vpp_pid" ]; then
   echo "error: could not find VPP process on LB1" >&2
   exit 1
@@ -523,33 +636,191 @@ apply_vip_manifest 80 "$(both_backends_yaml)"
 wait_vip_healthy "" 2
 wait_until "route restored after flapping test" 30 route_present_lb1
 
-echo "==> 10. data-plane-only partition: BGP stays up; traffic needs manual convergence"
-set_client_via_lb1
-wait_until "baseline traffic through LB1" 15 run_client "curl -sf --max-time 2 http://${VIP_ADDRESS}/ >/dev/null"
-lb1_vpp_mac="$(run_lb "$LB1" "sudo vppctl show hardware-interfaces host-ens19 | awk '/Ethernet address/{print \$3}'")"
+lb1_vpp_mac="$(lb1_vpp_mac)"
 if [ -z "$lb1_vpp_mac" ]; then
   echo "error: could not determine LB1 VPP host-interface MAC" >&2
   exit 1
 fi
-run_client "sudo tc qdisc add dev ens19 root handle 1: prio >/dev/null 2>&1 || true; sudo tc filter add dev ens19 protocol ip parent 1:0 flower dst_mac ${lb1_vpp_mac} action drop"
-if curl_vip 80 >/dev/null 2>&1; then
-  echo "error: traffic through partitioned LB1 still works" >&2
-  exit 1
-fi
-if ! bgp_has_lb1_path; then
-  echo "error: expected BGP path via LB1 to remain up during data-plane-only partition (no BFD)" >&2
-  exit 1
-fi
-echo "    PASS: data-plane traffic through LB1 failed while BGP path via LB1 remained advertised"
-set_client_via_lb2
-wait_until "traffic served by LB2 during LB1 data-plane partition" 15 run_client "curl -sf --max-time 2 http://${VIP_ADDRESS}/ >/dev/null"
-run_client "sudo tc qdisc del dev ens19 root >/dev/null 2>&1 || true"
-set_client_via_lb1
-wait_until "traffic restored via LB1 after partition cleared" 30 run_client "curl -sf --max-time 2 http://${VIP_ADDRESS}/ >/dev/null"
-set_client_ecmp
-echo "    PASS: partition cleared and traffic restored (manual convergence required; BFD not available in v0.9.0)"
 
-echo "==> 11. Kubernetes API disconnection from LB1: cached config serves; pending change applies after reconnect"
+echo "==> 10. client and monitoring isolation do not trigger route withdrawal (second vantage point)"
+setup_vantage_vip
+if ! vantage_bgp_has_lb1_path; then
+  echo "error: expected BGP path via LB1 before isolation test" >&2
+  exit 1
+fi
+block_lb1_mac_from_client
+start=$(date +%s)
+if curl_vantage_client >/dev/null 2>&1; then
+  echo "error: client traffic through isolated LB1 still works" >&2
+  exit 1
+fi
+if ! curl_vantage_peer >/dev/null 2>&1; then
+  echo "error: peer vantage point via LB1 failed during client-only isolation" >&2
+  exit 1
+fi
+if ! vantage_bgp_has_lb1_path; then
+  echo "error: BGP path via LB1 withdrew during client-only isolation" >&2
+  exit 1
+fi
+sleep 35
+if ! vantage_route_present_lb1 || ! vantage_bgp_has_lb1_path; then
+  echo "error: route withdrew during client-only isolation (must not trigger withdrawal)" >&2
+  exit 1
+fi
+if ! curl_vantage_peer >/dev/null 2>&1; then
+  echo "error: peer vantage point stopped working during client-only isolation" >&2
+  exit 1
+fi
+client_fail_s=$(( $(date +%s) - start ))
+unblock_lb1_mac_from_client
+wait_until "client path recovers after isolation cleared" 20 curl_vantage_client
+echo "    OBS: client-via-lb1=failed peer-via-lb1=ok bgp_lb1_path=present route_withdrawn=no new_connection_failure_s=${client_fail_s}"
+
+block_lb1_mac_from_peer
+start=$(date +%s)
+if curl_vantage_peer >/dev/null 2>&1; then
+  echo "error: peer monitoring path through isolated LB1 still works" >&2
+  exit 1
+fi
+if ! curl_vantage_client >/dev/null 2>&1; then
+  echo "error: client path via LB1 failed during monitoring-only isolation" >&2
+  exit 1
+fi
+sleep 35
+if ! vantage_route_present_lb1 || ! vantage_bgp_has_lb1_path; then
+  echo "error: route withdrew during monitoring-only isolation (must not trigger withdrawal)" >&2
+  exit 1
+fi
+if ! curl_vantage_client >/dev/null 2>&1; then
+  echo "error: client path stopped working during monitoring-only isolation" >&2
+  exit 1
+fi
+peer_fail_s=$(( $(date +%s) - start ))
+unblock_lb1_mac_from_peer
+wait_until "peer monitoring path recovers after isolation cleared" 20 curl_vantage_peer
+echo "    OBS: peer-via-lb1=failed client-via-lb1=ok bgp_lb1_path=present route_withdrawn=no new_connection_failure_s=${peer_fail_s}"
+echo "    PASS: isolated client or monitoring failure alone never triggered route withdrawal"
+
+echo "==> 11. node-wide forwarding-only failure: no automatic withdrawal without BFD; manual exclusion"
+set_client_vantage_via_lb1
+set_peer_vantage_via_lb1
+wait_until "baseline client/peer via LB1 before node-wide forwarding failure" 15 curl_vantage_client
+if ! curl_vantage_peer >/dev/null 2>&1; then
+  echo "error: peer baseline path via LB1 failed" >&2
+  exit 1
+fi
+block_lb1_mac_from_client
+block_lb1_mac_from_peer
+start=$(date +%s)
+if curl_vantage_client >/dev/null 2>&1 || curl_vantage_peer >/dev/null 2>&1; then
+  echo "error: node-wide forwarding failure did not break both vantage paths" >&2
+  exit 1
+fi
+sleep 35
+if ! vantage_bgp_has_lb1_path; then
+  echo "error: expected BGP path via LB1 to remain advertised without BFD/local forwarding detection" >&2
+  exit 1
+fi
+if ! vantage_route_present_lb1; then
+  echo "error: expected no automatic route withdrawal for forwarding-only failure" >&2
+  exit 1
+fi
+forward_fail_s=$(( $(date +%s) - start ))
+echo "    OBS: client-via-lb1=failed peer-via-lb1=failed bgp_lb1_path=present route_withdrawn=no new_connection_failure_s=${forward_fail_s} (manual exclusion required)"
+set_client_vantage_via_lb2
+set_peer_vantage_via_lb2
+wait_until "LB2 serves new connections during LB1 forwarding failure" 15 curl_vantage_client
+if ! curl_vantage_peer >/dev/null 2>&1; then
+  echo "error: peer path via LB2 failed during LB1 forwarding failure" >&2
+  exit 1
+fi
+if ! vantage_bgp_has_lb2_path; then
+  echo "error: expected BGP path via LB2 to remain advertised" >&2
+  exit 1
+fi
+manual_start=$(date +%s)
+# Manual BGP-level exclusion of LB1 (node-wide failure). The Agent keeps the
+# local static route and will not fight this exclusion; per-VIP exclusion can
+# use a route-map/prefix-list on LB1 instead.
+run_lb "$LB1" "sudo vtysh -c 'configure terminal' -c 'router bgp 65000' -c 'neighbor 192.168.1.46 shutdown' -c 'end'"
+wait_until "client BGP path via LB1 withdrawn after manual BGP exclusion" 15 vantage_bgp_lacks_lb1_path
+manual_elapsed=$(( $(date +%s) - manual_start ))
+if ! vantage_route_present_lb1; then
+  echo "error: local LB1 FRR route should remain while BGP neighbor is shut down" >&2
+  exit 1
+fi
+if ! curl_vantage_client >/dev/null 2>&1 || ! curl_vantage_peer >/dev/null 2>&1; then
+  echo "error: LB2 traffic failed after manual LB1 exclusion" >&2
+  exit 1
+fi
+echo "    OBS: only LB1 excluded; LB2 BGP path present and new connections succeed; manual_exclusion_s=${manual_elapsed}"
+unblock_lb1_mac_from_client
+unblock_lb1_mac_from_peer
+run_lb "$LB1" "sudo vtysh -c 'configure terminal' -c 'router bgp 65000' -c 'no neighbor 192.168.1.46 shutdown' -c 'end'"
+wait_until "client BGP path via LB1 restored after forwarding recovery" 30 vantage_bgp_has_lb1_path
+set_client_vantage_via_lb1
+set_peer_vantage_via_lb1
+wait_until "vantage traffic via LB1 restored after forwarding recovery" 20 curl_vantage_client
+if ! curl_vantage_peer >/dev/null 2>&1; then
+  echo "error: peer path via LB1 failed after forwarding recovery" >&2
+  exit 1
+fi
+echo "    PASS: manual BGP exclusion isolated only LB1 and LB1 re-advertised after recovery"
+
+echo "==> 12. node-wide VPP failure: automatic LB1 withdrawal, LB2 new connections, automatic re-advertisement"
+set_client_vantage_via_lb1
+set_peer_vantage_via_lb1
+wait_until "baseline client/peer via LB1 before VPP failure" 15 curl_vantage_client
+if ! curl_vantage_peer >/dev/null 2>&1; then
+  echo "error: peer baseline path via LB1 failed before VPP failure" >&2
+  exit 1
+fi
+if ! vantage_bgp_has_lb1_path; then
+  echo "error: expected BGP path via LB1 before VPP failure" >&2
+  exit 1
+fi
+vpp_pid="$(lb1_vpp_pid)"
+if [ -z "$vpp_pid" ]; then
+  echo "error: could not find VPP process on LB1" >&2
+  exit 1
+fi
+start=$(date +%s)
+run_lb "$LB1" "sudo kill -STOP $vpp_pid" >/dev/null
+wait_until "both vantage paths fail while LB1 VPP is paused" 15 vantage_both_paths_fail
+if curl_vantage_client >/dev/null 2>&1 || curl_vantage_peer >/dev/null 2>&1; then
+  echo "error: vantage traffic still works while LB1 VPP is paused" >&2
+  exit 1
+fi
+wait_until "LB1 vantage route automatically withdrawn after VPP failure" 75 vantage_route_absent_lb1
+wait_until "client BGP path via LB1 withdrawn after VPP failure" 30 vantage_bgp_lacks_lb1_path
+withdraw_s=$(( $(date +%s) - start ))
+if ! vantage_bgp_has_lb2_path; then
+  echo "error: expected BGP path via LB2 to remain advertised during LB1 VPP failure" >&2
+  exit 1
+fi
+set_client_vantage_via_lb2
+set_peer_vantage_via_lb2
+wait_until "LB2 serves new connections during LB1 VPP failure" 20 curl_vantage_client
+if ! curl_vantage_peer >/dev/null 2>&1; then
+  echo "error: peer path via LB2 failed during LB1 VPP failure" >&2
+  exit 1
+fi
+new_conn_s=$(( $(date +%s) - start ))
+echo "    OBS: only LB1 withdrawn; LB2 BGP path present; client/peer via LB2 new connections succeed; withdrawal_s=${withdraw_s} new_connection_failure_s=${new_conn_s}"
+run_lb "$LB1" "sudo kill -CONT $vpp_pid" >/dev/null
+wait_until "LB1 vantage route re-advertised after VPP recovery" 90 vantage_route_present_lb1
+wait_until "client BGP path via LB1 restored after VPP recovery" 45 vantage_bgp_has_lb1_path
+set_client_vantage_via_lb1
+set_peer_vantage_via_lb1
+wait_until "vantage traffic via LB1 restored after VPP recovery" 30 curl_vantage_client
+if ! curl_vantage_peer >/dev/null 2>&1; then
+  echo "error: peer path via LB1 failed after VPP recovery" >&2
+  exit 1
+fi
+recovery_s=$(( $(date +%s) - start ))
+echo "    PASS: VPP failure withdrew only LB1 and LB1 re-advertised after recovery (withdraw=${withdraw_s}s, new-connection-failure=${new_conn_s}s, total-recovery=${recovery_s}s)"
+
+echo "==> 13. Kubernetes API disconnection from LB1: cached config serves; pending change applies after reconnect"
 set_client_via_lb1
 wait_until "baseline traffic via LB1 before API disconnect" 15 run_client "curl -sf --max-time 2 http://${VIP_ADDRESS}/ >/dev/null"
 block_lb1_api

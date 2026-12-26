@@ -48,11 +48,17 @@ securityContext:
   readOnlyRootFilesystem: true
   capabilities:
     drop: ["ALL"]
+    add: ["DAC_OVERRIDE", "NET_RAW"]
 ```
 
 Pod レベルの `seccompProfile: RuntimeDefault` と `/tmp` 用の書き込み可能な
-`emptyDir` も設定します。Agent はノードローカルのソケット権限のためにコンテナ内
-root UID で実行されますが、Linux capability は持たず権限昇格もできません。
+`emptyDir` も設定します。Agent はノードローカルの VPP/FRR ソケットがホストの
+グループ（`vpp`、`frr`、`frrvty`）所有のためコンテナ内 root UID で実行されます。
+`DAC_OVERRIDE` はホスト group ID に依存せず FRR vty ソケットを開くために必要で、
+`NET_RAW` は ICMP `ping` ヘルスチェック専用です。それ以外の capability はすべて drop
+し、権限昇格も無効化しています。ホスト GID が固定できる環境では `DAC_OVERRIDE` を
+一致する `supplementalGroups` に置き換え、ping ヘルスチェックを使わない場合は
+`NET_RAW` を外せます。
 
 ホストパスはデータプレーンに必要なノードローカルのランタイムディレクトリのみです。
 

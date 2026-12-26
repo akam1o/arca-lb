@@ -134,12 +134,14 @@ export KUBECONFIG=/tmp/arcalb-kubeconfig
 ./test/e2e/proxmox/failure-tests.sh
 ```
 
-`failure-tests.sh` は v0.9.0 のシナリオ（同一設定再適用と backend 追加/削除で
+`failure-tests.sh` は v0.9.0〜v0.13.0 のシナリオ（同一設定再適用と backend 追加/削除で
 VIP と既存 keep-alive 接続を維持、VIP 属性変更の drain/再作成、Agent Pod 強制終了、
 VPP 再起動後の自動再接続/再同期、FRR 再起動後の経路再広報、全 backend 障害時の
 BGP 撤回/復旧、LB ノード障害と ECMP フェイルオーバー、ヘルスチェック flapping 時の
-経路遷移計測、データプレーンのみのネットワーク分断、ノード単位の Kubernetes API 切断）を自動化します。
-実測値・制約は [高可用性と障害復旧の検証](./ha-recovery.ja.md) に記載しています。
+経路遷移計測、第 2 観測点を使ったクライアント/監視分断とノード全体のデータプレーン分断、
+ノード単位の Kubernetes API 切断）を自動化します。
+実測値・制約は [高可用性と障害復旧の検証](./ha-recovery.ja.md) と
+[データプレーン分断と経路除外](./data-plane-partitions.ja.md) に記載しています。
 
 ローカル DB 破損、Agent store ファイルシステムのディスク枯渇、Operator 停止、
 Kubernetes API サーバ停止は次で実行します。
@@ -210,7 +212,7 @@ Helm の導入/アップグレード/ロールバックは [インストール�
   BGP peer へ広報された。削除時は VPP・FRR・BGP のすべてから撤回された
 - `web-vip` L3DSR 制御プレーン VIP が VPP に 2 backend で programming され、
   FRR/BGP で広報された
-- `failure-tests.sh` の v0.9.0 障害・復旧 8 シナリオがすべて成功しました。詳細は
+- `failure-tests.sh` の障害・復旧・データプレーン分断 13 シナリオがすべて成功しました。詳細は
   [高可用性と障害復旧の検証](./ha-recovery.ja.md) を参照してください
 
 ### ラボ削除
@@ -229,7 +231,7 @@ REMOVE_BRIDGE=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.s
 | `test/e2e/proxmox/create-lab.sh` | Proxmox VM と隔離ブリッジの作成 |
 | `test/e2e/proxmox/provision.sh` | k3s、VPP、FRR、バックエンド、クライアント、arca-lb の構築 |
 | `test/e2e/proxmox/smoke-test.sh` | VirtualIP ライフサイクル、VPP/FRR/BGP、通信、ECMP の検証 |
-| `test/e2e/proxmox/failure-tests.sh` | v0.9.0 高可用性/障害テスト（drain/再作成、再起動、フェイルオーバー、経路撤回、flapping、分断、API 切断） |
+| `test/e2e/proxmox/failure-tests.sh` | 高可用性/障害テスト（drain/再作成、再起動、フェイルオーバー、経路撤回、flapping、クライアント/監視分断、データプレーン分断、API 切断） |
 | `test/e2e/proxmox/chaos-tests.sh` | Agent ローカル DB 破損、ディスク枯渇、Operator 停止、Kubernetes API サーバ停止の検証 |
 | `test/e2e/proxmox/observability-tests.sh` | v0.10.0 メトリクス、Conditions/Events、診断バンドルの検証 |
 | `test/e2e/proxmox/performance-tests.sh` | v0.11.0 通信・一括 VIP スケーラビリティ試験 |

@@ -47,6 +47,12 @@ agent:
       memory: 256Mi
   nodeSelector: {}
   tolerations: []
+  # Capabilities added after dropping ALL. DAC_OVERRIDE is needed for the
+  # node-local FRR vty socket (owned by frr:frrvty); NET_RAW supports ping
+  # health checks.
+  capabilitiesAdd:
+    - DAC_OVERRIDE
+    - NET_RAW
   # ConfigMap values rendered into /etc/arca-lb/agent.yaml
   config:
     agent:

@@ -23,6 +23,10 @@ kubernetes:
   namespace: ""
   # Informer resync interval.
   resyncInterval: 30s
+  # Client-side Kubernetes API rate limit for status updates, watch, and rollout leases.
+  # (ARCA_KUBERNETES_QPS, ARCA_KUBERNETES_BURST)
+  qps: 50
+  burst: 100
 
 dataplane:
   # Data plane type: "vpp" (production) or "noop" (testing). Required. (ARCA_DATAPLANE_TYPE)

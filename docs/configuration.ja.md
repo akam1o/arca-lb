@@ -21,6 +21,8 @@ kubernetes:
   kubeconfig: ""           # 空 = クラスター内設定を使用
   namespace: ""            # 空 = すべての namespace を監視
   resyncInterval: "30s"
+  qps: 50                  # status/watch/rollout 用 API クライアントの QPS
+  burst: 100               # API クライアントの burst
 
 dataplane:
   type: "vpp"              # 必須: "vpp" または "noop"
@@ -87,6 +89,8 @@ log:
 | `kubernetes.kubeconfig` | kubeconfig ファイルのパス（空 = クラスター内設定） | `""` |
 | `kubernetes.namespace` | VirtualIP リソースを監視するネームスペース（空の場合はすべての namespace を監視） | `""` |
 | `kubernetes.resyncInterval` | Informer の再同期間隔 | `30s` |
+| `kubernetes.qps` | status 更新・watcher・rollout lease 用 Kubernetes API クライアントの QPS（環境変数 `ARCA_KUBERNETES_QPS`） | `50` |
+| `kubernetes.burst` | Agent の Kubernetes API クライアントの burst（環境変数 `ARCA_KUBERNETES_BURST`） | `100` |
 
 ### DataPlane 設定
 
@@ -279,6 +283,8 @@ spec:
 | `ARCA_AGENT_STATUS_TTL` | `agent.statusTTL` | Go duration 文字列 |
 | `ARCA_KUBECONFIG` | `kubernetes.kubeconfig` | |
 | `ARCA_NAMESPACE` | `kubernetes.namespace` | |
+| `ARCA_KUBERNETES_QPS` | `kubernetes.qps` | |
+| `ARCA_KUBERNETES_BURST` | `kubernetes.burst` | |
 | `ARCA_DATAPLANE_TYPE` | `dataplane.type` | |
 | `ARCA_OTLP_ENDPOINT` | `telemetry.otlpEndpoint` | |
 | `ARCA_OTLP_INSECURE` | `telemetry.otlpInsecure` | Boolean (`true`/`false`) |

@@ -1,0 +1,237 @@
+# 性能とスケーラビリティの検証 (v0.11.0)
+
+[English](./performance.md) | [日本語](./performance.ja.md)
+
+このドキュメントは v0.11.0 の Proxmox ラボでの性能・スケーラビリティ実測、
+試験手順、確認されたボトルネック、推奨構成、検証済みの運用範囲を記載します。
+ラボ環境は [E2E 検証環境](./e2e-lab.ja.md)、障害動作は
+[高可用性と障害復旧の検証](./ha-recovery.ja.md) を参照してください。
+
+## 試験環境
+
+| 項目 | 値 |
+| --- | --- |
+| ハイパーバイザー | Proxmox VE、AMD Ryzen 7 PRO 4750GE、16 vCPU、NUMA 1 ノード |
+| ラボ VM | `arcalb-cp` (3 GiB)、`arcalb-lb01`/`arcalb-lb02` (4 GiB、既定 2 vCPU)、backend/client VM |
+| Kubernetes | k3s `v1.37.4+k3s1`（server 1 + agent 2） |
+| データプレーン | VPP `25.10-release`、AF_PACKET `host-ens19`、main thread 1、DPDK プラグインなし |
+| ルーティング | FRR `10.7.1` |
+| HugePages | LB VM に 1024 × 2 MiB 設定済み。VPP startup config は DPDK/HugePages 未使用 |
+| 負荷生成 | backend 上の Go `perf-server`（`/bytes/<n>` 固定長応答）、client VM の `wrk` / `ab` |
+| 通信 VIP | GRE4 `10.80.0.104:8081`、backend 2 台（`10.80.0.11`, `10.80.0.12`） |
+| 並列数 | 50 接続、wrk 2 スレッド、特記なき限り 5 秒 |
+
+ラボは単一ホスト上の仮想化環境（2 vCPU/4 GiB）であり、機能的な性能比較と
+コントロールプレーンのスケーリング試験向けです。ベアメタル VPP の線速
+ベンチマークには適しません。
+
+## 手順
+
+### データプレーン通信試験
+
+```bash
+export KUBECONFIG=/tmp/arcalb-kubeconfig
+RUN_BULK=0 RUN_TRAFFIC=1 RESULTS_DIR=/tmp/arcalb-perf RESULT_LABEL=cores2 \
+  ./test/e2e/proxmox/performance-tests.sh
+```
+
+スクリプトは Linux amd64 用の Go `perf-server` をビルドして両 backend に配置し、
+port 8081 で `arcalb-perf-server.service` として起動、一時 GRE4 VIP を作成して
+以下を実行します。
+
+- `wrk -t2 -c50 -d5s --latency /bytes/<64|1024|65536>`（リクエスト数・転送量）
+- `ab -k -n 20000 -c50 /bytes/64`（p50/p95/p99 レイテンシ）
+- `wrk -H "Connection: close"`（新規接続/秒）
+
+生出力と `summary-<label>.txt` は `RESULTS_DIR` に保存されます。
+
+### コントロールプレーン一括試験
+
+```bash
+RUN_BULK=1 RUN_TRAFFIC=0 VIP_COUNT=100 RESULTS_DIR=/tmp/arcalb-perf RESULT_LABEL=bulk100 \
+  ./test/e2e/proxmox/performance-tests.sh
+```
+
+`VIP_COUNT` 個の VirtualIP（GRE4 port 80、backend 2、TCP ヘルスチェック）を生成し、
+以下を計測します。
+
+- 作成収束: apply → 全 VIP が `Ready`、`DataPlaneReady`、`Serving`、
+  `RouteAdvertised`、`ConfigInSync=True` かつ現 generation になるまで
+- 更新収束: 全 VIP の backend weight 変更（非破壊）→ 収束まで
+- 削除収束: 全 VIP 削除 → 0 件になるまで
+- Agent CPU cores、RSS、goroutine、open FD、失敗カウンタ差分、Kubernetes API
+  リクエストレート（`apiserver_request_total` 全体と `resource="virtualips"`）
+
+### CPU コア比較
+
+```bash
+./test/e2e/proxmox/set-lb-cores.sh 1
+RUN_BULK=0 RUN_TRAFFIC=1 RESULTS_DIR=/tmp/arcalb-perf RESULT_LABEL=cores1 \
+  ./test/e2e/proxmox/performance-tests.sh
+./test/e2e/proxmox/set-lb-cores.sh 2
+```
+
+`set-lb-cores.sh` は Proxmox の VM 131/132 のコア数を変更して再起動し、ノード・
+Agent・VIP の復旧を待ちます。
+
+### 長時間連続稼働試験
+
+```bash
+DURATION_SECONDS=600 SAMPLE_INTERVAL=30 RESULTS_DIR=/tmp/arcalb-endurance RESULT_LABEL=cores2 \
+  ./test/e2e/proxmox/endurance-tests.sh
+```
+
+GRE4 VIP に継続的な `wrk` 通信を流しながら、Agent の CPU、RSS、goroutine、
+open FD、失敗数、mismatch、serving/route 状態、ヘルスチェック probe 数、
+Pod restart 数をサンプリングします。
+
+## 結果
+
+2026-12-26 のラボ実測値です（特記なき限り LB VM 2 vCPU）。
+
+### スループット、レイテンシ、接続レート
+
+| ペイロード | LB vCPU | リクエスト/秒 | 転送量 | p50 / p95 / p99 | 新規接続/秒 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 64 B | 1 | 18,257 req/s | 3.13 MB/s | 2 / 2 / 4 ms | 7,182 /s |
+| 64 B | 2 | 21,033 req/s | 3.61 MB/s | 2 / 2 / 3 ms | 6,408 /s |
+| 64 B | 4 | 18,217 req/s | 3.13 MB/s | 2 / 2 / 3 ms | 6,130 /s |
+| 1 KiB | 1 | 17,857 req/s | 19.45 MB/s | — | — |
+| 1 KiB | 2 | 18,358 req/s | 19.99 MB/s | — | — |
+| 1 KiB | 4 | 18,168 req/s | 19.79 MB/s | — | — |
+| 64 KiB | 1 | 15,751 req/s | 0.96 GB/s | — | — |
+| 64 KiB | 2 | 15,754 req/s | 0.96 GB/s | — | — |
+| 64 KiB | 4 | 15,126 req/s | 0.92 GB/s | — | — |
+
+一時 VIP 作成から初回通信成功まで: 2 vCPU 実行で **約 1 秒**
+（apply、riseCount 1 のヘルスチェック、VPP プログラミング、初回 HTTP 応答を含む）。
+
+考察:
+
+- LB VM の vCPU を 1→4 に増やしてもスループット・レイテンシは改善しませんでした
+  （実行間のばらつき ±10% 程度）。ラボ VPP は既定の単一 main thread・
+  AF_PACKET host-interface で動作し、backend/client VM も同じ Proxmox ホストを
+  共有しているため、この負荷では LB CPU がボトルネックではありません。
+- 64 KiB ペイロードでは約 0.96 GB/s に達し、p50 レイテンシも低い値でした。
+  大ペイロードは VM の virtio/AF_PACKET と Go backend に律速されます。
+- 新規接続は 50 並列で約 6-7k/s で、keep-alive リクエストより接続確立コストが
+  大きくなります。
+- 64 B の p99 は 3-4 ms で安定しています。探索実行で wrk の裾が一時的に
+  約 200 ms まで上がるケースがありましたが、`ab` の分布では再現せず、共有ホスト上
+  の client/backend スケジューリングに起因すると考えています。
+
+### コントロールプレーンのスケーリング
+
+| 規模 | フェーズ | 時間 | Agent CPU (cores) | Agent RSS | goroutine | API req/s (全体 / virtualips) | 結果 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 100 VIP / 200 backend | 作成 | 20 s | 0.073 | 55.4 MB (+13.4) | 238 | 119.5 / 79.2 | 収束・安定 |
+| 100 VIP / 200 backend | 更新 | 30 s | 0.076 | 63.9 MB (+8.0) | 243 | 83.5 / 66.7 | 収束・安定 |
+| 100 VIP / 200 backend | 削除 | 21 s | 0.020 | 59.1 MB (−4.9) | 43 | 17.5 / 15.0 | 収束・安定 |
+| 200 VIP / 400 backend | 作成 | 73 s | — | — | — | 129.4 / 71.8 | 収束したが実行中に Agent restart |
+| 200 VIP / 400 backend | 更新 | 17 s | 0.082 | 54.2 MB | 33 | 161.5 / 104.5 | 収束 |
+| 200 VIP / 400 backend | 削除 | 41 s | 0.034 | 53.9 MB | 43 | 36.9 / 15.4 | 収束 |
+| 500 VIP / 1,000 backend | 作成 | 600 s タイムアウト | — | — | — | — | 未収束（多数の VIP で `ConfigInSync=False`） |
+| 1,000 VIP / 2,000 backend | 作成 | 600 s タイムアウト | — | — | — | — | 256 MiB / 512 MiB で Agent が OOMKilled |
+
+主な知見・ボトルネック:
+
+1. **Agent のクライアント側 API スロットリング（修正済み）**: client-go 既定値
+   （QPS 5 / Burst 10）では 100 VIP が 600 秒以内に収束せず、status 更新が
+   `client-side throttling` で制限されていました。v0.11.0 で Agent の status
+   updater、watcher、rollout クライアント向けに `kubernetes.qps` / `burst`
+   （既定 50 / 100）を追加したところ、100 VIP は約 20 秒で失敗 0 件のまま
+   収束しました。
+2. **500 VIP での status 更新と churn**: 2 vCPU ラボでは 500 VIP の多くが
+   status TTL 2 分以内に Agent 観測が更新されず `ConfigInSync=False` のまま
+   になりました。Agent/Operator の status 書き込み churn と Kubernetes API/etcd
+   負荷が VM 構成上の律速です。大規模化にはコントロールプレーンの CPU 増強や
+   `agent.statusTTL`、`reconcileInterval`、status 更新頻度の調整が必要です。
+3. **1,000 VIP での Agent メモリ上限**: 1,000 VIP 実行は元の 256 MiB と
+   引き上げ後の 512 MiB の両方で OOMKilled になりました。再起動直後の RSS は
+   約 180-196 MB、goroutine は約 1,390 で処理継続中でした。既定 manifest は
+   limits 512 MiB / requests 256 MiB に引き上げましたが、1,000 VIP 以上では
+   より大きいメモリ上限（例: 1-2 GiB）とコントロールプレーン sizing の検証が
+   必要です。
+4. **再起動時の stale クリーンアップは直列**: 多数の VPP VIP を保持した Agent が
+   再起動すると、起動時の stale クリーンアップが FRR 経路を 1 VIP ずつ撤回し
+   （実測約 0.15 秒/VIP）、大規模失敗後の起動時間が延びます。
+5. **VPP/FRR プログラミング**は 100 VIP では主要ボトルネックではありません。
+   経路広報は `vtysh` を逐次実行するため、大量 VIP では影響が出ます。
+
+## NUMA・HugePages・DPDK の評価
+
+Proxmox ラボ VM は NUMA 1 ノードで、VPP は AF_PACKET `host-ens19`（DPDK 不使用）、
+DPDK プラグインも未ロードです。そのためラボで有意な NUMA/HugePages/DPDK 比較は
+実施できません。
+
+- **NUMA**: 1 ノードのため比較不能。本番では VPP の main/worker スレッドと NIC
+  キュー、メモリを同じ NUMA ノードに固定してください。
+- **HugePages**: LB VM には 1024 × 2 MiB の HugePages がありますが、ラボ VPP
+  設定は host-interface 経路で DPDK/HugePages を使用していません。DPDK 対応ホストで
+  `memory { main-heap-page-size ... }` / DPDK socket-memory を設定し、同じ通信
+  スクリプトで測定してください。
+- **DPDK**: ラボの VPP には DPDK プラグインがありません（`vppctl show plugins`
+  に DPDK なし）。本番 DPDK 構成では専用 CPU コア（`cpu { main-core,
+  corelist-workers }`）、1 GiB または 2 MiB HugePages、NIC キューを使用し、
+  同じ手順で上限を測定してください。
+
+## 推奨構成と検証済み範囲
+
+| 規模 | ラボ検証 | 推奨 |
+| --- | --- | --- |
+| 100 VIP / 200 backend / LB 2 台 | **検証済み**（安定、作成約 20 s、更新約 30 s、削除約 21 s） | LB VM 2 vCPU / 4 GiB、Agent memory limit ≥512 MiB、`kubernetes.qps=50` / `burst=100`、既定 `reconcileInterval=30s` / `statusTTL=2m` |
+| 200 VIP / 400 backend / LB 2 台 | 部分的（収束したが Agent restart を観測） | クリーン状態と ≥1 GiB Agent limit で再検証。LB vCPU / control-plane 容量を増強 |
+| 500-1,000 VIP | 未検証（2 vCPU/4 GiB ラボで timeout/OOM） | LB ノード ≥4-8 vCPU、Agent memory ≥1-2 GiB、status TTL 延長または status 書き込み頻度削減、本番前にベンチマーク |
+| 10,000 VIP / 100,000 backend / LB 32 台 | ラボ未実施 | ベアメタル/DPDK ラボ、HA control plane、sharding/namespace 分離、容量計画が必要。v0.11 ラボ結果は baseline として扱う |
+
+一般ガイダンス:
+
+- Agent の `kubernetes.qps`/`burst` は VIP 数と status 更新レートに合わせて設定し、
+  API server を過負荷にしない値にします。
+- Agent メモリは VIP/backend 数と保持状態に合わせて sizing し、100-200 VIP/ノード超
+  では Pod limit を既定より上げます。
+- `reconcileInterval` と `statusTTL` はトレードオフです。TTL を長くすると API
+  書き込みは減りますが鮮度が下がり、短くすると control-plane 負荷が増えます。
+- データプレーンのスループットは対象 NIC/DPDK 構成で検証してください。ラボの
+  AF_PACKET/仮想化構成は測定レートでは CPU ボトルネックではありません。
+- 負荷試験中も v0.10.0 の監視を有効にし、`arca_lb_config_propagation_seconds`、
+  `arca_lb_failures_total`、`arca_lb_vip_config_mismatch`、Agent RSS/goroutine を
+  監視してください。
+
+## 長時間連続稼働の結果
+
+`test/e2e/proxmox/endurance-tests.sh` を参照してください（継続 HTTP 通信 600 秒、
+生 CSV と `summary-cores2.txt` は `RESULTS_DIR` に出力）。
+
+既存 GRE4 VIP への継続 `wrk` 通信による 600 秒 soak を 21 サンプルで実施し、
+**PASS** しました。
+
+| 指標 | 開始 | 終了 | 最大 / 増加 | 判定 |
+| --- | ---: | ---: | ---: | --- |
+| Agent RSS | 40.6 MB | 44.2 MB | 44.2 MB / +3.6 MB | PASS（しきい値 ≤32 MB） |
+| goroutine | 44 | 43 | 最大 44 / −1 | PASS（しきい値 ≤50） |
+| open FD | 15 | 15 | +0 | PASS（しきい値 ≤20） |
+| 失敗数差分 | — | — | 0 | PASS |
+| Config mismatch 最大 | — | — | 0 | PASS |
+| serving / route / healthy VIP 最小 | — | — | 2 / 2 / 2 | PASS |
+| Pod restart | 16 | 16 | +0 | PASS |
+| wrk リクエスト/秒 / 失敗 | — | 439.47 req/s | 失敗 0 | PASS |
+
+この実行は `web-vip-gre4` の Python E2E backend に対する `wrk -t2 -c20` で、
+絶対リクエストレートは backend 律速でありデータプレーン上限ではありません。
+目的は安定性・リーク検出です。10 分間でリソースリーク、健全性低下、失敗蓄積は
+観測されませんでした。より長時間・高負荷の soak は対象ハードウェアで再実施して
+ください。
+
+## 生結果と再現手順の補足
+
+テストスクリプトは `RESULTS_DIR` に生出力とサマリーを保存します。
+
+- `environment-<label>.txt`: CPU/NUMA/HugePages/VPP/cluster 環境
+- `summary-<label>.txt`: 機械可読な `RESULT phase=...` 形式の結果行
+- `wrk-*.txt`、`ab-*.txt`、`wrk-connection-close.txt`: 負荷生成の生出力
+- `endurance-<label>.csv`、`summary-<label>.txt`: soak サンプルとリソース増加サマリー
+
+スクリプトには `KUBECONFIG`、ラボ VM への `ubuntu` SSH、`perf-server` ビルド用の
+`go` が必要です。client VM に `wrk`/`ab` がなければ自動導入します。
+`set-lb-cores.sh` は Proxmox ホスト（既定 `192.168.1.11`）への root SSH も必要です。

@@ -210,6 +210,7 @@ For detailed documentation, see the `docs/` directory:
 - [E2E Verification Environment](docs/e2e-lab.md) - kind and Proxmox VPP/FRR lab
 - [High Availability and Recovery Verification](docs/ha-recovery.md) - failure scenarios, measurements, and limitations
 - [Observability and Operations](docs/observability.md) - metrics, alerts, dashboards, runbooks, and diagnostics
+- [Performance and Scalability Verification](docs/performance.md) - load test procedures, measurements, bottlenecks, and verified ranges
 - [Contribution Guide](docs/contributing.md) - How to contribute to the project
 
 ## Contributing

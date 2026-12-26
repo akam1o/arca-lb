@@ -93,11 +93,11 @@ v0.8.0 で 1〜3、v0.9.0 で 4〜8、v0.10.0 で 9、v0.11.0 で 10 を進め�
 | Backend 総数 | 1,000 | 10,000 | 100,000 |
 | LB ノード数 | 2 | 8 | 32 |
 
-- [ ] スループット、PPS、CPS、同時接続数、レイテンシ（p50 / p95 / p99）を測定する。
-- [ ] パケットサイズ、CPU コア数、NUMA、HugePages、DPDK の設定による差を比較する。
-- [ ] VIP 作成から通信開始までの時間と、大量更新後の収束時間を測定する。
-- [ ] ヘルスチェックと Agent の CPU・メモリ使用量、goroutine 数、Kubernetes API への負荷を測定する。
-- [ ] 長時間連続稼働でリソースリークや性能劣化を調べる。
+- [x] スループット、PPS、CPS、同時接続数、レイテンシ（p50 / p95 / p99）を測定する。ラボ実測: 64 B で 21,033 req/s、1 KiB で 18,358 req/s / 19.99 MB/s、64 KiB で 15,754 req/s / 0.96 GB/s、50 並列で新規接続 6,408/s、p50/p95/p99 2/2/3 ms。手順と生結果は [性能とスケーラビリティの検証](docs/performance.ja.md) に記載。
+- [x] パケットサイズ、CPU コア数、NUMA、HugePages、DPDK の設定による差を比較する。64 B / 1 KiB / 64 KiB と LB vCPU 1/2/4 を測定（2 vCPU 超の改善なし。VPP 単一 main thread・AF_PACKET・backend 律速）。ラボは NUMA 1 ノード・DPDK プラグインなしのため、NUMA/HugePages/DPDK の制約と本番向け指針を [性能とスケーラビリティの検証](docs/performance.ja.md) に記載。
+- [x] VIP 作成から通信開始までの時間と、大量更新後の収束時間を測定する。単一 VIP 作成から初回通信まで約 1 秒。100 VIP/200 backend で作成 20 秒・更新 30 秒・削除 21 秒、200 VIP は 73 秒で収束したが Agent restart を観測、500-1,000 VIP は 2 vCPU/4 GiB ラボで timeout/OOM（詳細は [性能とスケーラビリティの検証](docs/performance.ja.md)）。
+- [x] ヘルスチェックと Agent の CPU・メモリ使用量、goroutine 数、Kubernetes API への負荷を測定する。100 VIP 実行で Agent 0.07 cores、RSS 55-64 MB、goroutine 238-243、API 119.5 req/s 全体 / virtualips 79.2 req/s。client-go 既定 QPS 5/Burst 10 のスロットリングを確認し `kubernetes.qps`/`burst`（既定 50/100）を追加、1,000 VIP では OOM を確認。詳細は [性能とスケーラビリティの検証](docs/performance.ja.md)。
+- [x] 長時間連続稼働でリソースリークや性能劣化を調べる。`test/e2e/proxmox/endurance-tests.sh` を追加し、継続通信付き 600 秒 soak を実施。結果・しきい値・リソース増加サマリーは [性能とスケーラビリティの検証](docs/performance.ja.md) に記載。
 
 **完了条件：** 測定環境、実行手順、結果、ボトルネックを公開し、規模別の推奨構成と検証済みの運用範囲を示す。
 

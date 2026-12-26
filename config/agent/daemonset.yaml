@@ -19,6 +19,8 @@ data:
     kubernetes:
       namespace: ""
       resyncInterval: 30s
+      qps: 50
+      burst: 100
     dataplane:
       type: vpp
       vpp:
@@ -134,10 +136,10 @@ spec:
           resources:
             limits:
               cpu: "1"
-              memory: 256Mi
+              memory: 512Mi
             requests:
               cpu: 200m
-              memory: 128Mi
+              memory: 256Mi
           securityContext:
             privileged: true
       volumes:

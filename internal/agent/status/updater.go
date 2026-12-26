@@ -74,6 +74,9 @@ type Config struct {
 	// AgentStatusTTL controls when observations from other agents stop
 	// contributing to the aggregate status. Zero uses DefaultAgentStatusTTL.
 	AgentStatusTTL time.Duration
+	// QPS and Burst configure the client-side rate limit. Zero uses client-go defaults.
+	QPS   float32
+	Burst int
 }
 
 // Updater writes agent-observed backend health to VirtualIP status.
@@ -87,7 +90,7 @@ type Updater struct {
 
 // NewUpdater creates a Kubernetes-backed status updater.
 func NewUpdater(cfg Config, logger *slog.Logger) (*Updater, error) {
-	restCfg, err := buildRESTConfig(cfg.Kubeconfig)
+	restCfg, err := buildRESTConfig(cfg.Kubeconfig, cfg.QPS, cfg.Burst)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build REST config: %w", err)
 	}
@@ -809,9 +812,24 @@ func aggregateConfigInSyncCondition(vip *v1alpha1.VirtualIP, statuses []v1alpha1
 	return condition
 }
 
-func buildRESTConfig(kubeconfig string) (*rest.Config, error) {
+func buildRESTConfig(kubeconfig string, qps float32, burst int) (*rest.Config, error) {
+	var (
+		cfg *rest.Config
+		err error
+	)
 	if kubeconfig != "" {
-		return clientcmd.BuildConfigFromFlags("", kubeconfig)
+		cfg, err = clientcmd.BuildConfigFromFlags("", kubeconfig)
+	} else {
+		cfg, err = rest.InClusterConfig()
 	}
-	return rest.InClusterConfig()
+	if err != nil {
+		return nil, err
+	}
+	if qps > 0 {
+		cfg.QPS = qps
+	}
+	if burst > 0 {
+		cfg.Burst = burst
+	}
+	return cfg, nil
 }

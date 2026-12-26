@@ -21,6 +21,8 @@ kubernetes:
   kubeconfig: ""           # empty = in-cluster config
   namespace: ""            # empty = watch all namespaces
   resyncInterval: "30s"
+  qps: 50                  # client-side API QPS for status/watch/rollout
+  burst: 100               # client-side API burst
 
 dataplane:
   type: "vpp"              # required: "vpp" or "noop"
@@ -87,6 +89,8 @@ log:
 | `kubernetes.kubeconfig` | Path to kubeconfig file (empty = in-cluster) | `""` |
 | `kubernetes.namespace` | Namespace to watch for VirtualIP resources (empty watches all namespaces) | `""` |
 | `kubernetes.resyncInterval` | Informer resync interval | `30s` |
+| `kubernetes.qps` | Client-side Kubernetes API QPS for status updates, watcher, and rollout leases (env `ARCA_KUBERNETES_QPS`) | `50` |
+| `kubernetes.burst` | Client-side Kubernetes API burst for Agent clients (env `ARCA_KUBERNETES_BURST`) | `100` |
 
 ### DataPlane settings
 
@@ -280,6 +284,8 @@ Environment overrides are applied after reading the YAML file and before default
 | `ARCA_AGENT_STATUS_TTL` | `agent.statusTTL` | Go duration string |
 | `ARCA_KUBECONFIG` | `kubernetes.kubeconfig` | |
 | `ARCA_NAMESPACE` | `kubernetes.namespace` | |
+| `ARCA_KUBERNETES_QPS` | `kubernetes.qps` | |
+| `ARCA_KUBERNETES_BURST` | `kubernetes.burst` | |
 | `ARCA_DATAPLANE_TYPE` | `dataplane.type` | |
 | `ARCA_OTLP_ENDPOINT` | `telemetry.otlpEndpoint` | |
 | `ARCA_OTLP_INSECURE` | `telemetry.otlpInsecure` | Boolean (`true`/`false`) |

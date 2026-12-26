@@ -191,6 +191,7 @@ make clean         # ビルド成果物を削除
 - [E2E 検証環境](docs/e2e-lab.ja.md) - kind と Proxmox の VPP/FRR ラボ
 - [高可用性と障害復旧の検証](docs/ha-recovery.ja.md) - 障害シナリオ、実測値、制約
 - [可観測性と運用手順](docs/observability.ja.md) - メトリクス、アラート、ダッシュボード、復旧手順、診断
+- [性能とスケーラビリティの検証](docs/performance.ja.md) - 負荷試験手順、実測値、ボトルネック、検証済み範囲
 - [コントリビューションガイド](docs/contributing.ja.md) - プロジェクトへの貢献方法
 
 ## コントリビュート

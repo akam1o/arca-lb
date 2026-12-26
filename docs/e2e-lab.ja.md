@@ -156,6 +156,19 @@ v0.10.0 の可観測性検証（Agent メトリクス、VIP 別トラフィッ�
 ./test/e2e/proxmox/observability-tests.sh
 ```
 
+v0.11.0 の性能・スケーラビリティ検証（一括 VIP 収束、Agent リソース使用量、
+Kubernetes API リクエストレート、通信スループット/レイテンシ、パケットサイズ、
+CPU コア比較、長時間連続稼働）は次で実行します。
+
+```bash
+RUN_BULK=0 RUN_TRAFFIC=1 ./test/e2e/proxmox/performance-tests.sh
+./test/e2e/proxmox/set-lb-cores.sh 1
+DURATION_SECONDS=600 ./test/e2e/proxmox/endurance-tests.sh
+```
+
+手順・実測値・ボトルネック・検証済み範囲は
+[性能とスケーラビリティの検証](./performance.ja.md) を参照してください。
+
 ### ラボのデータプレーン補足
 
 - **GRE4 VIP**（`10.80.0.102`）を通信検証に使用します。VPP がクライアント
@@ -208,5 +221,9 @@ REMOVE_BRIDGE=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.s
 | `test/e2e/proxmox/failure-tests.sh` | v0.9.0 高可用性/障害テスト（drain/再作成、再起動、フェイルオーバー、経路撤回、flapping、分断、API 切断） |
 | `test/e2e/proxmox/chaos-tests.sh` | Agent ローカル DB 破損、ディスク枯渇、Operator 停止、Kubernetes API サーバ停止の検証 |
 | `test/e2e/proxmox/observability-tests.sh` | v0.10.0 メトリクス、Conditions/Events、診断バンドルの検証 |
+| `test/e2e/proxmox/performance-tests.sh` | v0.11.0 通信・一括 VIP スケーラビリティ試験 |
+| `test/e2e/proxmox/endurance-tests.sh` | v0.11.0 長時間連続稼働試験 |
+| `test/e2e/proxmox/set-lb-cores.sh` | LB VM の vCPU コア数変更用スクリプト |
+| `test/e2e/proxmox/perf-server/` | 固定長応答用の軽量 Go HTTP サーバー |
 | `test/e2e/proxmox/conn_probe.py` | 障害テスト用 keep-alive 接続プローブ |
 | `test/e2e/proxmox/destroy-lab.sh` | ラボ VM の削除 |

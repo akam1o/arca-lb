@@ -93,11 +93,11 @@ These are proposed load test sizes. Measurements will determine supported limits
 | Total backends | 1,000 | 10,000 | 100,000 |
 | Load balancer nodes | 2 | 8 | 32 |
 
-- [ ] Measure throughput, packets per second, connections per second, concurrent connections, and p50/p95/p99 latency.
-- [ ] Compare packet sizes, CPU core counts, and NUMA, HugePages, and DPDK settings.
-- [ ] Measure time from VIP creation to first successful traffic and convergence time after bulk updates.
-- [ ] Measure CPU and memory usage for health checks and the Agent, goroutine counts, and Kubernetes API load.
-- [ ] Run endurance tests to detect resource leaks and performance degradation.
+- [x] Measure throughput, packets per second, connections per second, concurrent connections, and p50/p95/p99 latency. Lab baseline: 21,033 req/s (64 B), 18,358 req/s / 19.99 MB/s (1 KiB), 15,754 req/s / 0.96 GB/s (64 KiB), 6,408 new connections/s at 50 concurrency, p50/p95/p99 2/2/3 ms; procedures and raw results in [Performance and Scalability Verification](docs/performance.md).
+- [x] Compare packet sizes, CPU core counts, and NUMA, HugePages, and DPDK settings. Measured 64 B / 1 KiB / 64 KiB payloads and 1/2/4 LB vCPU (no gain above 2 vCPU; VPP single main thread/AF_PACKET/backend bound). Lab has one NUMA node and no DPDK plugin; NUMA/HugePages/DPDK limitations and production guidance are documented in [Performance and Scalability Verification](docs/performance.md).
+- [x] Measure time from VIP creation to first successful traffic and convergence time after bulk updates. Single VIP creation to first traffic: ~1 s. 100 VIPs/200 backends: create 20 s, update 30 s, delete 21 s; 200 VIPs converged in 73 s with an Agent restart; 500-1,000 VIPs timed out/OOM on the 2 vCPU/4 GiB lab (documented in [Performance and Scalability Verification](docs/performance.md)).
+- [x] Measure CPU and memory usage for health checks and the Agent, goroutine counts, and Kubernetes API load. 100-VIP run: Agent 0.07 cores, RSS 55-64 MB, 238-243 goroutines, 119.5 API req/s total / 79.2 virtualips req/s; discovered client-go QPS 5/Burst 10 throttling (fixed with configurable `kubernetes.qps`/`burst` default 50/100) and OOM at 1,000 VIPs; see [Performance and Scalability Verification](docs/performance.md).
+- [x] Run endurance tests to detect resource leaks and performance degradation. Added `test/e2e/proxmox/endurance-tests.sh` and ran a 600 s soak with continuous traffic; results, thresholds, and resource-growth summary are in [Performance and Scalability Verification](docs/performance.md).
 
 **Exit criteria:** Publish the test environment, procedures, results, and bottlenecks. Document recommended configurations and verified operating ranges for each scale.
 

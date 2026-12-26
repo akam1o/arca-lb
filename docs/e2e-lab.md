@@ -160,6 +160,19 @@ interface drops, ConfigInSync, condition Events, diagnostic bundle):
 ./test/e2e/proxmox/observability-tests.sh
 ```
 
+For v0.11.0 performance and scalability checks (bulk VIP convergence, Agent
+resource usage, Kubernetes API request rate, traffic throughput/latency,
+packet sizes, CPU core comparison, and endurance):
+
+```bash
+RUN_BULK=0 RUN_TRAFFIC=1 ./test/e2e/proxmox/performance-tests.sh
+./test/e2e/proxmox/set-lb-cores.sh 1
+DURATION_SECONDS=600 ./test/e2e/proxmox/endurance-tests.sh
+```
+
+See [Performance and Scalability Verification](./performance.md) for
+procedures, measurements, bottlenecks, and verified ranges.
+
 ### Notes on the lab data plane
 
 - **GRE4 VIP** (`10.80.0.102`) is used for traffic verification: VPP
@@ -215,5 +228,9 @@ REMOVE_BRIDGE=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.s
 | `test/e2e/proxmox/failure-tests.sh` | v0.9.0 HA/failure tests (drain/recreate, restart, failover, route withdrawal, flapping, partition, API disconnect) |
 | `test/e2e/proxmox/chaos-tests.sh` | Local Agent DB corruption, disk exhaustion, Operator outage, and Kubernetes API server outage checks |
 | `test/e2e/proxmox/observability-tests.sh` | v0.10.0 metrics, conditions/events, and diagnostic bundle checks |
+| `test/e2e/proxmox/performance-tests.sh` | v0.11.0 traffic and bulk VIP scalability tests |
+| `test/e2e/proxmox/endurance-tests.sh` | v0.11.0 soak/endurance test |
+| `test/e2e/proxmox/set-lb-cores.sh` | Change LB VM vCPU cores for comparison runs |
+| `test/e2e/proxmox/perf-server/` | Lightweight Go HTTP server for deterministic payload tests |
 | `test/e2e/proxmox/conn_probe.py` | Keep-alive connection probe used by failure tests |
 | `test/e2e/proxmox/destroy-lab.sh` | Destroy lab VMs |

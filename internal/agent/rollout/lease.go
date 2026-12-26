@@ -45,6 +45,9 @@ type Config struct {
 	LeaseDuration  time.Duration
 	RetryInterval  time.Duration
 	ReleaseTimeout time.Duration
+	// QPS and Burst configure the client-side rate limit. Zero uses client-go defaults.
+	QPS   float32
+	Burst int
 }
 
 // Coordinator serializes disruptive VIP work through Kubernetes Lease objects.
@@ -74,7 +77,7 @@ type localLeaseLock struct {
 
 // New creates a Kubernetes-backed rollout coordinator.
 func New(cfg Config, logger *slog.Logger) (*Coordinator, error) {
-	restCfg, err := buildRESTConfig(cfg.Kubeconfig)
+	restCfg, err := buildRESTConfig(cfg.Kubeconfig, cfg.QPS, cfg.Burst)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build rollout coordinator REST config: %w", err)
 	}
@@ -480,9 +483,24 @@ func leaseHolderIdentity(base, instance string) string {
 	return base[:maxHolderIdentityLength-len(suffix)] + suffix
 }
 
-func buildRESTConfig(kubeconfig string) (*rest.Config, error) {
+func buildRESTConfig(kubeconfig string, qps float32, burst int) (*rest.Config, error) {
+	var (
+		cfg *rest.Config
+		err error
+	)
 	if kubeconfig != "" {
-		return clientcmd.BuildConfigFromFlags("", kubeconfig)
+		cfg, err = clientcmd.BuildConfigFromFlags("", kubeconfig)
+	} else {
+		cfg, err = rest.InClusterConfig()
 	}
-	return rest.InClusterConfig()
+	if err != nil {
+		return nil, err
+	}
+	if qps > 0 {
+		cfg.QPS = qps
+	}
+	if burst > 0 {
+		cfg.Burst = burst
+	}
+	return cfg, nil
 }

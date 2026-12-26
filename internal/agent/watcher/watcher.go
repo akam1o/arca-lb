@@ -50,6 +50,9 @@ type Config struct {
 	Namespace string
 	// ResyncInterval is how often the informer re-lists.
 	ResyncInterval time.Duration
+	// QPS and Burst configure the client-side rate limit. Zero uses client-go defaults.
+	QPS   float32
+	Burst int
 }
 
 // Watcher watches VirtualIP CRDs via K8s informers.
@@ -86,7 +89,7 @@ func New(cfg Config, handler Handler, logger *slog.Logger) (*Watcher, error) {
 
 // ListCurrent returns the VirtualIP resources currently present in Kubernetes.
 func ListCurrent(ctx context.Context, cfg Config) ([]v1alpha1.VirtualIP, error) {
-	restCfg, err := buildRESTConfig(cfg.Kubeconfig)
+	restCfg, err := buildRESTConfig(cfg.Kubeconfig, cfg.QPS, cfg.Burst)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build REST config: %w", err)
 	}
@@ -237,14 +240,29 @@ func (w *Watcher) GetClient() (client.Reader, error) {
 }
 
 func (w *Watcher) buildRESTConfig() (*rest.Config, error) {
-	return buildRESTConfig(w.config.Kubeconfig)
+	return buildRESTConfig(w.config.Kubeconfig, w.config.QPS, w.config.Burst)
 }
 
-func buildRESTConfig(kubeconfig string) (*rest.Config, error) {
+func buildRESTConfig(kubeconfig string, qps float32, burst int) (*rest.Config, error) {
+	var (
+		cfg *rest.Config
+		err error
+	)
 	if kubeconfig != "" {
-		return clientcmd.BuildConfigFromFlags("", kubeconfig)
+		cfg, err = clientcmd.BuildConfigFromFlags("", kubeconfig)
+	} else {
+		cfg, err = rest.InClusterConfig()
 	}
-	return rest.InClusterConfig()
+	if err != nil {
+		return nil, err
+	}
+	if qps > 0 {
+		cfg.QPS = qps
+	}
+	if burst > 0 {
+		cfg.Burst = burst
+	}
+	return cfg, nil
 }
 
 func newScheme() (*runtime.Scheme, error) {

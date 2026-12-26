@@ -39,6 +39,10 @@ type KubernetesSettings struct {
 	Kubeconfig     string        `yaml:"kubeconfig"`
 	Namespace      string        `yaml:"namespace"`
 	ResyncInterval time.Duration `yaml:"resyncInterval"`
+	// QPS and Burst configure the client-side rate limit for Agent Kubernetes
+	// API clients (status updates, watcher, rollout coordination).
+	QPS   float32 `yaml:"qps"`
+	Burst int     `yaml:"burst"`
 }
 
 // DataPlaneSettings configures the data-plane backend.
@@ -176,6 +180,20 @@ func applyV2EnvOverrides(cfg *V2Config) error {
 	if v := os.Getenv("ARCA_NAMESPACE"); v != "" {
 		cfg.Kubernetes.Namespace = v
 	}
+	if v := os.Getenv("ARCA_KUBERNETES_QPS"); v != "" {
+		qps, err := strconv.ParseFloat(v, 32)
+		if err != nil || qps <= 0 {
+			return fmt.Errorf("ARCA_KUBERNETES_QPS must be a positive number")
+		}
+		cfg.Kubernetes.QPS = float32(qps)
+	}
+	if v := os.Getenv("ARCA_KUBERNETES_BURST"); v != "" {
+		burst, err := strconv.Atoi(v)
+		if err != nil || burst <= 0 {
+			return fmt.Errorf("ARCA_KUBERNETES_BURST must be a positive integer")
+		}
+		cfg.Kubernetes.Burst = burst
+	}
 	if v := os.Getenv("ARCA_DATAPLANE_TYPE"); v != "" {
 		cfg.DataPlane.Type = v
 	}
@@ -217,6 +235,12 @@ func applyV2Defaults(cfg *V2Config) {
 	}
 	if cfg.Kubernetes.ResyncInterval == 0 {
 		cfg.Kubernetes.ResyncInterval = 30 * time.Second
+	}
+	if cfg.Kubernetes.QPS == 0 {
+		cfg.Kubernetes.QPS = 50
+	}
+	if cfg.Kubernetes.Burst == 0 {
+		cfg.Kubernetes.Burst = 100
 	}
 	if cfg.Routing.VTYShPath == "" {
 		cfg.Routing.VTYShPath = "/usr/bin/vtysh"
@@ -281,6 +305,12 @@ func validateV2(cfg *V2Config) error {
 	}
 	if cfg.Kubernetes.ResyncInterval <= 0 {
 		return fmt.Errorf("kubernetes.resyncInterval must be positive")
+	}
+	if cfg.Kubernetes.QPS <= 0 {
+		return fmt.Errorf("kubernetes.qps must be positive")
+	}
+	if cfg.Kubernetes.Burst <= 0 {
+		return fmt.Errorf("kubernetes.burst must be positive")
 	}
 	if cfg.HealthCheck.WorkerCount <= 0 {
 		return fmt.Errorf("healthCheck.workerCount must be positive")

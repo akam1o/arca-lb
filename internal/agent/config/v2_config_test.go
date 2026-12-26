@@ -46,6 +46,12 @@ routing:
 	if cfg.Metrics.Address != "127.0.0.1:9090" {
 		t.Errorf("Metrics.Address = %q, want 127.0.0.1:9090", cfg.Metrics.Address)
 	}
+	if cfg.Kubernetes.QPS != 50 {
+		t.Errorf("Kubernetes.QPS = %v, want 50", cfg.Kubernetes.QPS)
+	}
+	if cfg.Kubernetes.Burst != 100 {
+		t.Errorf("Kubernetes.Burst = %d, want 100", cfg.Kubernetes.Burst)
+	}
 	if cfg.Metrics.VPPStatsInterval != 10*time.Second {
 		t.Errorf("Metrics.VPPStatsInterval = %s, want 10s", cfg.Metrics.VPPStatsInterval)
 	}
@@ -792,6 +798,18 @@ func TestLoadV2Config_InvalidVPPSettings(t *testing.T) {
 				t.Fatalf("LoadV2Config error = %q, want it to contain %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestLoadV2Config_InvalidKubernetesQPS(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.yaml")
+	content := "agent:\n  id: test-agent\ndataplane:\n  type: noop\nrouting:\n  type: noop\nkubernetes:\n  qps: -1\n"
+	if err := os.WriteFile(cfgPath, []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadV2Config(cfgPath); err == nil || !strings.Contains(err.Error(), "kubernetes.qps") {
+		t.Fatalf("LoadV2Config error = %v, want kubernetes.qps validation error", err)
 	}
 }
 

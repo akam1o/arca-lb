@@ -149,6 +149,8 @@ func run() int {
 		Kubeconfig:     cfg.Kubernetes.Kubeconfig,
 		AgentID:        cfg.Agent.ID,
 		AgentStatusTTL: cfg.Agent.StatusTTL,
+		QPS:            cfg.Kubernetes.QPS,
+		Burst:          cfg.Kubernetes.Burst,
 	}, logger)
 	if err != nil {
 		logger.Error("failed to create status updater", "error", err)
@@ -163,6 +165,8 @@ func run() int {
 			HolderIdentity: cfg.Agent.ID,
 			LeaseDuration:  cfg.Rollout.LeaseDuration,
 			RetryInterval:  cfg.Rollout.RetryInterval,
+			QPS:            cfg.Kubernetes.QPS,
+			Burst:          cfg.Kubernetes.Burst,
 		}, logger)
 		if err != nil {
 			logger.Error("failed to create rollout coordinator", "error", err)
@@ -262,6 +266,8 @@ func run() int {
 		Kubeconfig:     cfg.Kubernetes.Kubeconfig,
 		Namespace:      cfg.Kubernetes.Namespace,
 		ResyncInterval: cfg.Kubernetes.ResyncInterval,
+		QPS:            cfg.Kubernetes.QPS,
+		Burst:          cfg.Kubernetes.Burst,
 	}
 	w, err := watcher.New(watcherCfg, handler, logger)
 	if err != nil {

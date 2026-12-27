@@ -397,6 +397,32 @@ RESULTS_DIR=/tmp/arcalb-v027-quickstart ./test/e2e/proxmox/v027-quickstart-tests
 See [Kubernetes Quick Start](./quickstart-kubernetes.md) and
 [systemd Quick Start](./quickstart-systemd.md).
 
+For v1.0.0-rc.1 release artifact validation (published RC packages and v0.27.0
+packages for staged upgrade/rollback; cluster A kubeconfig and Helm/kubectl on
+the workstation for Kubernetes/multi-cluster tests):
+
+```bash
+export VERSION=v1.0.0-rc.1
+RESULTS_DIR=/tmp/arcalb-v100-tests/quickstart-systemd ./test/e2e/proxmox/v027-quickstart-tests.sh
+RESULTS_DIR=/tmp/arcalb-v100-tests/security ./test/e2e/proxmox/v023-security-tests.sh
+./test/e2e/proxmox/rest-octavia-tests.sh
+OLD_VERSION=v0.27.0 NEW_VERSION=$VERSION ./test/e2e/proxmox/baremetal-vm-tests.sh
+OLD_VERSION=v0.27.0 NEW_VERSION=$VERSION IMAGE_TAG=$VERSION \
+  ./test/e2e/proxmox/staged-upgrade-tests.sh
+VERSION=$VERSION IMAGE_TAG=$VERSION-lab ./test/e2e/proxmox/multi-k8s-tests.sh
+RESULTS_DIR=/tmp/arcalb-v100-tests/planned-shutdown ./test/e2e/proxmox/v026-planned-shutdown-tests.sh
+RESULTS_DIR=/tmp/arcalb-v100-tests/k8s-drain ./test/e2e/proxmox/v026-kubernetes-drain-tests.sh
+RESULTS_DIR=/tmp/arcalb-v100-tests/endurance ./test/e2e/proxmox/endurance-tests.sh
+RESULTS_DIR=/tmp/arcalb-v100-tests/recovery ./test/e2e/proxmox/v025-recovery-tests.sh
+./test/e2e/proxmox/backup-restore-tests.sh
+KUBECONFIG=/tmp/arcalb-kubeconfig ./test/e2e/proxmox/failure-tests.sh
+KUBECONFIG=/tmp/arcalb-kubeconfig ./test/e2e/proxmox/ha-operator-tests.sh
+```
+
+These use the same lab and restore the original k3s/CRD-source state on exit.
+The v1.0.0-rc.1 acceptance evidence is summarized in
+[v1.0.0 Release Notes and Verification Evidence](./release-notes-v1.0.0.md#release-verification-evidence).
+
 For v0.12.0 HA Operator failover (leader Lease handoff, VIP traffic continuity,
 and status reconciliation) and Helm chart validation:
 
@@ -607,6 +633,41 @@ and [Security Hardening](./security.md) for the hardened Agent verification.
     VirtualIP conditions and deletion on kind in CI; the v0.27.0 RC/stable
     release workflows additionally verify signatures, SBOMs, checksums, Helm
     OCI publication and Octavia packages before publishing.
+
+- v1.0.0-rc.1 release artifact validation passed (published RC packages and
+  `v1.0.0-rc.1` tag):
+  - GitHub prerelease `v1.0.0-rc.1` published with 27 required assets; checksum
+    manifest, SBOM JSON, Octavia wheel `1.0.0rc1`, OCI chart `1.0.0-rc.1`,
+    image manifests and CI Cosign verification passed.
+  - Systemd quickstart (`v027-quickstart-tests.sh`) verified candidate package
+    checksums, config validation, chart/Octavia artifacts, first VIP, traffic
+    and deletion with VPP/FRR cleanup.
+  - `baremetal-vm-tests.sh` verified bare-metal/VM install, CRUD, traffic, OS
+    reboot recovery and v0.27.0 ↔ v1.0.0-rc.1 package upgrade/rollback.
+  - `multi-k8s-tests.sh` verified two Kubernetes clusters, three LBClusters,
+    Agent-only Helm Controller mode, status freshness during management outage
+    and convergence after reconnect (13 s for deleted VIP removal).
+  - `staged-upgrade-tests.sh` verified v0.27.0 → v1.0.0-rc.1 Controller,
+    systemd Agent and DaemonSet Agent staged upgrade and rollback to v0.27.0
+    with traffic preserved in mixed Helm/systemd deployment.
+  - `rest-octavia-tests.sh` verified REST ownership/idempotency and Octavia
+    driver CRUD/updates/traffic/deletion without Kubernetes.
+  - `endurance-tests.sh` passed 600 s on etcd, PostgreSQL and MySQL with 100
+    steady VIPs + 1 toggle, 120 changes each, zero unexpected restarts/NACKs/
+    commit errors/convergence failures/misdeliveries (commit avg/p95: etcd
+    11.1/16.2 ms, PostgreSQL 10.3/12.2 ms, MySQL 12.8/18.0 ms).
+  - `v025-recovery-tests.sh` passed all etcd/PostgreSQL/MySQL single/total
+    Controller outage, storage outage, WAN partition, restore + Agent restart
+    scenarios with zero existing/new connection failures and stale VIPs.
+  - `backup-restore-tests.sh` passed etcd/MySQL/PostgreSQL restore
+    reconciliation and stale-snapshot protection; `v023-security-tests.sh`
+    passed target authorization, certificate rotation/revocation and node
+    retirement; `v026-planned-shutdown-tests.sh` passed planned shutdown,
+    DB maintenance, OS reboot and diagnostics with zero traffic failures.
+  - `failure-tests.sh` passed all 13 failure/partition/API-disconnect tests;
+    `ha-operator-tests.sh` passed Operator leader failover (19 s) with traffic
+    continuity; `v026-kubernetes-drain-tests.sh` passed node drain and graceful
+    Agent pod restart with zero traffic failures.
 
 ### Destroy the lab
 

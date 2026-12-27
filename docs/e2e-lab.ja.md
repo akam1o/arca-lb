@@ -378,6 +378,33 @@ RESULTS_DIR=/tmp/arcalb-v027-quickstart ./test/e2e/proxmox/v027-quickstart-tests
 [Kubernetes クイックスタート](./quickstart-kubernetes.ja.md) と
 [systemd クイックスタート](./quickstart-systemd.ja.md) を参照してください。
 
+v1.0.0-rc.1 のリリース成果物検証（公開 RC パッケージと段階更新/切り戻し用の
+v0.27.0 パッケージ、Kubernetes/マルチクラスタ試験用のクラスタ A kubeconfig と
+ワークステーションの Helm/kubectl）:
+
+```bash
+export VERSION=v1.0.0-rc.1
+RESULTS_DIR=/tmp/arcalb-v100-tests/quickstart-systemd ./test/e2e/proxmox/v027-quickstart-tests.sh
+RESULTS_DIR=/tmp/arcalb-v100-tests/security ./test/e2e/proxmox/v023-security-tests.sh
+./test/e2e/proxmox/rest-octavia-tests.sh
+OLD_VERSION=v0.27.0 NEW_VERSION=$VERSION ./test/e2e/proxmox/baremetal-vm-tests.sh
+OLD_VERSION=v0.27.0 NEW_VERSION=$VERSION IMAGE_TAG=$VERSION \
+  ./test/e2e/proxmox/staged-upgrade-tests.sh
+VERSION=$VERSION IMAGE_TAG=$VERSION-lab ./test/e2e/proxmox/multi-k8s-tests.sh
+RESULTS_DIR=/tmp/arcalb-v100-tests/planned-shutdown ./test/e2e/proxmox/v026-planned-shutdown-tests.sh
+RESULTS_DIR=/tmp/arcalb-v100-tests/k8s-drain ./test/e2e/proxmox/v026-kubernetes-drain-tests.sh
+RESULTS_DIR=/tmp/arcalb-v100-tests/endurance ./test/e2e/proxmox/endurance-tests.sh
+RESULTS_DIR=/tmp/arcalb-v100-tests/recovery ./test/e2e/proxmox/v025-recovery-tests.sh
+./test/e2e/proxmox/backup-restore-tests.sh
+KUBECONFIG=/tmp/arcalb-kubeconfig ./test/e2e/proxmox/failure-tests.sh
+KUBECONFIG=/tmp/arcalb-kubeconfig ./test/e2e/proxmox/ha-operator-tests.sh
+```
+
+各スクリプトは同じラボを使用し、終了時に元の k3s/CRD ソース状態へ復元します。
+v1.0.0-rc.1 の受け入れ記録は
+[v1.0.0 リリースノートと検証記録](./release-notes-v1.0.0.ja.md#リリース検証記録)
+にまとめています。
+
 v0.12.0 の HA Operator フェイルオーバー（leader Lease の切替、VIP 通信継続、
 status reconcile）と Helm chart 検証は次で実行します。
 
@@ -536,6 +563,39 @@ Helm の導入/アップグレード/ロールバックは [インストール�
     の Condition と削除を検証します。v0.27.0 の RC/正式リリースワークフローでは
     さらに署名、SBOM、チェックサム、Helm OCI 公開、Octavia パッケージを公開前に
     検証します。
+
+- v1.0.0-rc.1 のリリース成果物検証が PASS（公開 RC パッケージと `v1.0.0-rc.1` タグ）:
+  - GitHub プレリリース `v1.0.0-rc.1` に必須成果物 27 点を公開。チェックサム
+    マニフェスト、SBOM JSON、Octavia wheel `1.0.0rc1`、OCI chart `1.0.0-rc.1`、
+    イメージマニフェスト、CI Cosign 検証が PASS。
+  - systemd Quick Start（`v027-quickstart-tests.sh`）で候補パッケージの
+    チェックサム、設定検証、chart/Octavia 成果物、初回 VIP、通信、削除と
+    VPP/FRR クリーンアップを確認。
+  - `baremetal-vm-tests.sh` でベアメタル/VM 導入、CRUD、通信、OS 再起動復旧、
+    v0.27.0 ↔ v1.0.0-rc.1 パッケージ更新/切り戻しを確認。
+  - `multi-k8s-tests.sh` で 2 Kubernetes クラスタ、3 LBCluster、Controller
+    モードの Agent のみ Helm 導入、管理断中の Status 鮮度、再接続後の収束
+    （削除 VIP の除去 13 秒）を確認。
+  - `staged-upgrade-tests.sh` で v0.27.0 → v1.0.0-rc.1 の Controller、
+    systemd Agent、DaemonSet Agent の段階更新と v0.27.0 への切り戻しを
+    通信維持で確認（Helm/systemd 混在）。
+  - `rest-octavia-tests.sh` で Kubernetes なしの REST 所有元/冪等性と Octavia
+    ドライバーの作成・更新・通信・削除を確認。
+  - `endurance-tests.sh` が etcd、PostgreSQL、MySQL で 600 秒 PASS（固定 VIP 100 +
+    切替 VIP 1、各 120 変更、予期しない再起動・NACK・コミットエラー・収束失敗・
+    誤配送 0。コミット avg/p95：etcd 11.1/16.2 ms、PostgreSQL 10.3/12.2 ms、
+    MySQL 12.8/18.0 ms）。
+  - `v025-recovery-tests.sh` が etcd/PostgreSQL/MySQL の Controller 片系/全停止、
+    DB 停止、WAN 分断、リストア + Agent 再起動の全シナリオで既存/新規接続失敗 0、
+    古い VIP 残存 0 を確認。
+  - `backup-restore-tests.sh` が etcd/MySQL/PostgreSQL のリストア照合と古い
+    スナップショット防止を PASS。`v023-security-tests.sh` が target 認可、証明書
+    更新・失効、ノード廃止を PASS。`v026-planned-shutdown-tests.sh` が計画停止、
+    DB 保守、OS 再起動、診断を通信失敗 0 で PASS。
+  - `failure-tests.sh` が 13 件の障害・分断・API 切断試験を PASS。
+    `ha-operator-tests.sh` が Operator リーダー切替（19 秒）と通信継続を PASS。
+    `v026-kubernetes-drain-tests.sh` がノード drain と Agent Pod 正常再起動を
+    通信失敗 0 で PASS。
 
 ### ラボ削除
 

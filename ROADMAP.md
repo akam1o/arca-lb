@@ -4,7 +4,7 @@ English | [日本語](ROADMAP.ja.md)
 
 arca-lb aims to provide high-performance Layer 4 load balancing for bare-metal and private cloud environments. Its core components are VPP for packet processing, BGP and ECMP for horizontal scaling, Kubernetes CRDs for configuration, and OpenStack Octavia integration.
 
-**Implementation is complete through v0.15.0. Next, centralize configuration in the Controller with a choice of storage backends. Plan to retire the Agent's local database in v0.18.0.**
+**Implementation is complete through v0.23.0. Through v1.5, run 10-minute (600-second) load tests per configuration. Measure operating limits and endurance after the v1.5 features are complete.**
 
 Dates are open and numerical targets are proposed acceptance criteria. Required tests use IPv4 GRE4, VPP, FRR and two nodes per LB cluster.
 
@@ -78,19 +78,43 @@ sequenceDiagram
 
 | Version | Priority | Goal |
 | --- | --- | --- |
-| v0.16.0 | P0 | Implement the Controller, storage interface and dedicated etcd backend |
-| v0.17.0 | P0 | Add PostgreSQL and MySQL and run shared compatibility tests |
-| v0.18.0 | P0 | Remove the Agent's local database and direct Kubernetes API dependencies |
-| v0.19.0 | P0 | Verify active-active Controllers and delta synchronization |
-| v0.20.0 | P0 | Run Controllers and Agents under systemd on bare metal and VMs |
-| v0.21.0 | P0 | Manage LB clusters across multiple Kubernetes clusters |
-| v0.22.0 | P0 | Manage resources via Octavia and REST without Kubernetes |
-| v0.23.0 | P0 | Verify security, backup and restore, compatibility and upgrades |
-| v1.0.0-rc.1 | P0 | Repeat endurance and recovery tests with release artifacts |
+| v0.24.0 | P0 | Automate 10-minute Controller regression tests across all three storage backends |
+| v0.25.0 | P0 | Verify recovery and monitoring under load and define v1.0 support |
+| v1.0.0-rc.1 | P0 | Run 10-minute load tests, upgrades and rollbacks with release artifacts |
 | v1.0.0 | P0 | Meet the production release criteria |
 | v1.x and beyond | P2 | Extend functionality based on user demand and validation results |
 
 P0 covers top priorities and mandatory release criteria. P1 covers production readiness work. P2 covers future candidates.
+
+## v0.24.0: 10-minute Controller regression tests
+
+The [v0.14.0 run at 200 VIPs](docs/performance.md) predates the Controller. Track changes across releases using a fixed representative configuration on the current distribution path.
+
+- [ ] **First issue:** Isolate the `kubectl` dependencies in the [endurance test](test/e2e/proxmox/endurance-tests.sh). Run traffic and periodic changes for 600 seconds with two Controllers and two systemd Agents. Measure revision commit, each Agent's ACK and the observed traffic change separately. Fail the run on missing measurements.
+- [ ] Run the same representative configuration for 10 minutes each on etcd, PostgreSQL and MySQL. Record distribution latency, NACKs, database write latency and per-process CPU and RSS.
+- [ ] **Acceptance:** Verify zero unexpected restarts, convergence failures, stale routes or misdeliveries. Publish test conditions and results.
+
+## v0.25.0: Recovery under load and support scope
+
+- [ ] Use the representative v0.24.0 configuration to test single and total Controller outages, storage outages and WAN partitions separately. Set downtime and convergence limits in advance and assess existing and new connections separately.
+- [ ] Combine [backup restoration](docs/backup-restore.md) with Agent restarts. Prevent stale distribution and new advertisements before synchronization. Verify deleted VIPs stay deleted after recovery.
+- [ ] Monitor delivery latency, NACKs, last Agent sync and storage outages. Test whether operators can identify affected nodes from alerts and confirm recovery using the runbook.
+- [ ] **Acceptance:** Publish results and test evidence by deployment type, storage backend and scale in the [compatibility matrix](docs/compatibility.md). Define compatibility for APIs, CRDs and configuration. Exclude unverified combinations from official support.
+
+## v1.0.0-rc.1: Release artifact validation
+
+- [ ] Verify signatures and SBOMs. Test clean installation, staged upgrade from the previous version and rollback. Check VIPs, ownership, routes and traffic in mixed Helm and systemd deployments.
+- [ ] Repeat the v0.24.0 10-minute load test with release artifacts. Require zero unexpected restarts or convergence failures.
+- [ ] Repeat v0.25.0 failure tests plus VPP restart, total backend failure and Operator failover. Link each release criterion below to artifact versions, environment and results. Fix mandatory failures and retest in the next RC.
+
+## Parallel validation (P1)
+
+These items carry over from v0.23.0. Defer official support until dedicated lab tests pass and assess them separately from IPv4 GRE4 release readiness.
+
+- [ ] Run [Octavia](docs/octavia-compatibility.md) Tempest tests on OpenStack covering creation, updates, deletion and status resynchronization.
+- [ ] Verify [IPv6 and dual-stack](docs/ipv6-dual-stack.md) connectivity, route withdrawal and re-advertisement per address family.
+
+## Implementation history (v0.16.0–v0.23.0)
 
 ## v0.16.0: Controller, storage interface and etcd
 
@@ -146,13 +170,6 @@ P0 covers top priorities and mandatory release criteria. P1 covers production re
 
 - [x] Keep `v1alpha1` per the [CRD policy](docs/crd-validation.md). Document compatibility for existing manifests, defaults, status and Helm values, including deprecation notice periods. v0.23.0 keeps served/storage `v1alpha1`; compatibility and two-minor-release deprecation notice policy are documented and legacy v0.12.0 Helm values are rendered by `chart-test.sh`.
 - [x] Upgrade sequentially from v0.12.0 using Helm and test rollback to the previous version at each step. Record CRD and VIP retention, traffic disruption and missing or stale routes. `helm-upgrade-tests.sh` installed v0.12.0 over the lab CRDs/VIPs, upgraded sequentially through every release to v0.23.0-rc1, rolled back to the previous release at every step (then re-applied for the next step), probed traffic and verified CRD/VIP/LBCluster UIDs, VPP/FRR routes and traffic continuity: maximum probe gap was 1420–1428 ms with no missing/stale routes after readiness.
-- [ ] P1 (deferred): Extend and run [Octavia](docs/octavia-compatibility.md) Tempest tests on OpenStack covering creation through deletion and status resynchronization. Test connectivity and route withdrawal for [IPv6 and dual stack](docs/ipv6-dual-stack.md) in a separate lab. Mark unverified combinations in the compatibility matrix and defer official support for them. The v0.23.0 compatibility matrix marks Tempest and IPv6/dual-stack combinations as unverified and not officially supported; the dedicated OpenStack and IPv6 lab runs remain pending.
-
-## v1.0.0-rc.1: Production-like validation
-
-- [ ] Check signatures and SBOMs, then repeat clean installation, upgrade from the previous release and rollback with distributed artifacts.
-- [ ] Extend the [endurance run](docs/performance.md) from 600 seconds to 72 hours with continuous traffic and periodic changes at the verified limit. Require zero unexpected restarts or convergence failures and publish RSS, FD, goroutine and p99 trends.
-- [ ] Set downtime limits per scenario before repeating partition, VPP restart, total backend failure and Operator failover tests. Evaluate existing and new connections separately and document the response from alert to verified recovery. Fix mandatory failures and retest in the next RC.
 
 ## Implementation history (v0.8.0–v0.15.0)
 
@@ -274,8 +291,8 @@ For example, one Operator manages `public` and `internal` LB clusters with expli
 - [ ] Verify installation, upgrades and recovery on local and remote Kubernetes, bare metal and VMs. Test authorization across clusters, forwarding during management outages and synchronization after reconnection.
 - [ ] Verify migration from a single cluster, isolation between LB clusters and consolidation into `default` before downgrading to a legacy release.
 - [ ] Publish API backward compatibility and deprecation policies.
-- [ ] Pass the main recovery tests and document extended operation in a production-like environment.
-- [ ] Publish benchmarks, recommended configurations, and verified operating limits.
+- [ ] Pass the main recovery tests and 10-minute load tests on representative configurations.
+- [ ] Publish configurations, workloads and results. Explicitly identify long-term stability and operating limits as unverified.
 - [ ] Resolve all critical vulnerabilities.
 - [ ] Validate monitoring, alerts, and recovery procedures.
 - [ ] Pass installation, upgrade, and rollback tests.
@@ -295,5 +312,10 @@ Evaluate each candidate against user demand, overlap with existing functionality
 | v1.5 | Multi-region routing and Anycast |
 | v1.x (unscheduled) | Evaluate central plus Regional Controllers for large or geographically distributed deployments (P1) and independent control planes per Kubernetes cluster for fully isolated environments (P2) |
 | Unscheduled | BFD, weighted backends, extended session persistence, topology-aware routing, Terraform provider and web dashboard |
+
+## Final load testing after v1.5 feature completion
+
+- [ ] Scale from 100 to 200, 500 and 1,000 VIPs with two backends per VIP on all three storage backends. Run three create/update/delete cycles and measure convergence times and operating limits per configuration.
+- [ ] Run continuous traffic and periodic updates for 72 hours at the largest passing scale of a representative configuration. Require zero unexpected restarts or convergence failures. Publish RSS, FD, goroutine and p99 trends and sizing recommendations.
 
 Through v1.0.0, development focuses on Layer 4 reliability and operations. Layer 7 proxying, TLS termination, and a custom web UI are out of scope for these releases.

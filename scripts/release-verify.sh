@@ -33,7 +33,7 @@ done
 [ -n "$DIR" ] || { echo "error: --dir is required" >&2; exit 1; }
 [ -d "$DIR" ] || { echo "error: asset directory $DIR not found" >&2; exit 1; }
 CHART_VERSION="${CHART_VERSION:-${TAG#v}}"
-OCTAVIA_VERSION="${OCTAVIA_VERSION:-$(printf '%s' "$CHART_VERSION" | sed -E 's/-rc([0-9]+)$/rc\1/; s/-alpha([0-9]+)$/a\1/; s/-beta([0-9]+)$/b\1/')}"
+OCTAVIA_VERSION="${OCTAVIA_VERSION:-$(bash "$(dirname "$0")/octavia-version.sh" "$CHART_VERSION")}"
 VERSION="$TAG"
 
 required=(

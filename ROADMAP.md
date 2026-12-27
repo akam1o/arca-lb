@@ -80,19 +80,30 @@ sequenceDiagram
 
 | Version | Priority | Goal |
 | --- | --- | --- |
-| v0.27.0 | P0 | Finalize compatibility and security policies, artifacts and installation guides |
+| RC preparation | P0 | Fix Octavia package version normalization and decide v1.0 support policy |
 | v1.0.0-rc.1 | P0 | Freeze features and test installation, upgrade, rollback and 10-minute loads with release artifacts |
 | v1.0.0-rc.2 (if needed) | P0 | Fix release blockers and retest the corrected artifacts |
 | v1.0.0 | P0 | Meet the production release criteria |
-| v1.x and beyond | P2 | Extend functionality based on user demand and validation results |
+| v1.0.1 (if needed) | P0 | Ship backward-compatible fixes for issues found after release |
+| v1.1.0 and beyond | P2 | Consider IPAM and automatic address allocation first |
 
 P0 covers top priorities and mandatory release criteria. P1 covers production readiness work. P2 covers future candidates.
 
+## RC preparation: required before tagging
+
+- [x] Share [Octavia version normalization](scripts/octavia-version.sh) between [build and artifact verification](.github/workflows/build.yml). Map both `v1.0.0-rc.1` and `v1.0.0-rc1` to Python version `1.0.0rc1` while preserving Git and Helm tag conventions.
+- [x] Added [regression tests](scripts/octavia-version-test.sh) for dotted and undotted RC, alpha and beta versions and stable releases. Locally confirmed RC wheel and sdist filenames from `uv build` match [release verification](scripts/release-verify.sh) expectations and verification rejects an empty release directory.
+- [ ] Decide v1.0.x security maintenance, v0.27.x transition coverage, backports and EOL in the [security policy](SECURITY.md). **Proposed windows, pending approval:** 12 months for v1.0.x and 90 days for v0.27.x from the v1.0.0 release date. Include previously published maintenance deadlines.
+- [ ] Document SemVer and backward compatibility, retention of `arca.io/v1alpha1`, upgrade paths and known limitations in the [support matrix](docs/compatibility.md) and draft English and Japanese release notes. Limit official support to verified combinations of deployment type, database and scale.
+
 ## v1.0.0-rc.1: Feature freeze and release artifact validation
 
-- [ ] Verify signatures and SBOMs. Test clean installation, staged upgrade from the previous version and rollback. Check VIPs, ownership, routes and traffic in mixed Helm and systemd deployments.
-- [ ] Repeat the v0.24.0 10-minute load test with release artifacts. Require zero unexpected restarts or convergence failures.
-- [ ] Repeat v0.25.0 failure tests plus VPP restart, total backend failure and Operator failover. Link each release criterion below to artifact versions, environment and results. Fix mandatory failures and retest in the next RC.
+- [ ] Verify that the GitHub release is a prerelease with all required assets. Check signatures, checksums and SBOMs and pull the OCI Helm chart and RC-tagged images.
+- [ ] Using only published instructions and artifacts, test clean installs in Kubernetes Controller and Direct modes, across multiple clusters and under systemd on bare metal and VMs without Kubernetes. Create a VIP, verify traffic and delete it.
+- [ ] Stage an upgrade from v0.27.0 to v1.0.0-rc.1 and roll back to v0.27.0. Check VIPs, ownership, routes and traffic in mixed Helm and systemd deployments.
+- [ ] Run the [10-minute load test](test/e2e/proxmox/endurance-tests.sh) separately on etcd, PostgreSQL and MySQL. Require zero unexpected restarts or convergence failures.
+- [ ] Retest single and total Controller outages, storage failure, WAN partitions, backup restoration, Agent/VPP/FRR restarts, total backend failure and recovery, Operator failover, certificate rotation and revocation.
+- [ ] Link each release criterion below to artifact versions, environment, outcome and test records. Once all pass, finalize the support matrix, maintenance dates and release notes. Recheck stable artifacts and signatures before publication.
 
 ### v1.0.0-rc.2 (if needed)
 

@@ -155,6 +155,9 @@ jobs:
       - name: Build binaries
         run: make build
 
+      - name: Test Octavia release versions
+        run: bash scripts/octavia-version-test.sh
+
       - name: Validate bare-metal/VM packages
         run: |
           set -euo pipefail
@@ -613,9 +616,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist/octavia
-          VERSION="${{ github.ref_name }}"
-          CHART_VERSION="${VERSION#v}"
-          OCTAVIA_VERSION="$(printf '%s' "${CHART_VERSION}" | sed -E 's/-rc([0-9]+)$/rc\1/; s/-alpha([0-9]+)$/a\1/; s/-beta([0-9]+)$/b\1/')"
+          OCTAVIA_VERSION="$(bash scripts/octavia-version.sh "$GITHUB_REF_NAME")"
           sed -i "s/^version = .*/version = \"${OCTAVIA_VERSION}\"/" octavia-driver/pyproject.toml
           (cd octavia-driver && uv build --out-dir ../dist/octavia)
           for artifact in dist/octavia/*; do
@@ -760,7 +761,7 @@ jobs:
           set -euo pipefail
           TAG="${{ github.ref_name }}"
           CHART_VERSION="${TAG#v}"
-          OCTAVIA_VERSION="$(printf '%s' "${CHART_VERSION}" | sed -E 's/-rc([0-9]+)$/rc\1/; s/-alpha([0-9]+)$/a\1/; s/-beta([0-9]+)$/b\1/')"
+          OCTAVIA_VERSION="$(bash scripts/octavia-version.sh "$CHART_VERSION")"
           ./scripts/release-verify.sh --tag "$TAG" --dir release-assets --chart-version "$CHART_VERSION" --octavia-version "$OCTAVIA_VERSION"
           for sbom in release-assets/arca-lb-*-"${TAG}".cdx.json; do
             jq empty "$sbom"

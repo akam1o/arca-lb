@@ -8,6 +8,25 @@ them from the current v2 Operator + Agent CRD path, and defines a concrete
 compatibility and removal plan. It is documentation-only; no code is changed by
 this review.
 
+## v0.27.0 distribution and support status
+
+- The legacy v1 Controller (`cmd/arcalb-controller`), REST API v1, gRPC
+  `ConfigSync` and legacy v1 Agent packages are **not shipped** in v0.27.0
+  release packages or container images and are **not supported** for new or
+  upgraded production deployments.
+- Release packages ship `arcalb-controller-v2` + `arcalbctl` (Controller
+  package) and the v2 `arcalb-agent` (Agent package). Images are built for
+  Operator, Controller v2 and Agent v2 only.
+- Legacy source remains in the repository for historical tests and migration
+  reference. `make build` may still produce a local `bin/arcalb-controller` for
+  those tests, but it is not a release artifact and receives no new features or
+  security fixes.
+- New installations should use Controller v2 (recommended) or the Kubernetes
+  CRD/Operator path. Existing legacy v1 deployments must migrate to Controller
+  v2 using snapshot import/Agent migration before claiming v1.0.0 support.
+- The old v0.9/v0.10 removal plan below is historical; actual source removal
+  requires a future major-version decision and deprecation notice.
+
 ## v0.16 Controller (new, separate from legacy v1)
 
 The v0.16 Controller (`cmd/arcalb-controller-v2`, `internal/controller/v2/**`,

@@ -6,8 +6,6 @@ on:
     tags: [ 'v*' ]
   pull_request:
     branches: [ main, develop ]
-  release:
-    types: [ published ]
 
 env:
   GO_VERSION: '1.27.5'
@@ -198,6 +196,28 @@ jobs:
           IMAGE_PLATFORM: linux/amd64
           KIND_CLUSTER: arcalb-ci
 
+      - name: Install Helm
+        run: |
+          set -euo pipefail
+          curl -fsSL https://get.helm.sh/helm-v3.19.0-linux-amd64.tar.gz -o /tmp/helm.tar.gz
+          tar -xzf /tmp/helm.tar.gz -C /tmp
+          sudo mv /tmp/linux-amd64/helm /usr/local/bin/helm
+          helm version --short
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.9.18"
+          enable-cache: true
+          cache-dependency-glob: octavia-driver/uv.lock
+
+      - name: Run candidate chart quickstart E2E
+        run: ./test/e2e/kind-quickstart.sh
+        env:
+          IMAGE_PLATFORM: linux/amd64
+          KIND_CLUSTER: arcalb-quickstart-ci
+          VERSION: v0.27.0-ci
+
   container-scan:
     name: Container Vulnerability Scan
     runs-on: ubuntu-latest
@@ -209,12 +229,13 @@ jobs:
         run: |
           set -euo pipefail
           docker build -f deploy/docker/Dockerfile.operator -t arcalb-operator:scan .
+          docker build -f deploy/docker/Dockerfile.controller -t arcalb-controller:scan .
           docker build -f deploy/docker/Dockerfile.agent -t arcalb-agent:scan .
 
       - name: Scan images with Trivy
         run: |
           set -euo pipefail
-          for image in arcalb-operator:scan arcalb-agent:scan; do
+          for image in arcalb-operator:scan arcalb-controller:scan arcalb-agent:scan; do
             echo "==> scanning $image"
             docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
               aquasec/trivy:latest image \
@@ -243,7 +264,7 @@ jobs:
   docker:
     name: Build Docker Images
     runs-on: ubuntu-latest
-    if: github.event_name == 'release' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [lint, test, kubernetes-codegen, vulncheck, octavia-driver-test, build, proto, container-scan, helm-chart]
     permissions:
       contents: write
@@ -304,6 +325,22 @@ jobs:
         with:
           images: |
             ghcr.io/${{ steps.vars.outputs.owner_lc }}/arca-lb-agent
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=semver,pattern=v{{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern=v{{major}}.{{minor}}
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Extract metadata for Controller
+        id: meta-controller
+        uses: docker/metadata-action@v6
+        with:
+          images: |
+            ghcr.io/${{ steps.vars.outputs.owner_lc }}/arca-lb-controller
           tags: |
             type=ref,event=branch
             type=ref,event=pr
@@ -389,27 +426,68 @@ jobs:
             docker push "${dockerhub_tag}"
           done <<< "${{ steps.meta-agent.outputs.tags }}"
 
+      - name: Build controller image tar (linux/amd64)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/docker/Dockerfile.controller
+          platforms: linux/amd64
+          tags: ${{ steps.meta-controller.outputs.tags }}
+          labels: ${{ steps.meta-controller.outputs.labels }}
+          outputs: type=docker,dest=dist/arca-lb-controller-image.tar
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Push controller tags
+        run: |
+          set -euo pipefail
+          docker load -i dist/arca-lb-controller-image.tar
+          while IFS= read -r tag; do
+            [ -n "${tag}" ] || continue
+            docker push "${tag}"
+          done <<< "${{ steps.meta-controller.outputs.tags }}"
+
+      - name: Push controller tags to Docker Hub
+        if: env.DOCKERHUB_ENABLED == 'true'
+        env:
+          DOCKERHUB_NAMESPACE: ${{ secrets.DOCKER_USERNAME }}
+          GHCR_OWNER: ${{ steps.vars.outputs.owner_lc }}
+        run: |
+          set -euo pipefail
+          while IFS= read -r tag; do
+            [ -n "${tag}" ] || continue
+            image="${tag#ghcr.io/${GHCR_OWNER}/}"
+            dockerhub_tag="${DOCKERHUB_NAMESPACE}/${image}"
+            docker tag "${tag}" "${dockerhub_tag}"
+            docker push "${dockerhub_tag}"
+          done <<< "${{ steps.meta-controller.outputs.tags }}"
+
       - name: Generate SBOMs (CycloneDX)
         run: |
           set -euo pipefail
           mkdir -p dist/out
-          VERSION="${{ github.event.release.tag_name || github.ref_name }}"
+          VERSION="${{ github.ref_name }}"
           OPERATOR_IMAGE="$(docker images --format '{{.Repository}}:{{.Tag}}' | grep '^ghcr.io/.*/arca-lb-operator:' | head -n1)"
           AGENT_IMAGE="$(docker images --format '{{.Repository}}:{{.Tag}}' | grep '^ghcr.io/.*/arca-lb-agent:' | head -n1)"
+          CONTROLLER_IMAGE="$(docker images --format '{{.Repository}}:{{.Tag}}' | grep '^ghcr.io/.*/arca-lb-controller:' | head -n1)"
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/dist/out:/out" \
             aquasec/trivy:latest image --format cyclonedx \
             --output "/out/arca-lb-operator-${VERSION}.cdx.json" "$OPERATOR_IMAGE"
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/dist/out:/out" \
             aquasec/trivy:latest image --format cyclonedx \
             --output "/out/arca-lb-agent-${VERSION}.cdx.json" "$AGENT_IMAGE"
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/dist/out:/out" \
+            aquasec/trivy:latest image --format cyclonedx \
+            --output "/out/arca-lb-controller-${VERSION}.cdx.json" "$CONTROLLER_IMAGE"
 
       - name: Sign pushed GHCR images (keyless)
         env:
           OPERATOR_TAGS: ${{ steps.meta-operator.outputs.tags }}
           AGENT_TAGS: ${{ steps.meta-agent.outputs.tags }}
+          CONTROLLER_TAGS: ${{ steps.meta-controller.outputs.tags }}
         run: |
           set -euo pipefail
-          for tags in "$OPERATOR_TAGS" "$AGENT_TAGS"; do
+          for tags in "$OPERATOR_TAGS" "$AGENT_TAGS" "$CONTROLLER_TAGS"; do
             while IFS= read -r tag; do
               [ -n "$tag" ] || continue
               case "$tag" in
@@ -421,35 +499,46 @@ jobs:
       - name: Package image archives
         run: |
           set -euo pipefail
-          VERSION="${{ github.event.release.tag_name || github.ref_name }}"
+          VERSION="${{ github.ref_name }}"
           mkdir -p dist/out
 
           OPERATOR_ARCHIVE="arca-lb-operator-${VERSION}-linux-amd64-image.tar.gz"
           AGENT_ARCHIVE="arca-lb-agent-${VERSION}-linux-amd64-image.tar.gz"
+          CONTROLLER_ARCHIVE="arca-lb-controller-${VERSION}-linux-amd64-image.tar.gz"
 
           gzip -c dist/arca-lb-operator-image.tar > "dist/out/${OPERATOR_ARCHIVE}"
           gzip -c dist/arca-lb-agent-image.tar > "dist/out/${AGENT_ARCHIVE}"
+          gzip -c dist/arca-lb-controller-image.tar > "dist/out/${CONTROLLER_ARCHIVE}"
 
           (cd dist/out && sha256sum "${OPERATOR_ARCHIVE}" > "${OPERATOR_ARCHIVE}.sha256")
           (cd dist/out && sha256sum "${AGENT_ARCHIVE}" > "${AGENT_ARCHIVE}.sha256")
+          (cd dist/out && sha256sum "${CONTROLLER_ARCHIVE}" > "${CONTROLLER_ARCHIVE}.sha256")
 
-      - name: Attach Dockerfiles to release
-        uses: softprops/action-gh-release@v3
-        with:
-          files: |
-            deploy/docker/Dockerfile.operator
-            deploy/docker/Dockerfile.agent
-            dist/out/*.tar.gz
-            dist/out/*.sha256
-            dist/out/*.cdx.json
+      - name: Upload image artifacts to draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${{ github.ref_name }}"
+          for _ in $(seq 1 60); do
+            if gh release view "$TAG" >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          gh release view "$TAG" >/dev/null
+          gh release upload "$TAG" --clobber \
+            deploy/docker/Dockerfile.operator \
+            deploy/docker/Dockerfile.agent \
+            deploy/docker/Dockerfile.controller \
+            dist/out/*.tar.gz dist/out/*.sha256 dist/out/*.cdx.json
 
   release-artifacts:
     name: Attach Binaries to Release
     runs-on: ubuntu-latest
-    if: github.event_name == 'release' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [lint, test, kubernetes-codegen, vulncheck, octavia-driver-test, build, proto, container-scan]
     permissions:
       contents: write
+      packages: write
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -463,6 +552,21 @@ jobs:
       - name: Download dependencies
         run: make deps
 
+      - name: Install Helm
+        run: |
+          set -euo pipefail
+          curl -fsSL https://get.helm.sh/helm-v3.19.0-linux-amd64.tar.gz -o /tmp/helm.tar.gz
+          tar -xzf /tmp/helm.tar.gz -C /tmp
+          sudo mv /tmp/linux-amd64/helm /usr/local/bin/helm
+          helm version --short
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.9.18"
+          enable-cache: true
+          cache-dependency-glob: octavia-driver/uv.lock
+
       - name: Download build artifacts
         uses: actions/download-artifact@v8
         with:
@@ -472,7 +576,7 @@ jobs:
       - name: Package binaries
         run: |
           set -euo pipefail
-          VERSION="${{ github.event.release.tag_name || github.ref_name }}"
+          VERSION="${{ github.ref_name }}"
           PLATFORM="linux-amd64"
           ARCHIVE="arcalb-${VERSION}-${PLATFORM}.tar.gz"
           tar -C dist/bin -czf "dist/${ARCHIVE}" .
@@ -481,20 +585,58 @@ jobs:
       - name: Build bare-metal/VM packages
         run: |
           set -euo pipefail
-          VERSION="${{ github.event.release.tag_name || github.ref_name }}"
+          VERSION="${{ github.ref_name }}"
           make packages VERSION="${VERSION}" PACKAGES_DIR=dist/packages
           for archive in dist/packages/*.tar.gz; do
             tar -tzf "$archive" >/dev/null
           done
 
-      - name: Attach binaries and packages to release
-        uses: softprops/action-gh-release@v3
-        with:
-          files: |
-            dist/*.tar.gz
-            dist/*.sha256
-            dist/packages/*.tar.gz
-            dist/packages/*.sha256
+      - name: Package Helm chart and publish to OCI
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/chart
+          VERSION="${{ github.ref_name }}"
+          CHART_VERSION="${VERSION#v}"
+          helm package deploy/helm/arca-lb --version "${CHART_VERSION}" --app-version "${VERSION}" --destination dist/chart
+          CHART_ARCHIVE="dist/chart/arca-lb-${CHART_VERSION}.tgz"
+          (cd dist/chart && sha256sum "arca-lb-${CHART_VERSION}.tgz" > "arca-lb-${CHART_VERSION}.tgz.sha256")
+          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
+          helm registry login ghcr.io -u "${{ github.actor }}" -p "${GHCR_TOKEN}"
+          helm push "${CHART_ARCHIVE}" "oci://ghcr.io/${OWNER}/charts"
+
+      - name: Build versioned Octavia Python package
+        run: |
+          set -euo pipefail
+          mkdir -p dist/octavia
+          VERSION="${{ github.ref_name }}"
+          CHART_VERSION="${VERSION#v}"
+          OCTAVIA_VERSION="$(printf '%s' "${CHART_VERSION}" | sed -E 's/-rc([0-9]+)$/rc\1/; s/-alpha([0-9]+)$/a\1/; s/-beta([0-9]+)$/b\1/')"
+          sed -i "s/^version = .*/version = \"${OCTAVIA_VERSION}\"/" octavia-driver/pyproject.toml
+          (cd octavia-driver && uv build --out-dir ../dist/octavia)
+          for artifact in dist/octavia/*; do
+            [ -f "$artifact" ] || continue
+            (cd dist/octavia && sha256sum "$(basename "$artifact")" > "$(basename "$artifact").sha256")
+          done
+
+      - name: Upload binaries, packages, chart and Octavia artifacts to draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${{ github.ref_name }}"
+          for _ in $(seq 1 60); do
+            if gh release view "$TAG" >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          gh release view "$TAG" >/dev/null
+          gh release upload "$TAG" --clobber \
+            dist/*.tar.gz dist/*.sha256 \
+            dist/packages/*.tar.gz dist/packages/*.sha256 \
+            dist/chart/*.tgz dist/chart/*.sha256 \
+            dist/octavia/*.whl dist/octavia/*.tar.gz \
+            dist/octavia/*.whl.sha256 dist/octavia/*.tar.gz.sha256
 
 
   proto:
@@ -530,3 +672,115 @@ jobs:
             git diff
             exit 1
           fi
+
+  release-verify:
+    name: Verify and Publish Release
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [docker, release-artifacts]
+    permissions:
+      contents: write
+      packages: read
+      id-token: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Install Helm
+        run: |
+          set -euo pipefail
+          curl -fsSL https://get.helm.sh/helm-v3.19.0-linux-amd64.tar.gz -o /tmp/helm.tar.gz
+          tar -xzf /tmp/helm.tar.gz -C /tmp
+          sudo mv /tmp/linux-amd64/helm /usr/local/bin/helm
+          helm version --short
+
+      - name: Login to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download draft release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${{ github.ref_name }}"
+          mkdir -p release-assets
+          gh release download "$TAG" --dir release-assets --clobber
+
+      - name: Generate and sign checksum manifest
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          cd release-assets
+          MANIFEST="arcalb-${TAG}-checksums.txt"
+          rm -f "$MANIFEST" "$MANIFEST.sig" "$MANIFEST.pem"
+          for file in *; do
+            [ -f "$file" ] || continue
+            case "$file" in
+              arcalb-*-checksums.txt|*.sig|*.pem) continue ;;
+            esac
+            sha256sum "$file"
+          done | sort -k2 > "$MANIFEST"
+          cosign sign-blob --yes --output-signature "$MANIFEST.sig" --output-certificate "$MANIFEST.pem" "$MANIFEST"
+          cosign verify-blob \
+            --certificate "$MANIFEST.pem" \
+            --signature "$MANIFEST.sig" \
+            --certificate-identity-regexp "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/build.yml@refs/tags/v.*" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            "$MANIFEST"
+          sha256sum -c "$MANIFEST"
+          cd ..
+
+      - name: Upload checksum manifest and signature
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${{ github.ref_name }}"
+          gh release upload "$TAG" --clobber \
+            "release-assets/arcalb-${TAG}-checksums.txt" \
+            "release-assets/arcalb-${TAG}-checksums.txt.sig" \
+            "release-assets/arcalb-${TAG}-checksums.txt.pem"
+
+      - name: Verify required assets, SBOMs, image signatures and OCI chart
+        env:
+          TAG: ${{ github.ref_name }}
+          CHART_VERSION: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          TAG="${{ github.ref_name }}"
+          CHART_VERSION="${TAG#v}"
+          OCTAVIA_VERSION="$(printf '%s' "${CHART_VERSION}" | sed -E 's/-rc([0-9]+)$/rc\1/; s/-alpha([0-9]+)$/a\1/; s/-beta([0-9]+)$/b\1/')"
+          ./scripts/release-verify.sh --tag "$TAG" --dir release-assets --chart-version "$CHART_VERSION" --octavia-version "$OCTAVIA_VERSION"
+          for sbom in release-assets/arca-lb-*-"${TAG}".cdx.json; do
+            jq empty "$sbom"
+          done
+          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
+          for component in operator agent controller; do
+            cosign verify \
+              --certificate-identity-regexp "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/build.yml@refs/tags/v.*" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              "ghcr.io/${OWNER}/arca-lb-${component}:${TAG}" >/dev/null
+          done
+          helm show chart "oci://ghcr.io/${OWNER}/charts/arca-lb" --version "${CHART_VERSION}" >/dev/null
+          unzip -l "release-assets/octavia_arca_driver-${OCTAVIA_VERSION}-py3-none-any.whl" | grep -q 'octavia_arca_driver/driver.py'
+
+      - name: Publish release after verification
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${{ github.ref_name }}"
+          if [[ "$TAG" == *-* ]]; then
+            gh release edit "$TAG" --draft=false --prerelease
+          else
+            gh release edit "$TAG" --draft=false
+          fi
+          echo "published release $TAG"

@@ -7,6 +7,23 @@ gRPC 設定同期、旧 VPP Syncer のコードを棚卸しし、現在の v2 Op
 CRD 経路と区別したうえで、互換性の維持範囲と削除手順を具体的に定義します。
 このレビューはドキュメントのみで、コードは変更しません。
 
+## v0.27.0 の配布・サポート範囲
+
+- 旧 v1 Controller（`cmd/arcalb-controller`）、REST API v1、gRPC `ConfigSync`、
+  旧 v1 Agent パッケージは v0.27.0 のリリースパッケージ/コンテナイメージに
+  **同梱せず**、新規・更新後の本番環境では**サポートしません**。
+- リリースパッケージは `arcalb-controller-v2` + `arcalbctl`（Controller
+  パッケージ）と v2 `arcalb-agent`（Agent パッケージ）を同梱します。イメージは
+  Operator、Controller v2、Agent v2 のみです。
+- 旧ソースは履歴用テストと移行参照のためにリポジトリへ残します。`make build` が
+  テスト用にローカル `bin/arcalb-controller` を生成する場合がありますが、リリース
+  成果物ではなく、新機能やセキュリティ修正の対象外です。
+- 新規導入は Controller v2（推奨）または Kubernetes CRD/Operator 経路を使用して
+  ください。旧 v1 環境は v1.0.0 サポートを宣言する前に、スナップショットインポート
+  と Agent 移行で Controller v2 へ移行する必要があります。
+- 以下の v0.9/v0.10 削除計画は履歴です。実際のソース削除は将来のメジャー
+  バージョン判断と廃止予告が必要です。
+
 ## v0.16 Controller（旧 v1 と別の新実装）
 
 v0.16 の Controller（`cmd/arcalb-controller-v2`、`internal/controller/v2/**`、`internal/controller/store/**`、`pkg/controllerapi/v1`）は、専用 arca-lb etcd バックエンドと mTLS Agent ストリームを備えた新しい実装です。下記の旧 v1 Controller とは分離しています。詳細は [Controller、ストレージインターフェース、専用 etcd](./controller-v2.ja.md) を参照してください。

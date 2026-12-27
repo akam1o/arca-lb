@@ -377,6 +377,26 @@ RESULTS_DIR=/tmp/arcalb-v026-k8s ./test/e2e/proxmox/v026-kubernetes-drain-tests.
   pod restart, and validates the Kubernetes diagnostic bundle.
 See [CLI Diagnostics, Configuration Validation and Planned Shutdowns](./planned-shutdown.md).
 
+For v0.27.0 candidate-artifact quickstart acceptance (systemd lab and kind):
+
+```bash
+VERSION=v0.27.0-rc1 make packages
+make build
+RESULTS_DIR=/tmp/arcalb-v027-quickstart ./test/e2e/proxmox/v027-quickstart-tests.sh
+./test/e2e/kind-quickstart.sh
+```
+
+- `v027-quickstart-tests.sh` verifies candidate package checksums, config
+  validation, packaged Helm chart and Octavia wheel, then follows the systemd
+  quickstart (package install, etcd, mTLS Controller/Agents, target/cluster,
+  first VIP creation, `doctor`, `vip list --status`, traffic, deletion and
+  VPP/FRR cleanup).
+- `kind-quickstart.sh` builds candidate images and packaged Helm chart, installs
+  the chart from the package, creates the first VirtualIP with noop dataplane,
+  waits for Ready/Serving/RouteAdvertised and deletes it.
+See [Kubernetes Quick Start](./quickstart-kubernetes.md) and
+[systemd Quick Start](./quickstart-systemd.md).
+
 For v0.12.0 HA Operator failover (leader Lease handoff, VIP traffic continuity,
 and status reconciliation) and Helm chart validation:
 
@@ -577,6 +597,17 @@ and [Security Hardening](./security.md) for the hardened Agent verification.
     bundle contents verified. Details are in
     [CLI Diagnostics, Configuration Validation and Planned Shutdowns](./planned-shutdown.md).
 
+- v0.27.0 candidate-artifact quickstart acceptance passed:
+  - `v027-quickstart-tests.sh` verified candidate package checksums, config
+    validation, packaged Helm chart and Octavia wheel, then installed the
+    candidate systemd Controller/Agent packages, created the first VirtualIP,
+    passed `doctor`/`vip list --status` and traffic, and deleted the VIP with
+    VPP/FRR and traffic cleanup.
+  - `kind-quickstart.sh` validates the packaged Helm chart install, first
+    VirtualIP conditions and deletion on kind in CI; the v0.27.0 RC/stable
+    release workflows additionally verify signatures, SBOMs, checksums, Helm
+    OCI publication and Octavia packages before publishing.
+
 ### Destroy the lab
 
 ```bash
@@ -606,6 +637,8 @@ REMOVE_BRIDGE=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.s
 | `test/e2e/proxmox/controller_alert_eval.py` | v0.25.0 alert-condition evaluator identifying affected Controller/Agent nodes |
 | `test/e2e/proxmox/v026-planned-shutdown-tests.sh` | v0.26.0 config validate, doctor, systemd planned shutdown/restart, certificate rotation, DB maintenance and OS reboot test |
 | `test/e2e/proxmox/v026-kubernetes-drain-tests.sh` | v0.26.0 Kubernetes node drain, graceful Agent pod restart and diagnostics bundle test |
+| `test/e2e/proxmox/v027-quickstart-tests.sh` | v0.27.0 candidate artifact checksum/chart/Octavia and systemd quickstart first-VIP traffic/deletion test |
+| `test/e2e/kind-quickstart.sh` | v0.27.0 kind candidate chart install, first VirtualIP and deletion quickstart test |
 | `test/e2e/proxmox/set-lb-cores.sh` | Change LB VM vCPU cores for comparison runs |
 | `test/e2e/proxmox/perf-server/` | Lightweight Go HTTP server for deterministic payload tests |
 | `test/e2e/proxmox/ha-operator-tests.sh` | HA Operator leader failover and status recovery test |

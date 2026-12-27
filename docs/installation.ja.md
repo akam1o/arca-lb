@@ -93,14 +93,20 @@ kubectl get vip
 
 ### 方法 1b: Helm Chart（HA Operator、推奨）
 
-`deploy/helm/arca-lb/` に Helm chart を用意しています。
+Chart は GHCR OCI（`oci://ghcr.io/akam1o/charts/arca-lb`）で公開し、
+`deploy/helm/arca-lb/` にも配置しています。
 
 ```bash
-helm install arca-lb deploy/helm/arca-lb \
+helm install arca-lb oci://ghcr.io/akam1o/charts/arca-lb \
+  --version 0.27.0 \
   --namespace arca-lb-system --create-namespace \
-  --set operator.image.tag=v0.12.0 \
-  --set agent.image.tag=v0.12.0
+  --set operator.image.tag=v0.27.0 \
+  --set agent.image.tag=v0.27.0
 ```
+
+成果物の署名/チェックサム検証から初回 VIP 作成、通信確認、削除までの手順は
+[Kubernetes クイックスタート](./quickstart-kubernetes.ja.md) と
+[systemd クイックスタート](./quickstart-systemd.ja.md) を参照してください。
 
 chart は VirtualIP CRD（`crds/arca.io_virtualips.yaml`）、RBAC、ServiceAccount、
 Agent ConfigMap/DaemonSet、Operator Deployment、Operator PodDisruptionBudget

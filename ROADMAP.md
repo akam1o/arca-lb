@@ -4,7 +4,7 @@ English | [日本語](ROADMAP.ja.md)
 
 arca-lb aims to provide high-performance Layer 4 load balancing for bare-metal and private cloud environments. Its core components are VPP for packet processing, BGP and ECMP for horizontal scaling, Kubernetes CRDs for configuration, and OpenStack Octavia integration.
 
-**Implementation is complete through v0.26.0. For v1.0.0, users should be able to install, diagnose, upgrade and roll back using only published documentation and release artifacts.**
+**Implementation is complete through v0.27.0. For v1.0.0, users should be able to install, diagnose, upgrade and roll back using only published documentation and release artifacts.**
 
 Through v1.5, run 10-minute (600-second) load tests per configuration. Measure operating limits and endurance after the v1.5 features are complete.
 
@@ -88,16 +88,6 @@ sequenceDiagram
 
 P0 covers top priorities and mandatory release criteria. P1 covers production readiness work. P2 covers future candidates.
 
-## v0.27.0: Compatibility, security and release preparation
-
-- [ ] Document compatibility guarantees and deprecation notice for REST, gRPC, CRDs, configuration and Helm values in the [compatibility policy](docs/compatibility.md). Specify upgrade paths and supported version skew from v0.25.x to v1.0.0. Clarify distribution and support for [legacy components](docs/legacy-components.md), including the old Controller.
-- [ ] Evaluate migration to `v1beta1` while preserving existing `v1alpha1` resources. Recommend Controller mode for new installations. Decide whether to change Helm defaults after testing upgrades and rollback on existing Kubernetes Direct deployments. Neither change is required for v1.0.0.
-- [ ] Update supported versions in [SECURITY.md](SECURITY.md) and publish security maintenance windows, backport rules, EOL and reporting contacts. Recheck dependencies and images for vulnerabilities, RBAC, socket permissions, certificate rotation and revocation.
-- [ ] Verify signatures and SBOMs for Operator, Controller and Agent images and signatures and checksums for binaries (including `arcalbctl`) and systemd packages. Publish the Helm chart via OCI and provide a versioned Octavia Python package.
-- [ ] Verify ordering from tag creation through artifact attachment, retries after failure and RC prerelease handling. Block stable publication if required artifacts are missing.
-- [ ] Index installation, operations, API and development guides in both READMEs. Preserve existing links and provide Kubernetes and systemd quick starts covering first VIP creation, traffic checks and deletion.
-- [ ] **Acceptance:** A first-time user can reproduce every step from signature verification to VIP deletion with only the published instructions and candidate artifacts.
-
 ## v1.0.0-rc.1: Feature freeze and release artifact validation
 
 - [ ] Verify signatures and SBOMs. Test clean installation, staged upgrade from the previous version and rollback. Check VIPs, ownership, routes and traffic in mixed Helm and systemd deployments.
@@ -115,7 +105,17 @@ These items carry over from v0.23.0. Defer official support until dedicated lab 
 - [ ] Run [Octavia](docs/octavia-compatibility.md) Tempest tests on OpenStack covering creation, updates, deletion and status resynchronization.
 - [ ] Verify [IPv6 and dual-stack](docs/ipv6-dual-stack.md) connectivity, route withdrawal and re-advertisement per address family.
 
-## Implementation history (v0.16.0–v0.26.0)
+## Implementation history (v0.16.0–v0.27.0)
+
+## v0.27.0: Compatibility, security and release preparation
+
+- [x] Document compatibility guarantees and deprecation notice for REST, gRPC, CRDs, configuration and Helm values in the [compatibility policy](docs/compatibility.md). Specify upgrade paths and supported version skew from v0.25.x to v1.0.0. Clarify distribution and support for [legacy components](docs/legacy-components.md), including the old Controller. Added v0.27.0 compatibility/version-skew/deprecation policy (one-minor-at-a-time upgrade path v0.25.x → v0.26.x → v0.27.x → v1.0.0, N/N-1 skew only, REST/gRPC/CRD/config/Helm guarantees) and clarified that legacy v1 Controller, REST v1, gRPC ConfigSync and legacy Agent packages are not distributed or supported in v0.27.0.
+- [x] Evaluate migration to `v1beta1` while preserving existing `v1alpha1` resources. Recommend Controller mode for new installations. Decide whether to change Helm defaults after testing upgrades and rollback on existing Kubernetes Direct deployments. Neither change is required for v1.0.0. Kept `arca.io/v1alpha1` as the sole served/storage CRD in v1.0.0 with no `v1beta1` migration now, recommended Controller mode for new installations, and kept Helm defaults (`operator.enabled: true`, `agent.source: kubernetes`) unchanged to preserve Kubernetes Direct upgrade/rollback compatibility; documented the decision and revisit trigger.
+- [x] Update supported versions in [SECURITY.md](SECURITY.md) and publish security maintenance windows, backport rules, EOL and reporting contacts. Recheck dependencies and images for vulnerabilities, RBAC, socket permissions, certificate rotation and revocation. Updated supported versions (v0.27.x active, v0.26.x 90-day maintenance window, v0.25.x and older EOL), backport rules, EOL and GitHub Security Advisories contact; rechecked govulncheck/Trivy, RBAC, socket permissions, certificate rotation/revocation and target authorization.
+- [x] Verify signatures and SBOMs for Operator, Controller and Agent images and signatures and checksums for binaries (including `arcalbctl`) and systemd packages. Publish the Helm chart via OCI and provide a versioned Octavia Python package. Added the Controller image build with SBOM/signing/image archive, signed checksum manifest covering binaries/systemd packages/image archives/chart/Octavia packages, Helm chart publication to `oci://ghcr.io/akam1o/charts` and versioned Octavia wheel/sdist (`0.27.0`).
+- [x] Verify ordering from tag creation through artifact attachment, retries after failure and RC prerelease handling. Block stable publication if required artifacts are missing. Reworked release workflows to create an idempotent draft release, upload artifacts with `--clobber`, verify all required assets/SBOMs/image signatures/OCI chart/Octavia package and sign the checksum manifest before publishing; RC tags publish as prereleases and missing assets block stable publication via `scripts/release-verify.sh`.
+- [x] Index installation, operations, API and development guides in both READMEs. Preserve existing links and provide Kubernetes and systemd quick starts covering first VIP creation, traffic checks and deletion. Indexed guides in both READMEs and added Kubernetes and systemd quick starts from artifact signature/checksum verification through first VIP creation, traffic verification and deletion.
+- [x] **Acceptance:** A first-time user can reproduce every step from signature verification to VIP deletion with only the published instructions and candidate artifacts. Verified candidate package checksums, config validation, packaged Helm chart and Octavia wheel, and followed the systemd quick start (package install, etcd, mTLS Controller/Agents, target/cluster, first VIP, doctor, status, traffic, deletion and VPP/FRR cleanup) on the lab; added `kind-quickstart.sh` for candidate chart install/first VIP/deletion in CI and validated release verification gating and release workflow ordering.
 
 ## v0.26.0: CLI, configuration validation and planned shutdowns
 

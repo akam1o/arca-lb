@@ -58,7 +58,7 @@ v0.23.0 operational commands:
   distribution. See `docs/backup-restore.md`, `docs/agent-certificates.md` and
   `docs/compatibility.md`.
 
-v0.26.0 diagnostic commands:
+v0.27.0 diagnostic and artifact verification commands:
 
 - Validate configuration before startup with
   `arcalbctl config validate --controller-config /etc/arca-lb/controller.yaml`
@@ -67,3 +67,8 @@ v0.26.0 diagnostic commands:
 - Check Controller connectivity, certificates, Agent sync and VIP revisions
   with `arcalbctl doctor` and `arcalbctl vip list --status`.
 - Collect systemd diagnostics with `scripts/collect-diagnostics.sh --mode systemd`.
+- Verify release artifacts before installing: check the signed
+  `arcalb-<version>-checksums.txt` with `cosign verify-blob` and
+  `sha256sum -c`, and verify Operator/Controller/Agent image signatures with
+  `cosign verify`. See `docs/security.md`, `docs/quickstart-systemd.md` and
+  `docs/quickstart-kubernetes.md`.

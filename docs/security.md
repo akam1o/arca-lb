@@ -103,16 +103,32 @@ security groups, and dedicated LB node networks. Adjust example CIDRs
 The Helm chart can render the Operator policy with `networkPolicy.enabled=true`
 and configurable CIDRs.
 
-## SBOMs and signed images
+## SBOMs, signed images and signed release artifacts (v0.27.0)
 
 Release builds (`.github/workflows/build.yml`) produce and attach:
 
-- CycloneDX SBOMs generated with Trivy:
+- CycloneDX SBOMs generated with Trivy for Operator, Controller and Agent:
   `arca-lb-operator-<version>.cdx.json`,
+  `arca-lb-controller-<version>.cdx.json`,
   `arca-lb-agent-<version>.cdx.json`;
 - keyless Sigstore Cosign signatures for pushed GHCR image tags (GitHub Actions
-  OIDC, transparency log enabled);
-- SHA-256 checksums for binary and image archives.
+  OIDC, transparency log enabled) for Operator, Controller and Agent;
+- SHA-256 checksums for image, binary, systemd package, Helm chart and Octavia
+  package archives;
+- a release-wide `arcalb-<version>-checksums.txt` manifest signed keyless with
+  Cosign (`arcalb-<version>-checksums.txt.sig` and `.pem`);
+- Helm chart `arca-lb-<chart-version>.tgz` published to
+  `oci://ghcr.io/akam1o/charts` and attached to the release;
+- versioned Octavia Python wheel/sdist (`octavia_arca_driver-<version>-py3-none-any.whl`
+  and `octavia_arca_driver-<version>.tar.gz`) attached to the release.
+
+Tag pushes create a **draft** GitHub release. Artifact jobs upload to the draft
+with `--clobber` (safe retries); the `release-verify` job downloads all assets,
+generates and signs the checksum manifest, verifies required assets, SBOM JSON,
+image signatures and the OCI Helm chart, and only then publishes the release.
+RC tags containing `-` are published as prereleases. Stable publication is
+blocked if any required artifact is missing; a failed job leaves the draft
+unpublished.
 
 Verify a release image signature:
 
@@ -120,17 +136,51 @@ Verify a release image signature:
 cosign verify \
   --certificate-identity-regexp 'https://github.com/akam1o/arca-lb/.github/workflows/build.yml@refs/tags/v.*' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  ghcr.io/akam1o/arca-lb-agent:v0.12.0
+  ghcr.io/akam1o/arca-lb-agent:v0.27.0
+# repeat for arca-lb-operator and arca-lb-controller
+```
+
+Verify the checksum manifest and downloaded artifacts:
+
+```bash
+cosign verify-blob \
+  --certificate arcalb-v0.27.0-checksums.txt.pem \
+  --signature arcalb-v0.27.0-checksums.txt.sig \
+  --certificate-identity-regexp 'https://github.com/akam1o/arca-lb/.github/workflows/build.yml@refs/tags/v.*' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  arcalb-v0.27.0-checksums.txt
+sha256sum -c arcalb-v0.27.0-checksums.txt
 ```
 
 Verify an SBOM against a downloaded image:
 
 ```bash
-trivy sbom arca-lb-agent-v0.12.0.cdx.json
+trivy sbom arca-lb-agent-v0.27.0.cdx.json
 ```
 
-CI also runs `govulncheck ./...` and Trivy image scans that fail on fixable
-CRITICAL/HIGH vulnerabilities.
+Install the versioned Octavia package and OCI Helm chart:
+
+```bash
+pip install octavia_arca_driver-0.27.0-py3-none-any.whl
+helm pull oci://ghcr.io/akam1o/charts/arca-lb --version 0.27.0
+```
+
+### v0.27.0 security recheck
+
+- `go run golang.org/x/vuln/cmd/govulncheck@v1.3.0 ./...` and CI Trivy scans
+  passed (no fixable CRITICAL/HIGH in Operator, Controller or Agent images).
+- RBAC tests (`config/rbac/role_test.go`) and Helm RBAC rendering confirm
+  least-privilege Operator/Agent verbs; Controller v2 has no Kubernetes API
+  RBAC surface.
+- VPP/FRR socket permissions and hostPath mounts remain restricted to
+  `/run/vpp`, `/run/frr` and `/var/lib/arca-lb`; Agent capabilities remain
+  `DAC_OVERRIDE` and `NET_RAW` only.
+- Certificate rotation/revocation and target authorization rechecked with the
+  v0.23 security acceptance tests; v0.26 planned-shutdown tests rechecked
+  certificate rotation with zero existing/new connection failures.
+- Release artifact ordering, draft publication, checksum/signature manifest,
+  Helm OCI push and Octavia package were verified in the v0.27.0 RC/stable
+  release workflows.
 
 ## Vulnerability reporting and response
 

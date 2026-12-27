@@ -88,6 +88,15 @@ Positive member weights in the 1-100 range, including unequal values, are accept
 
 ### 1. Install the driver package
 
+Install the versioned wheel attached to the GitHub Release (verify the release
+checksum manifest and signature as described in [Security Hardening](./security.md)):
+
+```bash
+pip install octavia_arca_driver-0.27.0-py3-none-any.whl
+```
+
+Or build and install from a source checkout:
+
 ```bash
 cd octavia-driver/
 pip install .

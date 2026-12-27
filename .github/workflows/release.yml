@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   release:
-    name: Create GitHub Release
+    name: Create Draft GitHub Release
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -18,9 +18,19 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Create release
-        uses: softprops/action-gh-release@v3
-        with:
-          generate_release_notes: true
-          draft: false
-          prerelease: ${{ contains(github.ref_name, '-') }}
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "release $TAG already exists; leaving it in its current state"
+            exit 0
+          fi
+          args=(--draft --title "$TAG" --generate-notes)
+          if [[ "$TAG" == *-* ]]; then
+            args+=(--prerelease)
+          fi
+          gh release create "$TAG" "${args[@]}"
+          echo "created draft release $TAG (prerelease=$([[ "$TAG" == *-* ]] && echo true || echo false))"

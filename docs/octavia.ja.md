@@ -93,7 +93,7 @@ GitHub Release に添付されたバージョン付き wheel をインストー�
 [セキュリティ強化](./security.ja.md) を参照）。
 
 ```bash
-pip install octavia_arca_driver-0.27.0-py3-none-any.whl
+pip install octavia_arca_driver-1.0.0-py3-none-any.whl
 ```
 
 ソースチェックアウトからビルドしてインストールする場合：

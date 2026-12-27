@@ -1,4 +1,4 @@
-# systemd Quick Start (v0.27.0)
+# systemd Quick Start (v1.0.0)
 
 [English](./quickstart-systemd.md) | [日本語](./quickstart-systemd.ja.md)
 
@@ -20,8 +20,10 @@ details see [Bare Metal and VM Deployments](./bare-metal-vm.md) and
 
 ## 1. Verify release artifacts
 
+Set `VERSION` to `v1.0.0`, or to `v1.0.0-rc.1` for a release candidate:
+
 ```bash
-VERSION=v0.27.0
+VERSION=v1.0.0
 mkdir -p arcalb-release && cd arcalb-release
 gh release download "$VERSION" \
   --pattern "arcalb-${VERSION}-checksums.txt*" \

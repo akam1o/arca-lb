@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# v0.27.0 candidate-artifact quickstart smoke test on kind.
+# v1.0.0 candidate-artifact quickstart smoke test on kind.
 #
 # Builds the candidate Helm chart and Octavia wheel, installs the chart from
 # the packaged .tgz with locally loaded candidate images, creates a VirtualIP,
@@ -8,7 +8,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 CLUSTER="${KIND_CLUSTER:-arcalb-quickstart}"
-VERSION="${VERSION:-v0.27.0-rc1}"
+VERSION="${VERSION:-v1.0.0}"
 TAG="${IMAGE_TAG:-$VERSION}"
 PLATFORM="${IMAGE_PLATFORM:-linux/amd64}"
 HELM_BIN="${HELM_BIN:-helm}"

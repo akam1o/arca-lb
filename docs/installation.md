@@ -103,10 +103,10 @@ is also available under `deploy/helm/arca-lb/`:
 
 ```bash
 helm install arca-lb oci://ghcr.io/akam1o/charts/arca-lb \
-  --version 0.27.0 \
+  --version 1.0.0 \
   --namespace arca-lb-system --create-namespace \
-  --set operator.image.tag=v0.27.0 \
-  --set agent.image.tag=v0.27.0
+  --set operator.image.tag=v1.0.0 \
+  --set agent.image.tag=v1.0.0
 ```
 
 For a complete first-time walkthrough including artifact signature/checksum

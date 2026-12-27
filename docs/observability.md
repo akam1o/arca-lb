@@ -44,6 +44,11 @@ exposing it. OTLP tracing remains separate under `telemetry`.
 | `arca_healthcheck_probe_duration_seconds` | `vip`, `backend`, `success` | histogram | Health check probe latency (OTel instrument). |
 | `arca_healthcheck_probe_jobs_dropped_total` | `vip` | counter | Probe jobs dropped before queueing. |
 | `arca_healthcheck_probe_results_dropped_total` | `vip` | counter | Probe results dropped before queueing. |
+| `arca_lb_controller_connected` | — | gauge | `1` when the Controller-source Agent has an active stream. |
+| `arca_lb_controller_status_fresh` | — | gauge | `1` when the last Controller contact is within `statusFreshness`. |
+| `arca_lb_controller_last_sync_timestamp_seconds` | — | gauge | Unix timestamp of the last successful Controller synchronization. |
+| `arca_lb_controller_last_contact_timestamp_seconds` | — | gauge | Unix timestamp of the last Controller contact. |
+| `arca_lb_controller_applied_revision` | — | gauge | Last revision applied from the Controller. |
 
 Per-VIP traffic and interface counters are collected by polling the VPP CLI
 socket (`metrics.vppCliSocket`, default `/run/vpp/cli.sock`) every
@@ -79,7 +84,16 @@ separately.
 | --- | --- | --- | --- |
 | `arca_controller_storage_commit_duration_seconds` | — | histogram | Duration of `Store.Commit` calls (configuration write latency). |
 | `arca_controller_storage_commit_errors_total` | — | counter | Failed `Store.Commit` calls. |
+| `arca_controller_storage_up` | — | gauge | `1` when the last shared storage operation succeeded, `0` when it failed. |
+| `arca_controller_storage_errors_total` | `operation` | counter | Failed shared storage operations (`get_revision`, `record_report`, `get_agent`, `watch`). |
 | `arca_controller_apply_results_total` | `status` | counter | Accepted Agent apply results (`applied` or `failed`/NACK). |
+| `arca_controller_delivery_latency_seconds` | `result` | histogram | Time from Controller sending a revision to an Agent apply result. |
+| `arca_controller_agent_last_sync_timestamp_seconds` | `agent_uuid`, `node_name`, `target_ref`, `cluster_ref` | gauge | Unix timestamp of the last successful Agent synchronization. |
+| `arca_controller_agent_last_heartbeat_timestamp_seconds` | `agent_uuid`, `node_name`, `target_ref`, `cluster_ref` | gauge | Unix timestamp of the last accepted Agent heartbeat/report. |
+| `arca_controller_agent_last_delivery_latency_seconds` | `agent_uuid`, `node_name`, `target_ref`, `cluster_ref` | gauge | Latest send-to-apply-result latency for the Agent. |
+| `arca_controller_agent_applied_revision` | `agent_uuid`, `node_name`, `target_ref`, `cluster_ref` | gauge | Last revision reported by the Agent. |
+| `arca_controller_agent_nacks_total` | `agent_uuid`, `node_name`, `target_ref`, `cluster_ref` | counter | Failed/NACK apply results per Agent. |
+| `arca_controller_revision` | — | gauge | Current configuration revision observed by this Controller. |
 | `process_cpu_seconds_total`, `process_resident_memory_bytes`, `process_open_fds`, `go_goroutines` | — | process/Go | Standard process and Go runtime metrics. |
 
 Use the commit histogram delta and `apply_results_total` delta together with
@@ -282,6 +296,123 @@ configuration.
      listener (proxy/NetworkPolicy).
   4. Check node health and kubelet/k3s-agent status.
 
+### ArcaLBControllerStorageDown
+
+- **Signal**: `arca_controller_storage_up == 0` for 30s.
+- **Likely causes**: etcd/MySQL/PostgreSQL outage, network path from the
+  Controller to storage, authentication/TLS failure, or storage disk full.
+- **Recovery**:
+  1. Identify the Controller `instance` and `operation` in
+     `arca_controller_storage_errors_total`; check Controller logs for storage
+     errors.
+  2. Check the backend health with native tools (`etcdctl endpoint health`,
+     `mysqladmin ping`, `pg_isready`) and free disk space.
+  3. Verify failed commits were not applied: `arca_controller_storage_commit_errors_total`
+     increased and the revision did not advance.
+  4. Restore the backend; confirm `arca_controller_storage_up` returns to `1`
+     and a new commit converges on all Agents.
+
+### ArcaLBControllerStorageErrors
+
+- **Signal**: `increase(arca_controller_storage_errors_total[5m]) > 0`.
+- **Likely causes**: storage outage, transient read/write timeout,
+  compare-and-swap conflict, or quota/disk exhaustion.
+- **Recovery**:
+  1. Check the Controller logs and backend health; inspect the `operation`
+     label (`get_revision`, `record_report`, `get_agent`, `watch`) to see which
+     storage path failed.
+  2. Confirm failed changes were rejected and not delivered to Agents.
+  3. Retry the change after storage is healthy; verify the revision advances and
+     Agents report `Applied` with fresh status.
+
+### ArcaLBControllerStorageCommitErrors
+
+- **Signal**: `increase(arca_controller_storage_commit_errors_total[5m]) > 0`.
+- **Likely causes**: storage outage, transient write timeout, compare-and-swap
+  conflict, or quota/disk exhaustion.
+- **Recovery**:
+  1. Check the Controller logs and backend health; distinguish a client
+     conflict from a backend failure.
+  2. Confirm failed changes were rejected and not delivered to Agents.
+  3. Retry the change after storage is healthy; verify the revision advances and
+     Agents report `Applied` with fresh status.
+
+### ArcaLBControllerAgentSyncStale
+
+- **Signal**: `(arca_controller_agent_applied_revision < on(instance) arca_controller_revision)
+  or (time() - arca_controller_agent_last_heartbeat_timestamp_seconds > 10)`
+  for 30s (Controller view, labels `node_name`, `cluster_ref`, `target_ref`,
+  `agent_uuid`).
+- **Likely causes**: Agent disconnected from all Controllers, WAN partition,
+  Agent process failure, credential revocation, or an Agent that cannot apply
+  the latest revision.
+- **Recovery**:
+  1. Identify the affected node from `node_name`, `cluster_ref`, `target_ref`
+     and `agent_uuid`; compare `arca_controller_agent_last_heartbeat_timestamp_seconds`
+     and `arca_controller_agent_applied_revision`.
+  2. Check the Agent `/status` endpoint and logs for reconnect errors or NACKs.
+  3. Check network reachability to each Controller endpoint and whether the
+     Agent certificate is revoked/rotated.
+  4. After recovery, confirm the last-sync timestamp advances and the applied
+     revision matches the Controller revision.
+
+### ArcaLBAgentControllerDisconnected
+
+- **Signal**: `(arca_lb_controller_connected == 0) or
+  (arca_lb_controller_status_fresh == 0)` for 30s (Agent view, `instance` is
+  the Agent node).
+- **Likely causes**: Controller outage, WAN partition, Agent process failure, or
+  stale Controller contact. Existing VPP/FRR forwarding continues.
+- **Recovery**:
+  1. Identify the affected Agent node from the `instance` label and check
+     `arca_lb_controller_last_contact_timestamp_seconds`.
+  2. Check Controller processes/endpoints and the Agent logs for reconnect
+     errors; verify that the other Agent nodes remain connected.
+  3. After recovery, confirm `arca_lb_controller_connected` and
+     `arca_lb_controller_status_fresh` return to `1` and the applied revision
+     advances.
+
+### ArcaLBAgentSyncStale
+
+- **Signal**: `time() - arca_lb_controller_last_contact_timestamp_seconds > 10`
+  for 30s (Agent view, `instance` is the Agent node).
+- **Likely causes**: Controller unreachable, Agent restart/reconnect loop,
+  credential revocation, or apply failure on this node.
+- **Recovery**:
+  1. Identify the affected Agent `instance` and compare
+     `arca_lb_controller_last_contact_timestamp_seconds` and
+     `arca_lb_controller_applied_revision`.
+  2. Check the Agent `/status` and logs, Controller availability, and network
+     path to Controller endpoints.
+  3. After recovery, confirm the last-sync timestamp advances and applied
+     revision matches the Controller revision.
+
+### ArcaLBAgentNACK
+
+- **Signal**: `increase(arca_controller_agent_nacks_total[5m]) > 0`.
+- **Likely causes**: VPP/FRR apply failure, invalid snapshot/delta, VPP API
+  timeout, or restore reconciliation required.
+- **Recovery**:
+  1. Identify the affected node from `node_name`/`agent_uuid` and inspect
+     `report get --uuid` / Controller logs for the failure message.
+  2. Check VPP/FRR state and Agent logs for the failed revision; the Agent
+     retains the previous good configuration and continues forwarding.
+  3. Fix the data plane or reconcile restore, then verify the next revision is
+     applied and the NACK counter stops increasing.
+
+### ArcaLBControllerDeliverySlow
+
+- **Signal**: p95 `arca_controller_delivery_latency_seconds` > 5s for 5m.
+- **Likely causes**: storage write latency, slow Agent apply/reconnect,
+  Controller CPU/memory pressure, or a large snapshot.
+- **Recovery**:
+  1. Check `arca_controller_agent_last_delivery_latency_seconds` and last
+     sync/heartbeat per node to identify the slow Agent.
+  2. Compare `arca_controller_storage_commit_duration_seconds` and backend
+     health to separate storage latency from Agent/data-plane latency.
+  3. Inspect the affected Agent logs for reconnect backoff, VPP/FRR errors, and
+     resource pressure.
+
 ## Diagnostic collection
 
 Use the bundled script to collect a kubectl-only diagnostic bundle:
@@ -320,6 +451,16 @@ latency, per-VIP traffic and backend flows, VPP interface drops, propagation
 history, and ConfigInSync; that backend failure transitions emit
 `ServingChanged` Events and update metrics; and that the diagnostic bundle
 contains the expected files.
+
+`test/e2e/proxmox/v025-recovery-tests.sh` additionally verifies Controller and
+Agent synchronization metrics during single/total Controller outages, storage
+outages and a WAN partition. It evaluates the v0.25 alert-rule conditions with
+`controller_alert_eval.py` to confirm that affected Controller/Agent nodes are
+identified (`ArcaLBControllerStorageDown`, `ArcaLBControllerStorageErrors`,
+`ArcaLBAgentControllerDisconnected`, `ArcaLBAgentSyncStale`,
+`ArcaLBAgentNACK`) and that conditions clear after recovery using the runbooks
+above. Results are summarized in
+[Compatibility, Version Skew and Support Matrix](./compatibility.md#support-matrix-and-validation-evidence).
 
 ## kubectl plugin assessment
 

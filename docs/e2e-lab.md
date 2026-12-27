@@ -327,6 +327,34 @@ soak test moved to `legacy-kubernetes-endurance-tests.sh`. See
 [Performance and Scalability Verification](./performance.md#v0240-controller-regression)
 for conditions and results.
 
+For v0.25.0 recovery under load, monitoring and restore/restart acceptance
+(requires the same multi-cluster lab, packages `VERSION=v0.25.0-rc1`, Docker on
+`arcalb-cp`, and no `kubectl` dependency):
+
+```bash
+VERSION=v0.25.0-rc1 make packages
+VIP_COUNT=100 STORAGE_BACKEND=all RESULTS_DIR=/tmp/arcalb-v025 \
+  ./test/e2e/proxmox/v025-recovery-tests.sh
+```
+
+The script uses the representative v0.24 configuration (100 steady VIPs + one
+toggle VIP, two active-active Controllers and two systemd Agents with real
+VPP/FRR) on each storage backend and runs single Controller A/B outages, total
+Controller outage, storage outage, a WAN partition isolating lb04 from its
+Controller, and a backup/restore sequence with Agent restart. Each scenario
+uses `recovery_traffic_probe.py` to measure existing keep-alive connections and
+new connections separately (zero failures required), and
+`controller_alert_eval.py` to evaluate the v0.25 alert rules and confirm that
+the affected Controller or Agent node is identified and that alerts clear after
+recovery. Default convergence limit is 15 s; storage outage is held 35 s and
+the WAN partition 45 s so the 30 s alert hold windows are exercised. The
+restore phase verifies stale snapshot blocking, `restore reconcile`, NACK
+alerts per Agent, deleted VIP removal, no VIP/route advertisement before
+synchronization on a restarted Agent, and that deleted VIPs stay deleted after
+recovery. The original k3s lab is restored on exit unless `KEEP_LAB=1`. See
+[Compatibility, Version Skew and Support Matrix](./compatibility.md#support-matrix-and-validation-evidence)
+for the support matrix and results.
+
 For v0.12.0 HA Operator failover (leader Lease handoff, VIP traffic continuity,
 and status reconciliation) and Helm chart validation:
 
@@ -490,6 +518,26 @@ and [Security Hardening](./security.md) for the hardened Agent verification.
     migration race, fixed by serializing SQL migrations with an advisory lock
     and covered by concurrent-start integration tests.
 
+- v0.25.0 recovery-under-load, monitoring and restore/restart tests passed on
+  all three storage backends:
+  - `v025-recovery-tests.sh` ran the 100-VIP representative configuration
+    through single Controller A/B outages, total Controller outage, a 35 s
+    storage outage, a 45 s WAN partition isolating lb04, and backup restore
+    with Agent restart. All convergence times stayed within the pre-set 15 s
+    Controller/WAN and 30 s storage limits, and every existing-connection and
+    new-connection probe had 0 failures.
+  - Alert evaluation identified the affected nodes in every scenario:
+    disconnected Agents, both Controllers during storage outage, lb04 only
+    during WAN partition, and lb03/lb04 NACKs during restore-blocked
+    reconnects; conditions cleared after recovery using the documented
+    runbooks.
+  - Restore blocked stale revision 110 while running Agents were ahead of
+    backup revision 109, reconciled to revision 111 with `forceSnapshot=true`,
+    and a restarted lb04 with cleared VPP/FRR advertised 0 VIPs/routes before
+    synchronization. Deleted VIPs stayed absent from VPP/FRR after recovery.
+    Full conditions and measurements are in
+    [Performance and Scalability Verification](./performance.md#v0250-recovery-under-load-monitoring-and-restorerestart).
+
 ### Destroy the lab
 
 ```bash
@@ -514,6 +562,9 @@ REMOVE_BRIDGE=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.s
 | `test/e2e/proxmox/endurance-tests.sh` | v0.24.0 10-minute Controller regression test (etcd/PostgreSQL/MySQL, no kubectl) |
 | `test/e2e/proxmox/controller_regression_driver.py` | Client-side v0.24.0 REST change and traffic probe driver |
 | `test/e2e/proxmox/analyze_controller_regression.py` | v0.24.0 regression summary validator (fails on missing measurements) |
+| `test/e2e/proxmox/v025-recovery-tests.sh` | v0.25.0 Controller/storage/WAN outage, monitoring and restore/restart recovery test |
+| `test/e2e/proxmox/recovery_traffic_probe.py` | v0.25.0 existing-connection and new-connection traffic probe |
+| `test/e2e/proxmox/controller_alert_eval.py` | v0.25.0 alert-condition evaluator identifying affected Controller/Agent nodes |
 | `test/e2e/proxmox/set-lb-cores.sh` | Change LB VM vCPU cores for comparison runs |
 | `test/e2e/proxmox/perf-server/` | Lightweight Go HTTP server for deterministic payload tests |
 | `test/e2e/proxmox/ha-operator-tests.sh` | HA Operator leader failover and status recovery test |

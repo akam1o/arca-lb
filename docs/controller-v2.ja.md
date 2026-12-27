@@ -118,7 +118,7 @@ protobuf 定義は `api/proto/controller/v1/controller.proto`、生成パッケ�
 | `storage.etcd.tls` / 証明書 | etcd クライアント TLS |
 | `storage.mysql.*` / `storage.postgres.*` | SQL 接続設定または `dsn`、パスワードファイル、TLS/SSL、プール、`watchPollInterval` |
 
-任意のメトリクスリスナーはプロセス/Go メトリクス、ストレージコミット時間・エラー、受理した Agent 適用結果（applied/NACK）を公開します。loopback または管理用アドレスに bind し、保護された経路からのみ scrape してください。メトリクス名は [Observability and Operations](./observability.ja.md)、測定したストレージ書き込み・配信レイテンシは [v0.24 Controller 回帰結果](./performance.ja.md#v0240-controller-回帰テスト) を参照してください。
+任意のメトリクスリスナーはプロセス/Go メトリクス、ストレージコミット時間・エラー・可用性、配信レイテンシ、Agent ごとの NACK、最終同期/ハートビート時刻、受理した Agent 適用結果（applied/NACK）を公開します。loopback または管理用アドレスに bind し、保護された経路からのみ scrape してください。メトリクス名は [Observability and Operations](./observability.ja.md)、測定したストレージ書き込み・配信レイテンシは [v0.24 Controller 回帰結果](./performance.ja.md#v0240-controller-回帰テスト) を参照してください。
 
 起動：
 

@@ -78,19 +78,11 @@ sequenceDiagram
 
 | Version | Priority | Goal |
 | --- | --- | --- |
-| v0.25.0 | P0 | Verify recovery and monitoring under load and define v1.0 support |
 | v1.0.0-rc.1 | P0 | Run 10-minute load tests, upgrades and rollbacks with release artifacts |
 | v1.0.0 | P0 | Meet the production release criteria |
 | v1.x and beyond | P2 | Extend functionality based on user demand and validation results |
 
 P0 covers top priorities and mandatory release criteria. P1 covers production readiness work. P2 covers future candidates.
-
-## v0.25.0: Recovery under load and support scope
-
-- [ ] Use the representative v0.24.0 configuration to test single and total Controller outages, storage outages and WAN partitions separately. Set downtime and convergence limits in advance and assess existing and new connections separately.
-- [ ] Combine [backup restoration](docs/backup-restore.md) with Agent restarts. Prevent stale distribution and new advertisements before synchronization. Verify deleted VIPs stay deleted after recovery.
-- [ ] Monitor delivery latency, NACKs, last Agent sync and storage outages. Test whether operators can identify affected nodes from alerts and confirm recovery using the runbook.
-- [ ] **Acceptance:** Publish results and test evidence by deployment type, storage backend and scale in the [compatibility matrix](docs/compatibility.md). Define compatibility for APIs, CRDs and configuration. Exclude unverified combinations from official support.
 
 ## v1.0.0-rc.1: Release artifact validation
 
@@ -105,7 +97,14 @@ These items carry over from v0.23.0. Defer official support until dedicated lab 
 - [ ] Run [Octavia](docs/octavia-compatibility.md) Tempest tests on OpenStack covering creation, updates, deletion and status resynchronization.
 - [ ] Verify [IPv6 and dual-stack](docs/ipv6-dual-stack.md) connectivity, route withdrawal and re-advertisement per address family.
 
-## Implementation history (v0.16.0–v0.24.0)
+## Implementation history (v0.16.0–v0.25.0)
+
+## v0.25.0: Recovery under load and support scope
+
+- [x] Use the representative v0.24.0 configuration to test single and total Controller outages, storage outages and WAN partitions separately. Set downtime and convergence limits in advance and assess existing and new connections separately. `v025-recovery-tests.sh` ran 100-VIP etcd/PostgreSQL/MySQL configurations with 15 s Controller/WAN and 30 s storage recovery limits, held storage outage 35 s and WAN partition 45 s, and used `recovery_traffic_probe.py` to measure existing keep-alive and new connections separately with 0 failures in every scenario.
+- [x] Combine [backup restoration](docs/backup-restore.md) with Agent restarts. Prevent stale distribution and new advertisements before synchronization. Verify deleted VIPs stay deleted after recovery. All three backends blocked stale revision 110 against restored revision 109, reconciled to revision 111 with `forceSnapshot=true`, kept deleted VIPs absent, and a restarted lb04 with cleared VPP/FRR advertised 0 VIPs/routes before synchronizing to revision 113 in 2-5 s.
+- [x] Monitor delivery latency, NACKs, last Agent sync and storage outages. Test whether operators can identify affected nodes from alerts and confirm recovery using the runbook. Added Controller/Agent delivery, NACK, last-sync/heartbeat/revision and storage-availability metrics, alert rules and runbooks; `controller_alert_eval.py` identified affected nodes in every scenario (disconnected Agents, both Controllers during storage outage, lb04 during WAN partition, lb03/lb04 restore NACKs) and conditions cleared after recovery.
+- [x] **Acceptance:** Publish results and test evidence by deployment type, storage backend and scale in the [compatibility matrix](docs/compatibility.md). Define compatibility for APIs, CRDs and configuration. Exclude unverified combinations from official support. Updated the support matrix with per-deployment/storage/scale evidence and explicitly excluded OpenStack Tempest, IPv6/dual-stack, 500/1000 VIPs, Kubernetes Agent-only with SQL storage, other storage versions, REST/Octavia at 100-VIP scale and N-2 skew.
 
 ## v0.24.0: 10-minute Controller regression tests
 

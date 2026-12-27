@@ -131,6 +131,21 @@ func runControllerMode(parent context.Context, cfg *agentconfig.V2Config, logger
 
 	healthState := newAgentHTTPHealthState()
 	healthState.SetStatusProvider(func() stateless.SyncStatus { return client.Status(time.Now()) })
+	if agentMetrics != nil {
+		go func() {
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+			for {
+				status := client.Status(time.Now())
+				agentMetrics.UpdateControllerSync(status.Connected, status.Fresh, status.LastSync, status.LastContact, status.AppliedRevision)
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
+		}()
+	}
 	metricsServer := newAgentHTTPServer(cfg.Metrics, logger, healthState)
 	metricsErrCh := startAgentHTTPServer(metricsServer, cfg.Metrics, logger)
 	defer func() {

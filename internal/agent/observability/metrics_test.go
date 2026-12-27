@@ -226,3 +226,36 @@ func TestParseLBVIPOutputAcrossPagerPrompts(t *testing.T) {
 		t.Fatalf("flows = %+v", stats[0].Flows)
 	}
 }
+
+func TestControllerSyncMetrics(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	m, err := NewMetrics(reg, nil, nil)
+	if err != nil {
+		t.Fatalf("NewMetrics: %v", err)
+	}
+	syncAt := time.Unix(1700000000, 0).UTC()
+	contactAt := syncAt.Add(2 * time.Second)
+	m.UpdateControllerSync(true, true, syncAt, contactAt, 12)
+	if got := metricValue(t, reg, "arca_lb_controller_connected", nil); got != 1 {
+		t.Fatalf("connected = %v, want 1", got)
+	}
+	if got := metricValue(t, reg, "arca_lb_controller_status_fresh", nil); got != 1 {
+		t.Fatalf("status_fresh = %v, want 1", got)
+	}
+	if got := metricValue(t, reg, "arca_lb_controller_last_sync_timestamp_seconds", nil); got != float64(syncAt.UnixNano())/1e9 {
+		t.Fatalf("last_sync = %v", got)
+	}
+	if got := metricValue(t, reg, "arca_lb_controller_last_contact_timestamp_seconds", nil); got != float64(contactAt.UnixNano())/1e9 {
+		t.Fatalf("last_contact = %v", got)
+	}
+	if got := metricValue(t, reg, "arca_lb_controller_applied_revision", nil); got != 12 {
+		t.Fatalf("applied_revision = %v, want 12", got)
+	}
+	m.UpdateControllerSync(false, false, time.Time{}, time.Time{}, 12)
+	if got := metricValue(t, reg, "arca_lb_controller_connected", nil); got != 0 {
+		t.Fatalf("connected after disconnect = %v, want 0", got)
+	}
+	if got := metricValue(t, reg, "arca_lb_controller_status_fresh", nil); got != 0 {
+		t.Fatalf("status_fresh after disconnect = %v, want 0", got)
+	}
+}

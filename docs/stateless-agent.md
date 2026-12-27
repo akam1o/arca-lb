@@ -88,4 +88,4 @@ targets get separate UUIDs, snapshots and status reports.
   Controller source is stateless.
 - Delta synchronization and active-active Controller behavior are covered in
   [Controller Availability and Delta Synchronization](./controller-availability.md).
-- Bare-metal/VM packaging and systemd deployment are planned for v0.20.
+- Bare-metal/VM packaging and systemd deployment are covered in [Bare Metal and VM Deployments](./bare-metal-vm.md).

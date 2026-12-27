@@ -76,8 +76,8 @@ create_vm 133 arcalb-backend01 44 1 1024  8 yes
 create_vm 134 arcalb-backend02 45 1 1024  8 yes
 create_vm 135 arcalb-client    46 1  768  8 yes
 if [ "$ENABLE_MULTI_CLUSTER" = "1" ]; then
-  create_vm 136 arcalb-lb03      47 2 2048 20 yes
-  create_vm 137 arcalb-lb04      48 2 2048 20 yes
+  create_vm 136 arcalb-lb03      47 2 4096 20 yes
+  create_vm 137 arcalb-lb04      48 2 4096 20 yes
 fi
 
 echo "==> waiting for SSH on the lab VMs"

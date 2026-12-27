@@ -1,0 +1,63 @@
+# arca-lb Agent configuration for bare metal / VM (stateless Controller source)
+#
+# No Kubernetes API credentials or local database are used. The Controller
+# endpoint must be reachable over the management network; certificates must be
+# readable by the arcalb system user (for example root:arcalb 0640).
+agent:
+  id: lb01
+  source: controller
+  reconcileInterval: 30s
+
+controller:
+  endpoint: controller.example.test:9443
+  certFile: /etc/arca-lb/agent/client.crt
+  keyFile: /etc/arca-lb/agent/client.key
+  caFile: /etc/arca-lb/agent/ca.crt
+  targetRef: baremetal-site
+  clusterRef: default
+  nodeName: lb01
+  version: "0.20.0"
+  capabilities: [controller-source, full-snapshot, ack-nack, stateless]
+  heartbeatInterval: 10s
+  reconnectMin: 1s
+  reconnectMax: 30s
+
+dataplane:
+  type: vpp
+  vpp:
+    socket_path: /run/vpp/api.sock
+    connect_timeout: 10s
+    api_timeout: 5s
+    reconnect_interval: 5s
+    encap_type: L3DSR
+    dscp: 10
+    service_type: CLUSTERIP
+    new_flows_table_length: 65536
+    fail_on_all_backends_down: false
+    state_verification_interval: 30s
+    retained_vip_tuning_drift_policy: rolling_recreate
+    retained_vip_tuning_drift_drain: 30s
+    rolling_recreate_drain: 30s
+
+routing:
+  enabled: true
+  type: frr
+  vtyshPath: /usr/bin/vtysh
+  routeTag: 10000
+  cmdTimeout: 10s
+
+healthCheck:
+  workerCount: 4
+  maxConcurrentChecks: 64
+  defaultTimeout: 3s
+
+metrics:
+  enabled: true
+  address: "127.0.0.1:9090"
+  path: /metrics
+  vppStatsInterval: 10s
+  vppCliSocket: /run/vpp/cli.sock
+
+log:
+  level: info
+  format: json

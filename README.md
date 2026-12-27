@@ -34,7 +34,8 @@ explicit and auditable.
 - **Pluggable interfaces**: DataPlane and Router interfaces for testability and extension
 - **Flexible health checks**: Supports HTTP/HTTPS, TCP, Ping, and TLS hello probes with per-VIP configuration
 - **Automatic route announcements**: BGP advertisements through FRR integration
-- **Scalable**: One Agent per LB node, deployed as a DaemonSet
+- **Scalable**: One Agent per LB node, deployed as a DaemonSet or under systemd
+- **Bare metal and VM support**: systemd packages and a stateless Agent for Linux hosts without Kubernetes
 - **Observable**: OpenTelemetry traces/metrics, Prometheus endpoint, structured logging
 - **OpenStack Octavia**: Provider driver for integration with OpenStack LBaaS API
 
@@ -214,6 +215,7 @@ For detailed documentation, see the `docs/` directory:
 - [Controller, Storage Interface and etcd](docs/controller-v2.md) - v0.16 Controller, dedicated etcd, mTLS Agent stream, CRD import
 - [Stateless Controller-Stream Agent](docs/stateless-agent.md) - v0.18 stateless Agent source, rollback, migration and outage behavior
 - [Controller Availability and Delta Synchronization](docs/controller-availability.md) - v0.19 active-active Controllers, session epochs, delta sync and failure behavior
+- [Bare Metal and VM Deployments](docs/bare-metal-vm.md) - v0.20 systemd packages, external storage, node authorization, and management without Kubernetes
 - [Observability and Operations](docs/observability.md) - metrics, alerts, dashboards, runbooks, and diagnostics
 - [Performance and Scalability Verification](docs/performance.md) - load test procedures, measurements, bottlenecks, and verified ranges
 - [Security Hardening](docs/security.md) - RBAC, container hardening, NetworkPolicy, SBOMs, and signed images

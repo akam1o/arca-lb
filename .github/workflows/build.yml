@@ -157,6 +157,14 @@ jobs:
       - name: Build binaries
         run: make build
 
+      - name: Validate bare-metal/VM packages
+        run: |
+          set -euo pipefail
+          make packages VERSION=dev
+          for archive in dist/packages/*.tar.gz; do
+            tar -tzf "$archive" >/dev/null
+          done
+
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
         with:
@@ -443,6 +451,18 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: Download dependencies
+        run: make deps
+
       - name: Download build artifacts
         uses: actions/download-artifact@v8
         with:
@@ -458,12 +478,23 @@ jobs:
           tar -C dist/bin -czf "dist/${ARCHIVE}" .
           (cd dist && sha256sum "${ARCHIVE}" > "${ARCHIVE}.sha256")
 
-      - name: Attach binaries to release
+      - name: Build bare-metal/VM packages
+        run: |
+          set -euo pipefail
+          VERSION="${{ github.event.release.tag_name || github.ref_name }}"
+          make packages VERSION="${VERSION}" PACKAGES_DIR=dist/packages
+          for archive in dist/packages/*.tar.gz; do
+            tar -tzf "$archive" >/dev/null
+          done
+
+      - name: Attach binaries and packages to release
         uses: softprops/action-gh-release@v3
         with:
           files: |
             dist/*.tar.gz
             dist/*.sha256
+            dist/packages/*.tar.gz
+            dist/packages/*.sha256
 
 
   proto:

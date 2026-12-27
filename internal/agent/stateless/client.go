@@ -223,6 +223,7 @@ func (c *Client) runSession(ctx context.Context, onSynced func()) error {
 		<-heartbeatDone
 	}()
 
+	var retryAfterAck error
 	for {
 		msg, err := stream.Recv()
 		if err != nil {
@@ -237,12 +238,18 @@ func (c *Client) runSession(ctx context.Context, onSynced func()) error {
 			vips, convErr := SnapshotToVirtualIPs(snapshot)
 			if convErr != nil {
 				c.logger.Error("invalid snapshot received", "revision", snapshot.GetRevision(), "error", convErr)
-				_ = send(applyResultMessage(snapshot.GetRevision(), pb.ApplyStatus_APPLY_STATUS_FAILED, convErr.Error()))
+				if err := send(applyResultMessage(snapshot.GetRevision(), pb.ApplyStatus_APPLY_STATUS_FAILED, convErr.Error())); err != nil {
+					return err
+				}
+				retryAfterAck = fmt.Errorf("snapshot revision %d is invalid: %w", snapshot.GetRevision(), convErr)
 				continue
 			}
 			if applyErr := c.applier.ApplySnapshot(streamCtx, vips); applyErr != nil {
 				c.logger.Error("failed to apply snapshot; previous configuration restored", "revision", snapshot.GetRevision(), "error", applyErr)
-				_ = send(applyResultMessage(snapshot.GetRevision(), pb.ApplyStatus_APPLY_STATUS_FAILED, applyErr.Error()))
+				if err := send(applyResultMessage(snapshot.GetRevision(), pb.ApplyStatus_APPLY_STATUS_FAILED, applyErr.Error())); err != nil {
+					return err
+				}
+				retryAfterAck = fmt.Errorf("apply snapshot revision %d: %w", snapshot.GetRevision(), applyErr)
 				continue
 			}
 			c.lastApplied.Store(snapshot.GetRevision())
@@ -265,12 +272,18 @@ func (c *Client) runSession(ctx context.Context, onSynced func()) error {
 			upserts, deletes, convErr := DeltaToChanges(delta)
 			if convErr != nil {
 				c.logger.Error("invalid delta received", "revision", delta.GetRevision(), "error", convErr)
-				_ = send(applyResultMessage(delta.GetRevision(), pb.ApplyStatus_APPLY_STATUS_FAILED, convErr.Error()))
+				if err := send(applyResultMessage(delta.GetRevision(), pb.ApplyStatus_APPLY_STATUS_FAILED, convErr.Error())); err != nil {
+					return err
+				}
+				retryAfterAck = fmt.Errorf("delta revision %d is invalid: %w", delta.GetRevision(), convErr)
 				continue
 			}
 			if applyErr := c.applier.ApplyDelta(streamCtx, upserts, deletes); applyErr != nil {
 				c.logger.Error("failed to apply delta; previous configuration restored", "revision", delta.GetRevision(), "error", applyErr)
-				_ = send(applyResultMessage(delta.GetRevision(), pb.ApplyStatus_APPLY_STATUS_FAILED, applyErr.Error()))
+				if err := send(applyResultMessage(delta.GetRevision(), pb.ApplyStatus_APPLY_STATUS_FAILED, applyErr.Error())); err != nil {
+					return err
+				}
+				retryAfterAck = fmt.Errorf("apply delta revision %d: %w", delta.GetRevision(), applyErr)
 				continue
 			}
 			c.lastApplied.Store(delta.GetRevision())
@@ -285,6 +298,12 @@ func (c *Client) runSession(ctx context.Context, onSynced func()) error {
 		case *pb.ControllerMessage_ApplyAck:
 			if !payload.ApplyAck.GetAccepted() {
 				c.logger.Warn("controller rejected apply result", "revision", payload.ApplyAck.GetRevision(), "message", payload.ApplyAck.GetMessage())
+			}
+			if retryAfterAck != nil {
+				// The NACK has been recorded by the Controller. Reconnect and
+				// retry after backoff so a transient VPP/FRR startup failure
+				// recovers without waiting for another configuration revision.
+				return retryAfterAck
 			}
 		case *pb.ControllerMessage_HeartbeatAck:
 			if payload.HeartbeatAck.GetResyncRequired() {

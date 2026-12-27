@@ -7,6 +7,7 @@ AGENT_BIN := $(BIN_DIR)/arcalb-agent
 CONTROLLER_BIN := $(BIN_DIR)/arcalb-controller
 OPERATOR_BIN := $(BIN_DIR)/arcalb-operator
 CONTROLLER_V2_BIN := $(BIN_DIR)/arcalb-controller-v2
+CTL_BIN := $(BIN_DIR)/arcalbctl
 
 GOCACHE_DIR := $(CURDIR)/.gocache
 GOMODCACHE_DIR := $(CURDIR)/.gomodcache
@@ -24,6 +25,8 @@ DOCKER_OPERATOR_FILE ?= deploy/docker/Dockerfile.operator
 DOCKER_AGENT_FILE ?= deploy/docker/Dockerfile.agent
 DOCKER_AGENT_IMAGE ?= arcalb-agent:latest
 DOCKER_OPERATOR_IMAGE ?= arcalb-operator:latest
+VERSION ?= dev
+PACKAGES_DIR ?= $(CURDIR)/dist/packages
 
 CONTROLLER_GEN ?= $(TOOLS_BIN_DIR)/controller-gen
 CRD_OPTIONS ?= crd:generateEmbeddedObjectMeta=true
@@ -47,6 +50,7 @@ build: goenv ## Build operator, agent, and controller binaries
 	$(GO_ENV) go build -o $(AGENT_BIN) ./cmd/arcalb-agent
 	$(GO_ENV) go build -o $(CONTROLLER_BIN) ./cmd/arcalb-controller
 	$(GO_ENV) go build -o $(CONTROLLER_V2_BIN) ./cmd/arcalb-controller-v2
+	$(GO_ENV) go build -o $(CTL_BIN) ./cmd/arcalbctl
 
 .PHONY: test
 test: goenv ## Run unit tests with race detector and coverage
@@ -77,6 +81,10 @@ proto: ## Generate gRPC code from protobuf
 	@perl -pi -e 's|^// - protoc[[:space:]]+v.*$$|// - protoc             (version omitted)|' $(PROTO_OUT)/*.pb.go pkg/controllerapi/v1/*.pb.go
 	@perl -pi -e 's|^//[[:space:]]+protoc-gen-go[[:space:]]+v.*$$|//\tprotoc-gen-go (version omitted)|' $(PROTO_OUT)/*.pb.go pkg/controllerapi/v1/*.pb.go
 	@perl -pi -e 's|^//[[:space:]]+protoc[[:space:]]+v.*$$|//\tprotoc        (version omitted)|' $(PROTO_OUT)/*.pb.go pkg/controllerapi/v1/*.pb.go
+
+.PHONY: packages
+packages: goenv ## Build bare-metal/VM Controller and Agent packages (linux/amd64)
+	VERSION=$(VERSION) PACKAGES_DIR=$(PACKAGES_DIR) GOCACHE=$(GOCACHE_DIR) GOMODCACHE=$(GOMODCACHE_DIR) GOTMPDIR=$(GOTMP_DIR) ./scripts/build-packages.sh
 
 .PHONY: docker
 docker: ## Build operator and agent Docker images

@@ -1,0 +1,27 @@
+[Unit]
+Description=arca-lb Controller (v2)
+Documentation=https://github.com/akam1o/arca-lb
+After=network-online.target etcd.service mysql.service postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=arcalb
+Group=arcalb
+EnvironmentFile=-/etc/arca-lb/controller.env
+ExecStart=/usr/local/bin/arcalb-controller-v2 --config=/etc/arca-lb/controller.yaml
+Restart=on-failure
+RestartSec=2s
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=true
+MemoryDenyWriteExecute=true
+
+[Install]
+WantedBy=multi-user.target

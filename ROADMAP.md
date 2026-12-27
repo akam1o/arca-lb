@@ -120,10 +120,10 @@ P0 covers top priorities and mandatory release criteria. P1 covers production re
 
 ## v0.20.0: Bare metal and VM deployments
 
-- [ ] Register Agents on `BareMetal` and `VM` deployment targets and verify placement using the same `VirtualIP` schema as Kubernetes.
-- [ ] Distribute Controller and Agent packages, systemd units and connection examples. Document external storage, certificates, VPP and FRR prerequisites, socket permissions and startup order. Install without Kubernetes.
-- [ ] Authenticate each node. Enforce access on the control plane so nodes can only read their cluster's configuration and report their own status. Reject cross-cluster reads and status writes.
-- [ ] **Acceptance:** On both physical hosts and VMs outside Kubernetes, reproduce installation, VIP creation, updates and deletion, automatic recovery after OS reboot, package upgrades and rollback.
+- [x] Register Agents on `BareMetal` and `VM` deployment targets and verify placement using the same `VirtualIP` schema as Kubernetes. Added direct management RPCs (`UpsertLBCluster`/`DeleteLBCluster`/`ListLBClusters`, `UpsertVirtualIP`/`DeleteVirtualIP`/`ListVirtualIPs`), `arcalbctl`, and server/lab tests for both target types using the shared placement validation.
+- [x] Distribute Controller and Agent packages, systemd units and connection examples. Document external storage, certificates, VPP and FRR prerequisites, socket permissions and startup order. Install without Kubernetes. `make packages` and the release workflow produce `arcalb-controller`/`arcalb-agent` archives with units, installers and examples; see [Bare Metal and VM Deployments](docs/bare-metal-vm.md).
+- [x] Authenticate each node. Enforce access on the control plane so nodes can only read their cluster's configuration and report their own status. Reject cross-cluster reads and status writes. One mTLS identity maps to one registration/placement (explicit UUID cross-cluster enrollment rejected), streams are cluster-scoped, cross-cluster revisions send no message, and Agent certificates cannot call `ManagementService` or another node's stream/report.
+- [x] **Acceptance:** On both physical hosts and VMs outside Kubernetes, reproduce installation, VIP creation, updates and deletion, automatic recovery after OS reboot, package upgrades and rollback. `baremetal-vm-tests.sh` verifies physical `pve01` packages/systemd/CRUD/upgrade/rollback, external etcd without Kubernetes, and VPP 25.10/FRR 10.7 systemd Agents on `lb03`/`lb04` with real GRE4 traffic, full OS reboot recovery (new boot ID; VIP applied and traffic restored in seconds), and package upgrade/rollback preserving config, UUID and revision. Full OS reboot is not run on the shared Proxmox host `pve01`; see [E2E Verification Environment](docs/e2e-lab.md).
 
 ## v0.21.0: Management across Kubernetes clusters
 

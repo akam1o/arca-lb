@@ -120,10 +120,10 @@ P0 は最優先の作業とリリースの必須条件、P1 は本番運用に�
 
 ## v0.20.0：ベアメタル・VM への展開
 
-- [ ] `DeploymentTarget` の `BareMetal` と `VM` に Agent を登録し、Kubernetes と共通の `VirtualIP` 定義で配置を検証する。
-- [ ] Controller と Agent のパッケージ、systemd unit、接続設定例を配布する。外部 DB、証明書、VPP・FRR の前提条件、ソケット権限、起動順を明記し、Kubernetes なしで導入する。
-- [ ] ノードごとに認証し、所属先の設定取得と自ノードの状態報告だけを許可する。別クラスタの設定取得や状態書き換えを管理側で拒否する。
-- [ ] **完了条件：** Kubernetes ワーカーに参加していない物理ホストと VM の両方で、導入、VIP の作成・更新・削除、OS 再起動後の自動復旧、パッケージ更新・切り戻しを再現する。
+- [x] `DeploymentTarget` の `BareMetal` と `VM` に Agent を登録し、Kubernetes と共通の `VirtualIP` 定義で配置を検証する。管理 RPC（`UpsertLBCluster`/`DeleteLBCluster`/`ListLBClusters`、`UpsertVirtualIP`/`DeleteVirtualIP`/`ListVirtualIPs`）と `arcalbctl` を追加し、両 target 種別で共通配置検証を使うサーバ/ラボテストを追加。
+- [x] Controller と Agent のパッケージ、systemd unit、接続設定例を配布する。外部 DB、証明書、VPP・FRR の前提条件、ソケット権限、起動順を明記し、Kubernetes なしで導入する。`make packages` とリリースワークフローが unit・インストーラ・設定例を含む `arcalb-controller`/`arcalb-agent` アーカイブを生成。[ベアメタル・VM への展開](docs/bare-metal-vm.ja.md) を参照。
+- [x] ノードごとに認証し、所属先の設定取得と自ノードの状態報告だけを許可する。別クラスタの設定取得や状態書き換えを管理側で拒否する。1 つの mTLS 識別子を 1 登録/配置に限定（明示 UUID の他クラスタ登録を拒否）、ストリームをクラスタ単位に限定、他クラスタのみの revision はメッセージを送信せず、Agent 証明書は `ManagementService` や他ノードのストリーム/レポートを利用不可。
+- [x] **完了条件：** Kubernetes ワーカーに参加していない物理ホストと VM の両方で、導入、VIP の作成・更新・削除、OS 再起動後の自動復旧、パッケージ更新・切り戻しを再現する。`baremetal-vm-tests.sh` で物理 `pve01` のパッケージ/systemd/CRUD/更新・切り戻し、Kubernetes 外の外部 etcd、`lb03`/`lb04` の VPP 25.10/FRR 10.7 systemd Agent による実 GRE4 通信、OS 再起動復旧（新 boot ID、数秒で VIP 適用・通信復旧）、設定・UUID・revision を保持するパッケージ更新・切り戻しを確認。共有 Proxmox ホスト `pve01` の OS 再起動は実施せず、[E2E 検証環境](docs/e2e-lab.ja.md) を参照。
 
 ## v0.21.0：複数 Kubernetes クラスタの横断管理
 

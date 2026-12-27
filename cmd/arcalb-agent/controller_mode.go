@@ -24,6 +24,9 @@ import (
 func runControllerMode(parent context.Context, cfg *agentconfig.V2Config, logger *slog.Logger) int {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
+	if version != "" && version != "dev" {
+		cfg.Controller.Version = version
+	}
 
 	dp, err := dataplane.New(cfg.DataPlane.Type, dataplane.Config{VPP: cfg.DataPlane.VPPConfig})
 	if err != nil {

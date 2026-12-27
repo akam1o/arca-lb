@@ -191,6 +191,11 @@ type testController struct {
 
 func startTestController(t *testing.T, pki *testPKI, st store.Store) *testController {
 	t.Helper()
+	return startTestControllerOn(t, pki, st, "127.0.0.1:0")
+}
+
+func startTestControllerOn(t *testing.T, pki *testPKI, st store.Store, addr string) *testController {
+	t.Helper()
 	cfg := &config.Config{
 		GRPC: config.GRPCConfig{
 			ListenAddress:        "127.0.0.1:0",
@@ -205,9 +210,9 @@ func startTestController(t *testing.T, pki *testPKI, st store.Store) *testContro
 	if err != nil {
 		t.Fatalf("New server: %v", err)
 	}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	listener, err := net.Listen("tcp", addr)
 	if err != nil {
-		t.Fatalf("listen: %v", err)
+		t.Fatalf("listen %s: %v", addr, err)
 	}
 	go func() {
 		_ = srv.Serve(listener)
@@ -405,9 +410,9 @@ func TestControllerAcceptanceEnrollmentSnapshotAckNackHeartbeatAndIsolation(t *t
 	if err != nil || resp.Revision != 2 {
 		t.Fatalf("update import = %+v err=%v", resp, err)
 	}
-	snapshot = recvMessage(t, stream).GetSnapshot()
-	if snapshot == nil || snapshot.Revision != 2 || snapshot.Vips[0].Backends[0].Address != "10.0.0.2" {
-		t.Fatalf("updated snapshot = %+v", snapshot)
+	delta := recvMessage(t, stream).GetDelta()
+	if delta == nil || delta.BaseRevision != 1 || delta.Revision != 2 || len(delta.UpsertVips) != 1 || delta.UpsertVips[0].Backends[0].Address != "10.0.0.2" {
+		t.Fatalf("revision 2 delta = %+v", delta)
 	}
 	if err := stream.Send(&pb.AgentMessage{Payload: &pb.AgentMessage_ApplyResult{ApplyResult: &pb.ApplyResult{
 		Revision: 2, Status: pb.ApplyStatus_APPLY_STATUS_FAILED, Error: "vpp apply failed",
@@ -440,9 +445,9 @@ func TestControllerAcceptanceEnrollmentSnapshotAckNackHeartbeatAndIsolation(t *t
 	if err != nil || resp.Revision != 3 {
 		t.Fatalf("second update import = %+v err=%v", resp, err)
 	}
-	snapshot = recvMessage(t, stream).GetSnapshot()
-	if snapshot == nil || snapshot.Revision != 3 || len(snapshot.Vips) != 2 {
-		t.Fatalf("revision 3 snapshot = %+v", snapshot)
+	delta = recvMessage(t, stream).GetDelta()
+	if delta == nil || delta.BaseRevision != 2 || delta.Revision != 3 || len(delta.UpsertVips) != 1 || delta.UpsertVips[0].Name != "web2" {
+		t.Fatalf("revision 3 delta = %+v", delta)
 	}
 	if err := stream.Send(&pb.AgentMessage{Payload: &pb.AgentMessage_Heartbeat{Heartbeat: &pb.AgentHeartbeat{AppliedRevision: 2}}}); err != nil {
 		t.Fatalf("send heartbeat: %v", err)
@@ -486,6 +491,13 @@ func (s *failingVIPStore) ListVIPs(ctx context.Context) ([]store.VirtualIP, erro
 	return s.Store.ListVIPs(ctx)
 }
 
+func (s *failingVIPStore) ListChanges(ctx context.Context, afterRevision int64, limit int) ([]store.ChangeRecord, error) {
+	if s.failVIPs.Load() {
+		return nil, errors.New("simulated etcd history read failure")
+	}
+	return s.Store.ListChanges(ctx, afterRevision, limit)
+}
+
 func TestFailedSnapshotReadNeverBecomesEmptySnapshot(t *testing.T) {
 	pki := newTestPKI(t)
 	base := memory.New()
@@ -526,12 +538,13 @@ func TestFailedSnapshotReadNeverBecomesEmptySnapshot(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpsertVIP recover: %v", err)
 	}
-	snapshot = recvMessage(t, stream).GetSnapshot()
-	if snapshot == nil || snapshot.Revision != 3 || len(snapshot.Vips) != 1 {
-		t.Fatalf("recovered snapshot = %+v, want revision 3 with one VIP", snapshot)
+	delta := recvMessage(t, stream).GetDelta()
+	if delta == nil || delta.BaseRevision != 1 || delta.Revision != 3 || len(delta.UpsertVips) != 1 || delta.UpsertVips[0].Backends[0].Address != "10.0.0.4" {
+		t.Fatalf("recovered delta = %+v, want revision 3 with one updated VIP", delta)
 	}
 
-	// Intentional deletion of all VIPs does produce an empty snapshot.
+	// Intentional deletion of all VIPs is delivered as a delta delete; a fresh
+	// startup snapshot after the deletion is an intentional empty snapshot.
 	if _, err := mgmt.ImportSnapshot(context.Background(), &pb.ImportSnapshotRequest{
 		Source: "kubernetes", Target: testTarget(),
 		Clusters: []*pb.LBClusterConfig{testCluster("public", "k8s-a", "lb1", "lb2"), testCluster("internal", "k8s-a", "lb3", "lb4")},
@@ -539,9 +552,14 @@ func TestFailedSnapshotReadNeverBecomesEmptySnapshot(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("prune import: %v", err)
 	}
-	snapshot = recvMessage(t, stream).GetSnapshot()
-	if snapshot == nil || snapshot.Revision != 4 || len(snapshot.Vips) != 0 {
-		t.Fatalf("intentional empty snapshot = %+v, want revision 4 with zero VIPs", snapshot)
+	delta = recvMessage(t, stream).GetDelta()
+	if delta == nil || delta.BaseRevision != 3 || delta.Revision != 4 || len(delta.DeleteVips) != 1 || delta.DeleteVips[0].Name != "web" {
+		t.Fatalf("intentional delete delta = %+v, want delete of web", delta)
+	}
+	freshStream := openStream(t, agentConn, agent.AgentUuid, 0)
+	freshSnapshot := recvMessage(t, freshStream).GetSnapshot()
+	if freshSnapshot == nil || freshSnapshot.Revision != 4 || len(freshSnapshot.Vips) != 0 {
+		t.Fatalf("intentional empty snapshot = %+v, want revision 4 with zero VIPs", freshSnapshot)
 	}
 }
 
@@ -562,7 +580,7 @@ func TestControllerRestartRebuildsSamePlacement(t *testing.T) {
 
 	restarted := startTestController(t, pki, st)
 	restartedConn := restarted.dial(t, "spiffe://arca/agent/lb1")
-	restartedStream := openStream(t, restartedConn, agent.AgentUuid, first.Revision)
+	restartedStream := openStream(t, restartedConn, agent.AgentUuid, 0)
 	second := recvMessage(t, restartedStream).GetSnapshot()
 	if second == nil || second.Revision != first.Revision || len(second.Vips) != len(first.Vips) || second.Vips[0].Address != first.Vips[0].Address || second.Cluster.GetName() != first.Cluster.GetName() {
 		t.Fatalf("restarted snapshot = %+v, want same placement as %+v", second, first)
@@ -682,5 +700,208 @@ func TestSameNodeNameOnDifferentTargetsCannotReadOrOverwriteEachOther(t *testing
 	reportB, err := mgmt.GetAgentReport(context.Background(), &pb.GetAgentReportRequest{AgentUuid: agentB.AgentUuid})
 	if err != nil || !reportB.GetFound() || reportB.GetReport().GetStatus() != pb.ApplyStatus_APPLY_STATUS_APPLIED {
 		t.Fatalf("report B = %+v err=%v", reportB, err)
+	}
+}
+
+func TestDeltaReconnectFallsBackOnHistoryLossAndPolicyChange(t *testing.T) {
+	pki := newTestPKI(t)
+	st := memory.New()
+	tc := startTestController(t, pki, st)
+	mgmt := pb.NewManagementServiceClient(tc.dial(t, "operator"))
+	clusters := []*pb.LBClusterConfig{testCluster("public", "k8s-a", "lb1", "lb2"), testCluster("internal", "k8s-a", "lb3", "lb4")}
+	web := testVIP("default", "web", "public", "10.80.0.100")
+	if _, err := mgmt.ImportSnapshot(context.Background(), &pb.ImportSnapshotRequest{Source: "kubernetes", Target: testTarget(), Clusters: clusters, Vips: []*pb.VirtualIPConfig{web}, Prune: true}); err != nil {
+		t.Fatalf("import rev1: %v", err)
+	}
+	agentConn := tc.dial(t, "spiffe://arca/agent/lb1")
+	agent := enrollAgent(t, agentConn, "k8s-a", "public", "lb1")
+	stream := openStream(t, agentConn, agent.AgentUuid, 0)
+	if snapshot := recvMessage(t, stream).GetSnapshot(); snapshot == nil || snapshot.Revision != 1 {
+		t.Fatalf("initial snapshot = %+v", snapshot)
+	}
+	// rev2 adds web2; rev3 updates web.
+	web2 := testVIP("default", "web2", "public", "10.80.0.101")
+	if resp, err := mgmt.ImportSnapshot(context.Background(), &pb.ImportSnapshotRequest{Source: "kubernetes", Target: testTarget(), Clusters: clusters, Vips: []*pb.VirtualIPConfig{web, web2}, Prune: true}); err != nil || resp.Revision != 2 {
+		t.Fatalf("import rev2 = %+v err=%v", resp, err)
+	}
+	if delta := recvMessage(t, stream).GetDelta(); delta == nil || delta.BaseRevision != 1 || delta.Revision != 2 || len(delta.UpsertVips) != 1 || delta.UpsertVips[0].Name != "web2" {
+		t.Fatalf("live rev2 delta = %+v", delta)
+	}
+	webUpdated := testVIP("default", "web", "public", "10.80.0.100")
+	webUpdated.Backends = []*pb.BackendConfig{{Address: "10.0.0.2", Weight: 1}}
+	if resp, err := mgmt.ImportSnapshot(context.Background(), &pb.ImportSnapshotRequest{Source: "kubernetes", Target: testTarget(), Clusters: clusters, Vips: []*pb.VirtualIPConfig{webUpdated, web2}, Prune: true}); err != nil || resp.Revision != 3 {
+		t.Fatalf("import rev3 = %+v err=%v", resp, err)
+	}
+	if delta := recvMessage(t, stream).GetDelta(); delta == nil || delta.BaseRevision != 2 || delta.Revision != 3 || len(delta.UpsertVips) != 1 || delta.UpsertVips[0].Name != "web" {
+		t.Fatalf("live rev3 delta = %+v", delta)
+	}
+
+	// Reconnect from revision 1 receives all history changes as one delta.
+	reconnect := openStream(t, agentConn, agent.AgentUuid, 1)
+	delta := recvMessage(t, reconnect).GetDelta()
+	if delta == nil || delta.BaseRevision != 1 || delta.Revision != 3 || len(delta.UpsertVips) != 2 {
+		t.Fatalf("reconnect delta = %+v, want base 1 revision 3 with web and web2", delta)
+	}
+
+	// Pruned history forces a full snapshot on reconnect.
+	if err := st.PruneChanges(context.Background(), 2); err != nil {
+		t.Fatalf("PruneChanges: %v", err)
+	}
+	afterPrune := openStream(t, agentConn, agent.AgentUuid, 1)
+	if snapshot := recvMessage(t, afterPrune).GetSnapshot(); snapshot == nil || snapshot.Revision != 3 || len(snapshot.Vips) != 2 {
+		t.Fatalf("history-loss reconnect snapshot = %+v, want full revision 3", snapshot)
+	}
+	// Ahead/unknown base revision also falls back to full snapshot.
+	ahead := openStream(t, agentConn, agent.AgentUuid, 99)
+	if snapshot := recvMessage(t, ahead).GetSnapshot(); snapshot == nil || snapshot.Revision != 3 {
+		t.Fatalf("ahead-base reconnect snapshot = %+v", snapshot)
+	}
+	// A cluster policy change also falls back to a full snapshot on the live stream.
+	clusters[0].Nodes = []string{"lb1", "lb2", "lb5"}
+	if resp, err := mgmt.ImportSnapshot(context.Background(), &pb.ImportSnapshotRequest{Source: "kubernetes", Target: testTarget(), Clusters: clusters, Vips: []*pb.VirtualIPConfig{webUpdated, web2}, Prune: true}); err != nil || resp.Revision != 4 {
+		t.Fatalf("import rev4 = %+v err=%v", resp, err)
+	}
+	if snapshot := recvMessage(t, stream).GetSnapshot(); snapshot == nil || snapshot.Revision != 4 || snapshot.Cluster.GetNodes()[2] != "lb5" {
+		t.Fatalf("policy-change snapshot = %+v, want full revision 4", snapshot)
+	}
+}
+
+func TestActiveActiveControllersRejectStaleSessionReports(t *testing.T) {
+	pki := newTestPKI(t)
+	st := memory.New()
+	tcA := startTestController(t, pki, st)
+	tcB := startTestController(t, pki, st)
+	mgmtA := pb.NewManagementServiceClient(tcA.dial(t, "operator"))
+	mgmtB := pb.NewManagementServiceClient(tcB.dial(t, "operator"))
+	clusters := []*pb.LBClusterConfig{testCluster("public", "k8s-a", "lb1", "lb2"), testCluster("internal", "k8s-a", "lb3", "lb4")}
+	web := testVIP("default", "web", "public", "10.80.0.100")
+	if resp, err := mgmtA.ImportSnapshot(context.Background(), &pb.ImportSnapshotRequest{Source: "kubernetes", Target: testTarget(), Clusters: clusters, Vips: []*pb.VirtualIPConfig{web}, Prune: true}); err != nil || resp.Revision != 1 {
+		t.Fatalf("import rev1 via A = %+v err=%v", resp, err)
+	}
+	connA := tcA.dial(t, "spiffe://arca/agent/lb1")
+	agent := enrollAgent(t, connA, "k8s-a", "public", "lb1")
+	streamA := openStream(t, connA, agent.AgentUuid, 0)
+	if snapshot := recvMessage(t, streamA).GetSnapshot(); snapshot == nil || snapshot.Revision != 1 {
+		t.Fatalf("stream A initial snapshot = %+v", snapshot)
+	}
+
+	// Commit revision 2 through Controller B; the stream on Controller A sees
+	// exactly one delta from shared storage.
+	webUpdated := testVIP("default", "web", "public", "10.80.0.100")
+	webUpdated.Backends = []*pb.BackendConfig{{Address: "10.0.0.2", Weight: 1}}
+	if resp, err := mgmtB.ImportSnapshot(context.Background(), &pb.ImportSnapshotRequest{Source: "kubernetes", Target: testTarget(), Clusters: clusters, Vips: []*pb.VirtualIPConfig{webUpdated}, Prune: true}); err != nil || resp.Revision != 2 {
+		t.Fatalf("import rev2 via B = %+v err=%v", resp, err)
+	}
+	delta := recvMessage(t, streamA).GetDelta()
+	if delta == nil || delta.BaseRevision != 1 || delta.Revision != 2 || len(delta.UpsertVips) != 1 {
+		t.Fatalf("stream A delta = %+v", delta)
+	}
+	if err := streamA.Send(&pb.AgentMessage{Payload: &pb.AgentMessage_ApplyResult{ApplyResult: &pb.ApplyResult{Revision: 1, Status: pb.ApplyStatus_APPLY_STATUS_APPLIED}}}); err != nil {
+		t.Fatalf("stream A ACK rev1: %v", err)
+	}
+	if ack := recvMessage(t, streamA).GetApplyAck(); ack == nil || !ack.Accepted {
+		t.Fatalf("stream A ACK = %+v", ack)
+	}
+
+	// Reconnect the same Agent to Controller B at revision 2 (new session).
+	connB := tcB.dial(t, "spiffe://arca/agent/lb1")
+	streamB := openStream(t, connB, agent.AgentUuid, 2)
+	if deltaB := recvMessage(t, streamB).GetDelta(); deltaB == nil || deltaB.BaseRevision != 2 || deltaB.Revision != 2 {
+		t.Fatalf("stream B reconnect delta = %+v, want empty base/rev 2", deltaB)
+	}
+	if err := streamB.Send(&pb.AgentMessage{Payload: &pb.AgentMessage_ApplyResult{ApplyResult: &pb.ApplyResult{Revision: 2, Status: pb.ApplyStatus_APPLY_STATUS_APPLIED}}}); err != nil {
+		t.Fatalf("stream B ACK rev2: %v", err)
+	}
+	if ack := recvMessage(t, streamB).GetApplyAck(); ack == nil || !ack.Accepted || ack.Revision != 2 {
+		t.Fatalf("stream B ACK = %+v", ack)
+	}
+	// Stale stream A tries to report an older failed revision: rejected.
+	if err := streamA.Send(&pb.AgentMessage{Payload: &pb.AgentMessage_ApplyResult{ApplyResult: &pb.ApplyResult{Revision: 1, Status: pb.ApplyStatus_APPLY_STATUS_FAILED, Error: "stale session"}}}); err != nil {
+		t.Fatalf("stream A stale report send: %v", err)
+	}
+	if ack := recvMessage(t, streamA).GetApplyAck(); ack == nil || ack.Accepted {
+		t.Fatalf("stale session report ACK = %+v, want rejected", ack)
+	}
+	reportA, err := mgmtA.GetAgentReport(context.Background(), &pb.GetAgentReportRequest{AgentUuid: agent.AgentUuid})
+	reportB, errB := mgmtB.GetAgentReport(context.Background(), &pb.GetAgentReportRequest{AgentUuid: agent.AgentUuid})
+	if err != nil || errB != nil || !reportA.GetFound() || !reportB.GetFound() ||
+		reportA.GetReport().Revision != 2 || reportA.GetReport().Status != pb.ApplyStatus_APPLY_STATUS_APPLIED ||
+		reportB.GetReport().Revision != 2 || reportB.GetReport().Status != pb.ApplyStatus_APPLY_STATUS_APPLIED {
+		t.Fatalf("reports across replicas A=%+v B=%+v errs=%v/%v, want revision 2 applied", reportA, reportB, err, errB)
+	}
+	// Old stream heartbeat is rejected as a stale session.
+	if err := streamA.Send(&pb.AgentMessage{Payload: &pb.AgentMessage_Heartbeat{Heartbeat: &pb.AgentHeartbeat{AppliedRevision: 1}}}); err != nil {
+		t.Fatalf("stream A heartbeat send: %v", err)
+	}
+	if ctrlErr := recvMessage(t, streamA).GetError(); ctrlErr == nil || ctrlErr.Code != "stale_session" || ctrlErr.Retryable {
+		t.Fatalf("stale heartbeat response = %+v, want non-retryable stale_session", ctrlErr)
+	}
+}
+
+type failingCommitStore struct {
+	store.Store
+	failCommits atomic.Bool
+}
+
+func (s *failingCommitStore) Commit(ctx context.Context, changes store.ChangeSet) (store.CommitResult, error) {
+	if s.failCommits.Load() {
+		return store.CommitResult{}, errors.New("simulated storage outage")
+	}
+	return s.Store.Commit(ctx, changes)
+}
+
+func TestStorageOutageSuspendsCommitsAndAgentKeepsPreviousConfig(t *testing.T) {
+	pki := newTestPKI(t)
+	base := memory.New()
+	st := &failingCommitStore{Store: base}
+	tc := startTestController(t, pki, st)
+	mgmt := pb.NewManagementServiceClient(tc.dial(t, "operator"))
+	clusters := []*pb.LBClusterConfig{testCluster("public", "k8s-a", "lb1", "lb2"), testCluster("internal", "k8s-a", "lb3", "lb4")}
+	web := testVIP("default", "web", "public", "10.80.0.100")
+	if resp, err := mgmt.ImportSnapshot(context.Background(), &pb.ImportSnapshotRequest{Source: "kubernetes", Target: testTarget(), Clusters: clusters, Vips: []*pb.VirtualIPConfig{web}, Prune: true}); err != nil || resp.Revision != 1 {
+		t.Fatalf("import rev1 = %+v err=%v", resp, err)
+	}
+	agentConn := tc.dial(t, "spiffe://arca/agent/lb1")
+	agent := enrollAgent(t, agentConn, "k8s-a", "public", "lb1")
+	stream := openStream(t, agentConn, agent.AgentUuid, 0)
+	if snapshot := recvMessage(t, stream).GetSnapshot(); snapshot == nil || snapshot.Revision != 1 {
+		t.Fatalf("initial snapshot = %+v", snapshot)
+	}
+	if err := stream.Send(&pb.AgentMessage{Payload: &pb.AgentMessage_ApplyResult{ApplyResult: &pb.ApplyResult{Revision: 1, Status: pb.ApplyStatus_APPLY_STATUS_APPLIED}}}); err != nil {
+		t.Fatalf("ACK rev1: %v", err)
+	}
+	_ = recvMessage(t, stream)
+
+	st.failCommits.Store(true)
+	webUpdated := testVIP("default", "web", "public", "10.80.0.100")
+	webUpdated.Backends = []*pb.BackendConfig{{Address: "10.0.0.9", Weight: 1}}
+	if _, err := mgmt.ImportSnapshot(context.Background(), &pb.ImportSnapshotRequest{Source: "kubernetes", Target: testTarget(), Clusters: clusters, Vips: []*pb.VirtualIPConfig{webUpdated}, Prune: true}); err == nil {
+		t.Fatal("commit succeeded during simulated storage outage")
+	}
+	// Heartbeat still reaches revision 1 and no new config is delivered.
+	if err := stream.Send(&pb.AgentMessage{Payload: &pb.AgentMessage_Heartbeat{Heartbeat: &pb.AgentHeartbeat{AppliedRevision: 1}}}); err != nil {
+		t.Fatalf("heartbeat during outage: %v", err)
+	}
+	if hb := recvMessage(t, stream).GetHeartbeatAck(); hb == nil || hb.Revision != 1 || hb.ResyncRequired {
+		t.Fatalf("heartbeat during storage outage = %+v, want revision 1 unchanged", hb)
+	}
+	// Storage recovers: commit succeeds and Agent converges via delta.
+	st.failCommits.Store(false)
+	if resp, err := mgmt.ImportSnapshot(context.Background(), &pb.ImportSnapshotRequest{Source: "kubernetes", Target: testTarget(), Clusters: clusters, Vips: []*pb.VirtualIPConfig{webUpdated}, Prune: true}); err != nil || resp.Revision != 2 {
+		t.Fatalf("import after recovery = %+v err=%v", resp, err)
+	}
+	delta := recvMessage(t, stream).GetDelta()
+	if delta == nil || delta.BaseRevision != 1 || delta.Revision != 2 || len(delta.UpsertVips) != 1 || delta.UpsertVips[0].Backends[0].Address != "10.0.0.9" {
+		t.Fatalf("recovery delta = %+v, want base 1 revision 2 with updated web", delta)
+	}
+	if err := stream.Send(&pb.AgentMessage{Payload: &pb.AgentMessage_ApplyResult{ApplyResult: &pb.ApplyResult{Revision: 2, Status: pb.ApplyStatus_APPLY_STATUS_APPLIED}}}); err != nil {
+		t.Fatalf("ACK rev2: %v", err)
+	}
+	if ack := recvMessage(t, stream).GetApplyAck(); ack == nil || !ack.Accepted || ack.Revision != 2 {
+		t.Fatalf("recovery ACK = %+v", ack)
+	}
+	report, err := mgmt.GetAgentReport(context.Background(), &pb.GetAgentReportRequest{AgentUuid: agent.AgentUuid})
+	if err != nil || !report.GetFound() || report.GetReport().Revision != 2 || report.GetReport().Status != pb.ApplyStatus_APPLY_STATUS_APPLIED {
+		t.Fatalf("report after recovery = %+v err=%v", report, err)
 	}
 }

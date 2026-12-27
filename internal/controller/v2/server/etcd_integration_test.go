@@ -56,7 +56,7 @@ func TestControllerEtcdRestartRebuildsSamePlacement(t *testing.T) {
 	defer restartedStore.Close()
 	restarted := startTestController(t, pki, restartedStore)
 	restartedConn := restarted.dial(t, "spiffe://arca/agent/lb1")
-	restartedStream := openStream(t, restartedConn, agent.AgentUuid, before.Revision)
+	restartedStream := openStream(t, restartedConn, agent.AgentUuid, 0)
 	after := recvMessage(t, restartedStream).GetSnapshot()
 	if after == nil || after.Revision != before.Revision || len(after.Vips) != 1 || after.Vips[0].Address != before.Vips[0].Address || after.Cluster.GetName() != before.Cluster.GetName() {
 		t.Fatalf("snapshot after etcd-backed Controller restart = %+v, want %+v", after, before)
@@ -74,8 +74,8 @@ func TestControllerEtcdRestartRebuildsSamePlacement(t *testing.T) {
 	if err != nil || resp.Revision != 2 {
 		t.Fatalf("post-restart import = %+v err=%v", resp, err)
 	}
-	next := recvMessage(t, restartedStream).GetSnapshot()
-	if next == nil || next.Revision != 2 || next.Vips[0].Backends[0].Address != "10.0.0.9" {
-		t.Fatalf("post-restart update snapshot = %+v", next)
+	delta := recvMessage(t, restartedStream).GetDelta()
+	if delta == nil || delta.BaseRevision != 1 || delta.Revision != 2 || len(delta.UpsertVips) != 1 || delta.UpsertVips[0].Backends[0].Address != "10.0.0.9" {
+		t.Fatalf("post-restart update delta = %+v", delta)
 	}
 }

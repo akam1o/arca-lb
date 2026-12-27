@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"fmt"
 	"log/slog"
+	"math/rand"
 	"os"
 	"sync/atomic"
 	"time"
@@ -136,7 +137,7 @@ func (c *Client) Run(ctx context.Context, onSynced func()) error {
 		if err != nil {
 			c.logger.Warn("controller stream ended; will reconnect", "error", err, "backoff", backoff)
 		}
-		if !sleepContext(ctx, backoff) {
+		if !sleepContext(ctx, jitteredBackoff(backoff)) {
 			return nil
 		}
 		backoff *= 2
@@ -253,6 +254,34 @@ func (c *Client) runSession(ctx context.Context, onSynced func()) error {
 			if err := send(applyResultMessage(snapshot.GetRevision(), pb.ApplyStatus_APPLY_STATUS_APPLIED, "")); err != nil {
 				return err
 			}
+		case *pb.ControllerMessage_Delta:
+			delta := payload.Delta
+			if delta == nil {
+				continue
+			}
+			if delta.GetBaseRevision() != c.lastApplied.Load() {
+				return fmt.Errorf("delta base revision %d does not match applied revision %d", delta.GetBaseRevision(), c.lastApplied.Load())
+			}
+			upserts, deletes, convErr := DeltaToChanges(delta)
+			if convErr != nil {
+				c.logger.Error("invalid delta received", "revision", delta.GetRevision(), "error", convErr)
+				_ = send(applyResultMessage(delta.GetRevision(), pb.ApplyStatus_APPLY_STATUS_FAILED, convErr.Error()))
+				continue
+			}
+			if applyErr := c.applier.ApplyDelta(streamCtx, upserts, deletes); applyErr != nil {
+				c.logger.Error("failed to apply delta; previous configuration restored", "revision", delta.GetRevision(), "error", applyErr)
+				_ = send(applyResultMessage(delta.GetRevision(), pb.ApplyStatus_APPLY_STATUS_FAILED, applyErr.Error()))
+				continue
+			}
+			c.lastApplied.Store(delta.GetRevision())
+			c.hadSnapshot = true
+			c.logger.Info("applied configuration delta", "base_revision", delta.GetBaseRevision(), "revision", delta.GetRevision(), "upserts", len(upserts), "deletes", len(deletes))
+			if onSynced != nil {
+				onSynced()
+			}
+			if err := send(applyResultMessage(delta.GetRevision(), pb.ApplyStatus_APPLY_STATUS_APPLIED, "")); err != nil {
+				return err
+			}
 		case *pb.ControllerMessage_ApplyAck:
 			if !payload.ApplyAck.GetAccepted() {
 				c.logger.Warn("controller rejected apply result", "revision", payload.ApplyAck.GetRevision(), "message", payload.ApplyAck.GetMessage())
@@ -277,6 +306,17 @@ func applyResultMessage(revision int64, status pb.ApplyStatus, errMessage string
 		Status:   status,
 		Error:    errMessage,
 	}}}
+}
+
+func jitteredBackoff(delay time.Duration) time.Duration {
+	if delay <= 0 {
+		return 0
+	}
+	half := delay / 2
+	if half <= 0 {
+		return delay
+	}
+	return half + time.Duration(rand.Int63n(int64(half)+1))
 }
 
 func sleepContext(ctx context.Context, delay time.Duration) bool {

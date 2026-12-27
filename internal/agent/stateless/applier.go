@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"sort"
 	"sync"
 	"time"
@@ -61,33 +62,81 @@ func vipKey(vip *v1alpha1.VirtualIP) string {
 	return vip.Namespace + "/" + vip.Name
 }
 
+// VIPRef identifies a VirtualIP for delta deletion.
+type VIPRef struct {
+	Namespace string
+	Name      string
+}
+
+func validateDesiredVIPs(vips []*v1alpha1.VirtualIP) (map[string]*v1alpha1.VirtualIP, error) {
+	desired := make(map[string]*v1alpha1.VirtualIP, len(vips))
+	for _, vip := range vips {
+		if vip == nil {
+			return nil, fmt.Errorf("nil VirtualIP in snapshot")
+		}
+		if err := vipvalidation.Validate(vip); err != nil {
+			return nil, fmt.Errorf("invalid VirtualIP %s: %w", vipKey(vip), err)
+		}
+		key := vipKey(vip)
+		if _, dup := desired[key]; dup {
+			return nil, fmt.Errorf("duplicate VirtualIP %s in snapshot", key)
+		}
+		desired[key] = vip.DeepCopy()
+	}
+	return desired, nil
+}
+
 // ApplySnapshot validates and applies the complete desired VIP set. On any
 // failure it restores the previous good configuration and returns the error so
 // the caller can NACK the revision.
 func (a *Applier) ApplySnapshot(ctx context.Context, vips []*v1alpha1.VirtualIP) error {
-	desired := make(map[string]*v1alpha1.VirtualIP, len(vips))
-	for _, vip := range vips {
-		if vip == nil {
-			return fmt.Errorf("nil VirtualIP in snapshot")
-		}
-		if err := vipvalidation.Validate(vip); err != nil {
-			return fmt.Errorf("invalid VirtualIP %s: %w", vipKey(vip), err)
-		}
-		key := vipKey(vip)
-		if _, dup := desired[key]; dup {
-			return fmt.Errorf("duplicate VirtualIP %s in snapshot", key)
-		}
-		desired[key] = vip.DeepCopy()
+	desired, err := validateDesiredVIPs(vips)
+	if err != nil {
+		return err
 	}
-
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.applyDesiredLocked(ctx, desired)
+}
 
+// ApplyDelta applies incremental upserts/deletes to the last good in-memory
+// configuration with the same rollback semantics as ApplySnapshot.
+func (a *Applier) ApplyDelta(ctx context.Context, upserts []*v1alpha1.VirtualIP, deletes []VIPRef) error {
+	validated, err := validateDesiredVIPs(upserts)
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	desired := make(map[string]*v1alpha1.VirtualIP, len(a.lastGood)+len(validated))
+	for key, entry := range a.lastGood {
+		desired[key] = entry.vip.DeepCopy()
+	}
+	for _, ref := range deletes {
+		if ref.Namespace == "" || ref.Name == "" {
+			return fmt.Errorf("delta delete reference requires namespace and name")
+		}
+		key := ref.Namespace + "/" + ref.Name
+		delete(desired, key)
+	}
+	for key, vip := range validated {
+		desired[key] = vip
+	}
+	return a.applyDesiredLocked(ctx, desired)
+}
+
+func (a *Applier) applyDesiredLocked(ctx context.Context, desired map[string]*v1alpha1.VirtualIP) error {
 	previous := cloneAppliedMap(a.lastGood)
 	newGood := make(map[string]appliedVIP, len(desired))
 	keys := sortedKeys(desired)
 	for _, key := range keys {
 		vip := desired[key]
+		if prev, ok := previous[key]; ok && reflect.DeepEqual(prev.vip.Spec, vip.Spec) {
+			copied := prev
+			copied.vip = vip.DeepCopy()
+			newGood[key] = copied
+			continue
+		}
 		healthy := vip.Spec.Backends
 		if vip.Spec.HealthCheck != nil && a.health != nil {
 			if err := a.health.UpdateVIP(vip); err != nil {

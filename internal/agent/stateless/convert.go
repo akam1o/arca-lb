@@ -112,3 +112,31 @@ func intSlice(values []int32) []int {
 	}
 	return out
 }
+
+// DeltaToChanges converts a Controller delta into validated VirtualIP upserts
+// and deletion references.
+func DeltaToChanges(delta *pb.ConfigDelta) ([]*v1alpha1.VirtualIP, []VIPRef, error) {
+	if delta == nil {
+		return nil, nil, fmt.Errorf("delta is required")
+	}
+	upserts := make([]*v1alpha1.VirtualIP, 0, len(delta.GetUpsertVips()))
+	for _, raw := range delta.GetUpsertVips() {
+		vip, err := protoToVirtualIP(raw, delta.GetRevision())
+		if err != nil {
+			return nil, nil, err
+		}
+		upserts = append(upserts, vip)
+	}
+	deletes := make([]VIPRef, 0, len(delta.GetDeleteVips()))
+	for _, raw := range delta.GetDeleteVips() {
+		if raw == nil || raw.GetName() == "" {
+			return nil, nil, fmt.Errorf("delta delete reference has empty name")
+		}
+		namespace := raw.GetNamespace()
+		if namespace == "" {
+			namespace = "default"
+		}
+		deletes = append(deletes, VIPRef{Namespace: namespace, Name: raw.GetName()})
+	}
+	return upserts, deletes, nil
+}

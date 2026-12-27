@@ -332,6 +332,96 @@ type sqlMutation struct {
 	appliedDel any
 }
 
+func (s *Store) NextAgentSession(ctx context.Context, agentUUID string) (int64, error) {
+	if agentUUID == "" {
+		return 0, fmt.Errorf("%w: agent UUID is required", store.ErrInvalidInput)
+	}
+	for attempt := 0; attempt < 8; attempt++ {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return 0, fmt.Errorf("failed to begin session transaction: %w", err)
+		}
+		var epoch int64
+		err = tx.QueryRowContext(ctx, s.rebind("SELECT session_epoch FROM controller_agent_sessions WHERE agent_uuid = ? FOR UPDATE"), agentUUID).Scan(&epoch)
+		if errors.Is(err, sql.ErrNoRows) {
+			if _, err := tx.ExecContext(ctx, s.rebind("INSERT INTO controller_agent_sessions (agent_uuid, session_epoch) VALUES (?, 1)"), agentUUID); err != nil {
+				_ = tx.Rollback()
+				continue
+			}
+			if err := tx.Commit(); err != nil {
+				return 0, fmt.Errorf("failed to commit session transaction: %w", err)
+			}
+			return 1, nil
+		}
+		if err != nil {
+			_ = tx.Rollback()
+			return 0, fmt.Errorf("failed to read session epoch: %w", err)
+		}
+		next := epoch + 1
+		if _, err := tx.ExecContext(ctx, s.rebind("UPDATE controller_agent_sessions SET session_epoch = ? WHERE agent_uuid = ?"), next, agentUUID); err != nil {
+			_ = tx.Rollback()
+			return 0, fmt.Errorf("failed to update session epoch: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return 0, fmt.Errorf("failed to commit session transaction: %w", err)
+		}
+		return next, nil
+	}
+	return 0, fmt.Errorf("failed to allocate agent session after retries")
+}
+
+func (s *Store) RecordAgentReport(ctx context.Context, report store.AgentReport) (bool, error) {
+	if report.AgentUUID == "" {
+		return false, fmt.Errorf("%w: agent UUID is required", store.ErrInvalidInput)
+	}
+	for attempt := 0; attempt < 8; attempt++ {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return false, fmt.Errorf("failed to begin report transaction: %w", err)
+		}
+		var existingValue string
+		err = tx.QueryRowContext(ctx, s.rebind("SELECT value FROM controller_reports WHERE agent_uuid = ? FOR UPDATE"), report.AgentUUID).Scan(&existingValue)
+		exists := err == nil
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			_ = tx.Rollback()
+			return false, fmt.Errorf("failed to read report: %w", err)
+		}
+		if exists {
+			var existing store.AgentReport
+			if err := json.Unmarshal([]byte(existingValue), &existing); err != nil {
+				_ = tx.Rollback()
+				return false, fmt.Errorf("failed to decode report: %w", err)
+			}
+			if report.SessionEpoch < existing.SessionEpoch ||
+				(report.SessionEpoch == existing.SessionEpoch && report.Revision < existing.Revision) {
+				_ = tx.Rollback()
+				return false, nil
+			}
+		}
+		data, err := json.Marshal(report)
+		if err != nil {
+			_ = tx.Rollback()
+			return false, err
+		}
+		if exists {
+			if _, err := tx.ExecContext(ctx, s.rebind("UPDATE controller_reports SET value = ? WHERE agent_uuid = ?"), string(data), report.AgentUUID); err != nil {
+				_ = tx.Rollback()
+				return false, fmt.Errorf("failed to update report: %w", err)
+			}
+		} else {
+			if _, err := tx.ExecContext(ctx, s.rebind("INSERT INTO controller_reports (agent_uuid, value) VALUES (?, ?)"), report.AgentUUID, string(data)); err != nil {
+				_ = tx.Rollback()
+				continue
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return false, fmt.Errorf("failed to commit report transaction: %w", err)
+		}
+		return true, nil
+	}
+	return false, fmt.Errorf("failed to store agent report after retries")
+}
+
 func (s *Store) Commit(ctx context.Context, changes store.ChangeSet) (store.CommitResult, error) {
 	if err := store.ValidateChangeSet(changes); err != nil {
 		return store.CommitResult{}, err
@@ -418,20 +508,20 @@ func (s *Store) Commit(ctx context.Context, changes store.ChangeSet) (store.Comm
 		}
 		return nil
 	}
-	addDelete := func(table string, keyCols []string, keyVals []any, configType string, appliedDel any) error {
-		_, exists, err := readExisting(table, keyCols, keyVals)
+	addDelete := func(table string, keyCols []string, keyVals []any, configType string, appliedDel any) (string, error) {
+		existingValue, exists, err := readExisting(table, keyCols, keyVals)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if !exists {
-			return nil
+			return "", nil
 		}
 		mutations = append(mutations, sqlMutation{table: table, keyCols: keyCols, keyVals: keyVals, deleted: true, exists: true, configType: configType, appliedDel: appliedDel})
 		if configType != "" {
 			configChanged = true
 			appendAppliedConfig(&appliedConfig, configType, nil, appliedDel)
 		}
-		return nil
+		return existingValue, nil
 	}
 
 	for _, target := range changes.TargetsPut {
@@ -440,7 +530,7 @@ func (s *Store) Commit(ctx context.Context, changes store.ChangeSet) (store.Comm
 		}
 	}
 	for _, name := range changes.TargetsDelete {
-		if err := addDelete("controller_targets", []string{"name"}, []any{name}, "targetDel", name); err != nil {
+		if _, err := addDelete("controller_targets", []string{"name"}, []any{name}, "targetDel", name); err != nil {
 			return store.CommitResult{}, err
 		}
 	}
@@ -450,7 +540,7 @@ func (s *Store) Commit(ctx context.Context, changes store.ChangeSet) (store.Comm
 		}
 	}
 	for _, name := range changes.ClustersDelete {
-		if err := addDelete("controller_clusters", []string{"name"}, []any{name}, "clusterDel", name); err != nil {
+		if _, err := addDelete("controller_clusters", []string{"name"}, []any{name}, "clusterDel", name); err != nil {
 			return store.CommitResult{}, err
 		}
 	}
@@ -460,8 +550,18 @@ func (s *Store) Commit(ctx context.Context, changes store.ChangeSet) (store.Comm
 		}
 	}
 	for _, key := range changes.VIPsDelete {
-		if err := addDelete("controller_vips", []string{"namespace", "name"}, []any{key.Namespace, key.Name}, "vipDel", key); err != nil {
+		existingValue, err := addDelete("controller_vips", []string{"namespace", "name"}, []any{key.Namespace, key.Name}, "", nil)
+		if err != nil {
 			return store.CommitResult{}, err
+		}
+		if existingValue != "" {
+			configChanged = true
+			deletedKey := key
+			var existingVIP store.VirtualIP
+			if err := json.Unmarshal([]byte(existingValue), &existingVIP); err == nil {
+				deletedKey.ClusterRef = existingVIP.ClusterRef
+			}
+			appliedConfig.VIPsDelete = append(appliedConfig.VIPsDelete, deletedKey)
 		}
 	}
 	for _, agent := range changes.AgentsPut {
@@ -470,7 +570,7 @@ func (s *Store) Commit(ctx context.Context, changes store.ChangeSet) (store.Comm
 		}
 	}
 	for _, agentUUID := range changes.AgentsDelete {
-		if err := addDelete("controller_agents", []string{"agent_uuid"}, []any{agentUUID}, "", nil); err != nil {
+		if _, err := addDelete("controller_agents", []string{"agent_uuid"}, []any{agentUUID}, "", nil); err != nil {
 			return store.CommitResult{}, err
 		}
 	}

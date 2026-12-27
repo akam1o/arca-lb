@@ -432,6 +432,11 @@ func (s *Server) Stream(stream pb.AgentService_StreamServer) error {
 		}
 	}
 
+	sessionEpoch, err := s.store.NextAgentSession(ctx, reg.AgentUUID)
+	if err != nil {
+		return mapStoreError(err)
+	}
+
 	// Subscribe before reading the initial snapshot so a commit racing with the
 	// initial read is not missed.
 	changes, err := s.store.Watch(ctx)
@@ -439,17 +444,10 @@ func (s *Server) Stream(stream pb.AgentService_StreamServer) error {
 		return unavailable(fmt.Errorf("failed to watch configuration: %w", err))
 	}
 
-	data, err := loadAgentSnapshot(ctx, s.store, reg)
+	lastSentRevision, err := s.sendInitialConfiguration(ctx, stream, reg, hello.GetLastAppliedRevision())
 	if err != nil {
-		_ = stream.Send(&pb.ControllerMessage{Payload: &pb.ControllerMessage_Error{Error: &pb.ControllerError{
-			Code: "snapshot_read_failed", Message: err.Error(), Retryable: true,
-		}}})
-		return unavailable(fmt.Errorf("failed to read configuration snapshot: %w", err))
-	}
-	if err := stream.Send(&pb.ControllerMessage{Payload: &pb.ControllerMessage_Snapshot{Snapshot: snapshotDataToProto(data, reg.AgentUUID, reg.NodeName)}}); err != nil {
 		return err
 	}
-	lastSentRevision := data.Revision
 
 	inCh := make(chan *pb.AgentMessage, 8)
 	recvErrCh := make(chan error, 1)
@@ -505,6 +503,21 @@ func (s *Server) Stream(stream pb.AgentService_StreamServer) error {
 			if event.Revision <= lastSentRevision {
 				continue
 			}
+			targetRevision := event.Revision
+			delta, fallback, deltaErr := buildDelta(ctx, s.store, reg.ClusterRef, lastSentRevision, targetRevision)
+			if deltaErr == nil && !fallback {
+				if err := stream.Send(&pb.ControllerMessage{Payload: &pb.ControllerMessage_Delta{Delta: delta}}); err != nil {
+					return err
+				}
+				lastSentRevision = targetRevision
+				continue
+			}
+			if deltaErr != nil && !errors.Is(deltaErr, store.ErrHistoryLost) && !fallback {
+				if err := stream.Send(controllerError("snapshot_read_failed", deltaErr.Error(), true)); err != nil {
+					return err
+				}
+				continue
+			}
 			data, err := loadAgentSnapshot(ctx, s.store, reg)
 			if err != nil {
 				// Never convert a failed read into an empty snapshot/deletion.
@@ -523,11 +536,11 @@ func (s *Server) Stream(stream pb.AgentService_StreamServer) error {
 			}
 			switch payload := msg.Payload.(type) {
 			case *pb.AgentMessage_ApplyResult:
-				if err := s.handleApplyResult(ctx, stream, reg, lastSentRevision, payload.ApplyResult); err != nil {
+				if err := s.handleApplyResult(ctx, stream, reg, sessionEpoch, lastSentRevision, payload.ApplyResult); err != nil {
 					return err
 				}
 			case *pb.AgentMessage_Heartbeat:
-				if err := s.handleHeartbeat(ctx, stream, reg, payload.Heartbeat); err != nil {
+				if err := s.handleHeartbeat(ctx, stream, reg, sessionEpoch, payload.Heartbeat); err != nil {
 					return err
 				}
 			case *pb.AgentMessage_Hello:
@@ -543,7 +556,37 @@ func (s *Server) Stream(stream pb.AgentService_StreamServer) error {
 	}
 }
 
-func (s *Server) handleApplyResult(ctx context.Context, stream pb.AgentService_StreamServer, reg *store.AgentRegistration, lastSentRevision int64, result *pb.ApplyResult) error {
+func (s *Server) sendInitialConfiguration(ctx context.Context, stream pb.AgentService_StreamServer, reg *store.AgentRegistration, lastAppliedRevision int64) (int64, error) {
+	currentRevision, err := s.store.GetRevision(ctx)
+	if err != nil {
+		_ = stream.Send(controllerError("snapshot_read_failed", err.Error(), true))
+		return 0, unavailable(fmt.Errorf("failed to read configuration revision: %w", err))
+	}
+	if lastAppliedRevision > 0 && lastAppliedRevision <= currentRevision {
+		delta, fallback, err := buildDelta(ctx, s.store, reg.ClusterRef, lastAppliedRevision, currentRevision)
+		if err == nil && !fallback {
+			if err := stream.Send(&pb.ControllerMessage{Payload: &pb.ControllerMessage_Delta{Delta: delta}}); err != nil {
+				return 0, err
+			}
+			return currentRevision, nil
+		}
+		if err != nil && !errors.Is(err, store.ErrHistoryLost) && !fallback {
+			_ = stream.Send(controllerError("snapshot_read_failed", err.Error(), true))
+			return 0, unavailable(fmt.Errorf("failed to build configuration delta: %w", err))
+		}
+	}
+	data, err := loadAgentSnapshot(ctx, s.store, reg)
+	if err != nil {
+		_ = stream.Send(controllerError("snapshot_read_failed", err.Error(), true))
+		return 0, unavailable(fmt.Errorf("failed to read configuration snapshot: %w", err))
+	}
+	if err := stream.Send(&pb.ControllerMessage{Payload: &pb.ControllerMessage_Snapshot{Snapshot: snapshotDataToProto(data, reg.AgentUUID, reg.NodeName)}}); err != nil {
+		return 0, err
+	}
+	return data.Revision, nil
+}
+
+func (s *Server) handleApplyResult(ctx context.Context, stream pb.AgentService_StreamServer, reg *store.AgentRegistration, sessionEpoch, lastSentRevision int64, result *pb.ApplyResult) error {
 	if result == nil || result.Revision <= 0 || result.Revision > lastSentRevision {
 		rev := int64(0)
 		if result != nil {
@@ -570,29 +613,44 @@ func (s *Server) handleApplyResult(ctx context.Context, stream pb.AgentService_S
 		Status:        applyStatus,
 		Error:         result.Error,
 		LastHeartbeat: time.Now().UTC(),
+		SessionEpoch:  sessionEpoch,
 	}
-	if _, err := store.PutAgentReport(ctx, s.store, report); err != nil {
+	accepted, err := s.store.RecordAgentReport(ctx, report)
+	if err != nil {
 		return stream.Send(controllerError("report_store_failed", err.Error(), true))
+	}
+	if !accepted {
+		return stream.Send(&pb.ControllerMessage{Payload: &pb.ControllerMessage_ApplyAck{ApplyAck: &pb.ApplyAck{
+			Revision: result.Revision, Accepted: false, Message: "stale session or revision",
+		}}})
 	}
 	return stream.Send(&pb.ControllerMessage{Payload: &pb.ControllerMessage_ApplyAck{ApplyAck: &pb.ApplyAck{
 		Revision: result.Revision, Accepted: true, Message: "recorded",
 	}}})
 }
 
-func (s *Server) handleHeartbeat(ctx context.Context, stream pb.AgentService_StreamServer, reg *store.AgentRegistration, heartbeat *pb.AgentHeartbeat) error {
+func (s *Server) handleHeartbeat(ctx context.Context, stream pb.AgentService_StreamServer, reg *store.AgentRegistration, sessionEpoch int64, heartbeat *pb.AgentHeartbeat) error {
 	currentRevision, err := s.store.GetRevision(ctx)
 	if err != nil {
 		return stream.Send(controllerError("revision_read_failed", err.Error(), true))
 	}
-	report := store.AgentReport{AgentUUID: reg.AgentUUID, Revision: heartbeat.GetAppliedRevision(), LastHeartbeat: time.Now().UTC()}
+	report := store.AgentReport{AgentUUID: reg.AgentUUID, Revision: heartbeat.GetAppliedRevision(), LastHeartbeat: time.Now().UTC(), SessionEpoch: sessionEpoch}
 	if existing, err := s.store.GetAgentReport(ctx, reg.AgentUUID); err == nil {
+		if existing.SessionEpoch > sessionEpoch {
+			return stream.Send(controllerError("stale_session", "a newer Agent session is active", false))
+		}
 		report = *existing
 		report.LastHeartbeat = time.Now().UTC()
+		report.SessionEpoch = sessionEpoch
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return stream.Send(controllerError("report_read_failed", err.Error(), true))
 	}
-	if _, err := store.PutAgentReport(ctx, s.store, report); err != nil {
+	accepted, err := s.store.RecordAgentReport(ctx, report)
+	if err != nil {
 		return stream.Send(controllerError("report_store_failed", err.Error(), true))
+	}
+	if !accepted {
+		return stream.Send(controllerError("stale_session", "a newer Agent session is active", false))
 	}
 	return stream.Send(&pb.ControllerMessage{Payload: &pb.ControllerMessage_HeartbeatAck{HeartbeatAck: &pb.HeartbeatAck{
 		Revision:       currentRevision,

@@ -24,7 +24,7 @@ func postgresDSN() string {
 }
 
 var postgresTables = []string{
-	"controller_idempotency", "controller_changes", "controller_reports", "controller_agents",
+	"controller_agent_sessions", "controller_idempotency", "controller_changes", "controller_reports", "controller_agents",
 	"controller_vips", "controller_clusters", "controller_targets", "controller_revision", "schema_migrations",
 }
 

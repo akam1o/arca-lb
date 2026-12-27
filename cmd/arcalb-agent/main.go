@@ -48,6 +48,9 @@ const (
 	agentHTTPIdleTimeout       = 60 * time.Second
 )
 
+// version is set at build time for packaged releases.
+var version = "dev"
+
 func main() {
 	os.Exit(run())
 }

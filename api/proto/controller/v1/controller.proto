@@ -176,6 +176,47 @@ message ListAgentRegistrationsResponse {
   repeated AgentRegistration agents = 1;
 }
 
+
+message UpsertLBClusterRequest {
+  LBClusterConfig cluster = 1;
+}
+message UpsertLBClusterResponse {
+  int64 revision = 1;
+  bool changed = 2;
+}
+message DeleteLBClusterRequest {
+  string name = 1;
+}
+message DeleteLBClusterResponse {
+  int64 revision = 1;
+  bool changed = 2;
+}
+message ListLBClustersRequest {}
+message ListLBClustersResponse {
+  repeated LBClusterConfig clusters = 1;
+}
+message UpsertVirtualIPRequest {
+  VirtualIPConfig vip = 1;
+}
+message UpsertVirtualIPResponse {
+  int64 revision = 1;
+  bool changed = 2;
+}
+message DeleteVirtualIPRequest {
+  string namespace = 1;
+  string name = 2;
+}
+message DeleteVirtualIPResponse {
+  int64 revision = 1;
+  bool changed = 2;
+}
+message ListVirtualIPsRequest {
+  string cluster_ref = 1;
+}
+message ListVirtualIPsResponse {
+  repeated VirtualIPConfig vips = 1;
+}
+
 service ManagementService {
   rpc UpsertDeploymentTarget(UpsertDeploymentTargetRequest) returns (UpsertDeploymentTargetResponse);
   rpc UpsertAgentRegistration(UpsertAgentRegistrationRequest) returns (UpsertAgentRegistrationResponse);
@@ -183,6 +224,12 @@ service ManagementService {
   rpc GetAgentReport(GetAgentReportRequest) returns (GetAgentReportResponse);
   rpc GetSnapshot(GetSnapshotRequest) returns (GetSnapshotResponse);
   rpc ListAgentRegistrations(ListAgentRegistrationsRequest) returns (ListAgentRegistrationsResponse);
+  rpc UpsertLBCluster(UpsertLBClusterRequest) returns (UpsertLBClusterResponse);
+  rpc DeleteLBCluster(DeleteLBClusterRequest) returns (DeleteLBClusterResponse);
+  rpc ListLBClusters(ListLBClustersRequest) returns (ListLBClustersResponse);
+  rpc UpsertVirtualIP(UpsertVirtualIPRequest) returns (UpsertVirtualIPResponse);
+  rpc DeleteVirtualIP(DeleteVirtualIPRequest) returns (DeleteVirtualIPResponse);
+  rpc ListVirtualIPs(ListVirtualIPsRequest) returns (ListVirtualIPsResponse);
 }
 
 message EnrollAgentRequest {

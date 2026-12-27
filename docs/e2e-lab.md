@@ -204,6 +204,28 @@ withdrawal/cleanup, deletion protection, and default traffic/status continuity
 during total internal-cluster failure and recovery. See
 [Multiple LB Clusters](./multi-cluster.md).
 
+For v0.20.0 bare-metal/VM deployment without Kubernetes (requires
+`ENABLE_MULTI_CLUSTER=1`, and lb03/lb04 with 4 GiB RAM because VPP's sysctl
+reserves 1024 × 2 MiB hugepages; `create-lab.sh` now creates them with 4 GiB):
+
+```bash
+VERSION=v0.20.0-rc1 make packages
+VERSION=v0.20.0 make packages
+OLD_VERSION=v0.20.0-rc1 NEW_VERSION=v0.20.0 \
+  ./test/e2e/proxmox/baremetal-vm-tests.sh
+```
+
+The script runs external etcd in Docker on `arcalb-cp` (not Kubernetes),
+installs the Controller and bare-metal Agent packages on the physical
+`pve01` host, stops `k3s-agent` and runs the systemd VPP/FRR Agent packages on
+`lb03`/`lb04`, manages `BareMetal` and `VM` targets/clusters/VIPs with
+`arcalbctl`, checks node authorization (`PermissionDenied` for Agent
+certificates on `ManagementService` and no cross-cluster VPP programming),
+verifies GRE4 traffic through both backends, reboots both VM nodes, and
+upgrades/rolls back Agent and Controller packages. Test services are stopped
+and `k3s-agent` is restored on exit unless `KEEP_LAB=1`. See
+[Bare Metal and VM Deployments](./bare-metal-vm.md).
+
 For v0.12.0 HA Operator failover (leader Lease handoff, VIP traffic continuity,
 and status reconciliation) and Helm chart validation:
 
@@ -256,6 +278,26 @@ and [Security Hardening](./security.md) for the hardened Agent verification.
   migration cleanup, in-use cluster deletion protection, and default cluster
   continuity during total internal failure/recovery. See
   [Multiple LB Clusters](./multi-cluster.md).
+- v0.20.0 `baremetal-vm-tests.sh` passed with Controller `v0.20.0-rc1` upgraded
+  to `v0.20.0` and rolled back on physical `pve01`, external etcd on
+  `arcalb-cp` (Docker, no Kubernetes), and VPP 25.10 / FRR 10.7 systemd Agents
+  on `lb03`/`lb04` (k3s-agent stopped):
+  - `BareMetal` (`pve01`, noop dataplane) VIP create/update/delete revisions
+    5–7 applied in 0–1 s; VM (`lb03`/`lb04`) VIP create/update/delete
+    revisions 8–12 applied in 0–2 s, VPP/FRR/BGP state appeared and was
+    withdrawn in 0–1 s, and GRE4 HTTP traffic reached both backends.
+  - Agent certificates were rejected by `ManagementService` with
+    `PermissionDenied`; bare-metal VIPs were absent from VM VPP state.
+  - Full OS reboot: `lb03` returned with a new boot ID in 9 s and `lb04` in
+    8 s; both Agents applied revision 12 in 1 s, VPP restored the VIP in 3–4 s,
+    FRR restored the route immediately, and client HTTP succeeded.
+  - Agent package upgrade `v0.20.0-rc1 → v0.20.0 → v0.20.0-rc1` and
+    Controller package upgrade/rollback preserved config, UUID, revision 12 and
+    traffic; registration versions reported the package version. Physical
+    `pve01` Agent package upgrade/rollback also passed.
+  - Full OS reboot was intentionally not run on shared Proxmox host `pve01`;
+    it ran the physical bare-metal package/systemd/control-plane path while
+    full VPP/FRR reboot recovery ran on the dedicated VM LB nodes.
 
 ### Destroy the lab
 
@@ -283,6 +325,7 @@ REMOVE_BRIDGE=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.s
 | `test/e2e/proxmox/ha-operator-tests.sh` | HA Operator leader failover and status recovery test |
 | `test/e2e/proxmox/restart-recovery-tests.sh` | v0.14.0 stale route/VPP cleanup timing on Agent restart |
 | `test/e2e/proxmox/multi-cluster-tests.sh` | v0.15.0 multi-LB-cluster placement, isolation, migration and failure recovery |
+| `test/e2e/proxmox/baremetal-vm-tests.sh` | v0.20.0 bare-metal/VM systemd packages, CRUD, authorization, reboot, upgrade and rollback |
 | `test/helm/chart-test.sh` | Helm chart lint/render/HA/security validation |
 | `test/e2e/proxmox/conn_probe.py` | Keep-alive connection probe used by failure tests |
 | `test/e2e/proxmox/destroy-lab.sh` | Destroy lab VMs |

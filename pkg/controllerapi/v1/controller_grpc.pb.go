@@ -25,6 +25,12 @@ const (
 	ManagementService_GetAgentReport_FullMethodName          = "/arcalb.controller.v1.ManagementService/GetAgentReport"
 	ManagementService_GetSnapshot_FullMethodName             = "/arcalb.controller.v1.ManagementService/GetSnapshot"
 	ManagementService_ListAgentRegistrations_FullMethodName  = "/arcalb.controller.v1.ManagementService/ListAgentRegistrations"
+	ManagementService_UpsertLBCluster_FullMethodName         = "/arcalb.controller.v1.ManagementService/UpsertLBCluster"
+	ManagementService_DeleteLBCluster_FullMethodName         = "/arcalb.controller.v1.ManagementService/DeleteLBCluster"
+	ManagementService_ListLBClusters_FullMethodName          = "/arcalb.controller.v1.ManagementService/ListLBClusters"
+	ManagementService_UpsertVirtualIP_FullMethodName         = "/arcalb.controller.v1.ManagementService/UpsertVirtualIP"
+	ManagementService_DeleteVirtualIP_FullMethodName         = "/arcalb.controller.v1.ManagementService/DeleteVirtualIP"
+	ManagementService_ListVirtualIPs_FullMethodName          = "/arcalb.controller.v1.ManagementService/ListVirtualIPs"
 )
 
 // ManagementServiceClient is the client API for ManagementService service.
@@ -37,6 +43,12 @@ type ManagementServiceClient interface {
 	GetAgentReport(ctx context.Context, in *GetAgentReportRequest, opts ...grpc.CallOption) (*GetAgentReportResponse, error)
 	GetSnapshot(ctx context.Context, in *GetSnapshotRequest, opts ...grpc.CallOption) (*GetSnapshotResponse, error)
 	ListAgentRegistrations(ctx context.Context, in *ListAgentRegistrationsRequest, opts ...grpc.CallOption) (*ListAgentRegistrationsResponse, error)
+	UpsertLBCluster(ctx context.Context, in *UpsertLBClusterRequest, opts ...grpc.CallOption) (*UpsertLBClusterResponse, error)
+	DeleteLBCluster(ctx context.Context, in *DeleteLBClusterRequest, opts ...grpc.CallOption) (*DeleteLBClusterResponse, error)
+	ListLBClusters(ctx context.Context, in *ListLBClustersRequest, opts ...grpc.CallOption) (*ListLBClustersResponse, error)
+	UpsertVirtualIP(ctx context.Context, in *UpsertVirtualIPRequest, opts ...grpc.CallOption) (*UpsertVirtualIPResponse, error)
+	DeleteVirtualIP(ctx context.Context, in *DeleteVirtualIPRequest, opts ...grpc.CallOption) (*DeleteVirtualIPResponse, error)
+	ListVirtualIPs(ctx context.Context, in *ListVirtualIPsRequest, opts ...grpc.CallOption) (*ListVirtualIPsResponse, error)
 }
 
 type managementServiceClient struct {
@@ -107,6 +119,66 @@ func (c *managementServiceClient) ListAgentRegistrations(ctx context.Context, in
 	return out, nil
 }
 
+func (c *managementServiceClient) UpsertLBCluster(ctx context.Context, in *UpsertLBClusterRequest, opts ...grpc.CallOption) (*UpsertLBClusterResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UpsertLBClusterResponse)
+	err := c.cc.Invoke(ctx, ManagementService_UpsertLBCluster_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *managementServiceClient) DeleteLBCluster(ctx context.Context, in *DeleteLBClusterRequest, opts ...grpc.CallOption) (*DeleteLBClusterResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeleteLBClusterResponse)
+	err := c.cc.Invoke(ctx, ManagementService_DeleteLBCluster_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *managementServiceClient) ListLBClusters(ctx context.Context, in *ListLBClustersRequest, opts ...grpc.CallOption) (*ListLBClustersResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListLBClustersResponse)
+	err := c.cc.Invoke(ctx, ManagementService_ListLBClusters_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *managementServiceClient) UpsertVirtualIP(ctx context.Context, in *UpsertVirtualIPRequest, opts ...grpc.CallOption) (*UpsertVirtualIPResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UpsertVirtualIPResponse)
+	err := c.cc.Invoke(ctx, ManagementService_UpsertVirtualIP_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *managementServiceClient) DeleteVirtualIP(ctx context.Context, in *DeleteVirtualIPRequest, opts ...grpc.CallOption) (*DeleteVirtualIPResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeleteVirtualIPResponse)
+	err := c.cc.Invoke(ctx, ManagementService_DeleteVirtualIP_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *managementServiceClient) ListVirtualIPs(ctx context.Context, in *ListVirtualIPsRequest, opts ...grpc.CallOption) (*ListVirtualIPsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListVirtualIPsResponse)
+	err := c.cc.Invoke(ctx, ManagementService_ListVirtualIPs_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ManagementServiceServer is the server API for ManagementService service.
 // All implementations must embed UnimplementedManagementServiceServer
 // for forward compatibility.
@@ -117,6 +189,12 @@ type ManagementServiceServer interface {
 	GetAgentReport(context.Context, *GetAgentReportRequest) (*GetAgentReportResponse, error)
 	GetSnapshot(context.Context, *GetSnapshotRequest) (*GetSnapshotResponse, error)
 	ListAgentRegistrations(context.Context, *ListAgentRegistrationsRequest) (*ListAgentRegistrationsResponse, error)
+	UpsertLBCluster(context.Context, *UpsertLBClusterRequest) (*UpsertLBClusterResponse, error)
+	DeleteLBCluster(context.Context, *DeleteLBClusterRequest) (*DeleteLBClusterResponse, error)
+	ListLBClusters(context.Context, *ListLBClustersRequest) (*ListLBClustersResponse, error)
+	UpsertVirtualIP(context.Context, *UpsertVirtualIPRequest) (*UpsertVirtualIPResponse, error)
+	DeleteVirtualIP(context.Context, *DeleteVirtualIPRequest) (*DeleteVirtualIPResponse, error)
+	ListVirtualIPs(context.Context, *ListVirtualIPsRequest) (*ListVirtualIPsResponse, error)
 	mustEmbedUnimplementedManagementServiceServer()
 }
 
@@ -144,6 +222,24 @@ func (UnimplementedManagementServiceServer) GetSnapshot(context.Context, *GetSna
 }
 func (UnimplementedManagementServiceServer) ListAgentRegistrations(context.Context, *ListAgentRegistrationsRequest) (*ListAgentRegistrationsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListAgentRegistrations not implemented")
+}
+func (UnimplementedManagementServiceServer) UpsertLBCluster(context.Context, *UpsertLBClusterRequest) (*UpsertLBClusterResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method UpsertLBCluster not implemented")
+}
+func (UnimplementedManagementServiceServer) DeleteLBCluster(context.Context, *DeleteLBClusterRequest) (*DeleteLBClusterResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method DeleteLBCluster not implemented")
+}
+func (UnimplementedManagementServiceServer) ListLBClusters(context.Context, *ListLBClustersRequest) (*ListLBClustersResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListLBClusters not implemented")
+}
+func (UnimplementedManagementServiceServer) UpsertVirtualIP(context.Context, *UpsertVirtualIPRequest) (*UpsertVirtualIPResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method UpsertVirtualIP not implemented")
+}
+func (UnimplementedManagementServiceServer) DeleteVirtualIP(context.Context, *DeleteVirtualIPRequest) (*DeleteVirtualIPResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method DeleteVirtualIP not implemented")
+}
+func (UnimplementedManagementServiceServer) ListVirtualIPs(context.Context, *ListVirtualIPsRequest) (*ListVirtualIPsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListVirtualIPs not implemented")
 }
 func (UnimplementedManagementServiceServer) mustEmbedUnimplementedManagementServiceServer() {}
 func (UnimplementedManagementServiceServer) testEmbeddedByValue()                           {}
@@ -274,6 +370,114 @@ func _ManagementService_ListAgentRegistrations_Handler(srv interface{}, ctx cont
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ManagementService_UpsertLBCluster_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpsertLBClusterRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ManagementServiceServer).UpsertLBCluster(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ManagementService_UpsertLBCluster_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ManagementServiceServer).UpsertLBCluster(ctx, req.(*UpsertLBClusterRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ManagementService_DeleteLBCluster_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteLBClusterRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ManagementServiceServer).DeleteLBCluster(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ManagementService_DeleteLBCluster_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ManagementServiceServer).DeleteLBCluster(ctx, req.(*DeleteLBClusterRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ManagementService_ListLBClusters_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListLBClustersRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ManagementServiceServer).ListLBClusters(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ManagementService_ListLBClusters_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ManagementServiceServer).ListLBClusters(ctx, req.(*ListLBClustersRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ManagementService_UpsertVirtualIP_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpsertVirtualIPRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ManagementServiceServer).UpsertVirtualIP(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ManagementService_UpsertVirtualIP_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ManagementServiceServer).UpsertVirtualIP(ctx, req.(*UpsertVirtualIPRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ManagementService_DeleteVirtualIP_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteVirtualIPRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ManagementServiceServer).DeleteVirtualIP(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ManagementService_DeleteVirtualIP_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ManagementServiceServer).DeleteVirtualIP(ctx, req.(*DeleteVirtualIPRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ManagementService_ListVirtualIPs_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListVirtualIPsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ManagementServiceServer).ListVirtualIPs(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ManagementService_ListVirtualIPs_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ManagementServiceServer).ListVirtualIPs(ctx, req.(*ListVirtualIPsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // ManagementService_ServiceDesc is the grpc.ServiceDesc for ManagementService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -304,6 +508,30 @@ var ManagementService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListAgentRegistrations",
 			Handler:    _ManagementService_ListAgentRegistrations_Handler,
+		},
+		{
+			MethodName: "UpsertLBCluster",
+			Handler:    _ManagementService_UpsertLBCluster_Handler,
+		},
+		{
+			MethodName: "DeleteLBCluster",
+			Handler:    _ManagementService_DeleteLBCluster_Handler,
+		},
+		{
+			MethodName: "ListLBClusters",
+			Handler:    _ManagementService_ListLBClusters_Handler,
+		},
+		{
+			MethodName: "UpsertVirtualIP",
+			Handler:    _ManagementService_UpsertVirtualIP_Handler,
+		},
+		{
+			MethodName: "DeleteVirtualIP",
+			Handler:    _ManagementService_DeleteVirtualIP_Handler,
+		},
+		{
+			MethodName: "ListVirtualIPs",
+			Handler:    _ManagementService_ListVirtualIPs_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

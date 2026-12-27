@@ -64,3 +64,14 @@ func TestValidateRejectsUnknownStorageAndTLSWithoutCA(t *testing.T) {
 		t.Fatal("Validate accepted unsupported storage type")
 	}
 }
+
+func TestLoadControllerExampleConfig(t *testing.T) {
+	path := filepath.Join("..", "..", "..", "..", "deploy", "config", "controller-v2.yaml")
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatalf("LoadConfig(%s): %v", path, err)
+	}
+	if cfg.Storage.Type != "etcd" || len(cfg.GRPC.ManagementIdentities) != 1 || cfg.GRPC.ManagementIdentities[0] != "operator" {
+		t.Fatalf("example controller config = grpc=%+v storage=%+v", cfg.GRPC, cfg.Storage)
+	}
+}

@@ -324,28 +324,35 @@ func (s *Server) Enroll(ctx context.Context, req *pb.EnrollAgentRequest) (*pb.En
 	if err := s.validateRegistrationPlacement(ctx, &candidate); err != nil {
 		return nil, err
 	}
+	agents, err := s.store.ListAgents(ctx)
+	if err != nil {
+		return nil, mapStoreError(err)
+	}
+	var identityAgent *store.AgentRegistration
+	for i := range agents {
+		existing := &agents[i]
+		if existing.AuthIdentity != identity {
+			continue
+		}
+		if identityAgent != nil {
+			return nil, permissionDenied("mTLS identity has multiple Agent registrations; ask an administrator to clean them up")
+		}
+		identityAgent = existing
+	}
 	agentUUID := candidate.AgentUUID
+	if identityAgent != nil {
+		if identityAgent.TargetRef != candidate.TargetRef || identityAgent.ClusterRef != candidate.ClusterRef || identityAgent.NodeName != candidate.NodeName {
+			return nil, permissionDenied("mTLS identity is already registered with a different placement")
+		}
+		if agentUUID != "" && agentUUID != identityAgent.AgentUUID {
+			return nil, permissionDenied("mTLS identity is already registered as agent %s", identityAgent.AgentUUID)
+		}
+		agentUUID = identityAgent.AgentUUID
+		candidate.AgentUUID = agentUUID
+	}
 	if agentUUID == "" {
-		agents, err := s.store.ListAgents(ctx)
-		if err != nil {
-			return nil, mapStoreError(err)
-		}
-		for i := range agents {
-			existing := &agents[i]
-			if existing.AuthIdentity != identity {
-				continue
-			}
-			if existing.TargetRef != candidate.TargetRef || existing.ClusterRef != candidate.ClusterRef || existing.NodeName != candidate.NodeName {
-				return nil, permissionDenied("mTLS identity is already registered with a different placement")
-			}
-			agentUUID = existing.AgentUUID
-			candidate.AgentUUID = agentUUID
-			break
-		}
-		if agentUUID == "" {
-			agentUUID = uuid.NewString()
-			candidate.AgentUUID = agentUUID
-		}
+		agentUUID = uuid.NewString()
+		candidate.AgentUUID = agentUUID
 	}
 	existing, err := s.store.GetAgent(ctx, agentUUID)
 	if err == nil {
@@ -506,6 +513,12 @@ func (s *Server) Stream(stream pb.AgentService_StreamServer) error {
 			targetRevision := event.Revision
 			delta, fallback, deltaErr := buildDelta(ctx, s.store, reg.ClusterRef, lastSentRevision, targetRevision)
 			if deltaErr == nil && !fallback {
+				if len(delta.GetUpsertVips()) == 0 && len(delta.GetDeleteVips()) == 0 {
+					// The revision changed only resources outside this Agent's
+					// cluster. Advance without delivering a cross-cluster message.
+					lastSentRevision = targetRevision
+					continue
+				}
 				if err := stream.Send(&pb.ControllerMessage{Payload: &pb.ControllerMessage_Delta{Delta: delta}}); err != nil {
 					return err
 				}

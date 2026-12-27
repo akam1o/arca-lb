@@ -905,3 +905,215 @@ func TestStorageOutageSuspendsCommitsAndAgentKeepsPreviousConfig(t *testing.T) {
 		t.Fatalf("report after recovery = %+v err=%v", report, err)
 	}
 }
+
+func TestBareMetalAndVMDeploymentsWithoutKubernetes(t *testing.T) {
+	for _, tcCase := range []struct {
+		name       string
+		targetType pb.DeploymentTargetType
+	}{
+		{name: "baremetal", targetType: pb.DeploymentTargetType_DEPLOYMENT_TARGET_TYPE_BARE_METAL},
+		{name: "vm", targetType: pb.DeploymentTargetType_DEPLOYMENT_TARGET_TYPE_VM},
+	} {
+		t.Run(tcCase.name, func(t *testing.T) {
+			pki := newTestPKI(t)
+			st := memory.New()
+			tc := startTestController(t, pki, st)
+			mgmt := pb.NewManagementServiceClient(tc.dial(t, "operator"))
+			ctx := context.Background()
+			targetName := "site-" + tcCase.name
+			if _, err := mgmt.UpsertDeploymentTarget(ctx, &pb.UpsertDeploymentTargetRequest{Target: &pb.DeploymentTarget{
+				Name: targetName, Type: tcCase.targetType, Region: "lab",
+			}}); err != nil {
+				t.Fatalf("UpsertDeploymentTarget: %v", err)
+			}
+			clusterName := "edge-" + tcCase.name
+			if _, err := mgmt.UpsertLBCluster(ctx, &pb.UpsertLBClusterRequest{Cluster: &pb.LBClusterConfig{
+				Name: clusterName, TargetRef: targetName, Nodes: []string{"node1"},
+				AllowedNamespaces: []string{"default"}, VipRanges: []string{"10.90.0.0/24"},
+			}}); err != nil {
+				t.Fatalf("UpsertLBCluster: %v", err)
+			}
+			web := testVIP("default", "web", clusterName, "10.90.0.10")
+			up, err := mgmt.UpsertVirtualIP(ctx, &pb.UpsertVirtualIPRequest{Vip: web})
+			if err != nil || !up.Changed {
+				t.Fatalf("UpsertVirtualIP create = %+v err=%v", up, err)
+			}
+			// Placement rules use the same schema/policy as Kubernetes.
+			badNS := testVIP("other", "bad", clusterName, "10.90.0.11")
+			if _, err := mgmt.UpsertVirtualIP(ctx, &pb.UpsertVirtualIPRequest{Vip: badNS}); status.Code(err) != codes.InvalidArgument {
+				t.Fatalf("out-of-namespace VIP error = %v, want InvalidArgument", err)
+			}
+			badRange := testVIP("default", "bad-range", clusterName, "10.91.0.11")
+			if _, err := mgmt.UpsertVirtualIP(ctx, &pb.UpsertVirtualIPRequest{Vip: badRange}); status.Code(err) != codes.InvalidArgument {
+				t.Fatalf("out-of-range VIP error = %v, want InvalidArgument", err)
+			}
+			if _, err := mgmt.DeleteLBCluster(ctx, &pb.DeleteLBClusterRequest{Name: clusterName}); status.Code(err) != codes.FailedPrecondition {
+				t.Fatalf("in-use cluster delete error = %v, want FailedPrecondition", err)
+			}
+
+			agentConn := tc.dial(t, "spiffe://"+tcCase.name+"/node1")
+			agent := enrollAgent(t, agentConn, targetName, clusterName, "node1")
+			stream := openStream(t, agentConn, agent.AgentUuid, 0)
+			snapshot := recvMessage(t, stream).GetSnapshot()
+			if snapshot == nil || len(snapshot.Vips) != 1 || snapshot.Vips[0].Address != "10.90.0.10" || snapshot.Target.GetType() != tcCase.targetType {
+				t.Fatalf("snapshot = %+v", snapshot)
+			}
+			rev := snapshot.Revision
+			if err := stream.Send(&pb.AgentMessage{Payload: &pb.AgentMessage_ApplyResult{ApplyResult: &pb.ApplyResult{Revision: rev, Status: pb.ApplyStatus_APPLY_STATUS_APPLIED}}}); err != nil {
+				t.Fatalf("ACK: %v", err)
+			}
+			if ack := recvMessage(t, stream).GetApplyAck(); ack == nil || !ack.Accepted {
+				t.Fatalf("ACK response = %+v", ack)
+			}
+			// Update and delete VIP through management API; Agent receives deltas.
+			webUpdated := testVIP("default", "web", clusterName, "10.90.0.10")
+			webUpdated.Backends = []*pb.BackendConfig{{Address: "10.0.0.5", Weight: 1}}
+			if _, err := mgmt.UpsertVirtualIP(ctx, &pb.UpsertVirtualIPRequest{Vip: webUpdated}); err != nil {
+				t.Fatalf("UpsertVirtualIP update: %v", err)
+			}
+			delta := recvMessage(t, stream).GetDelta()
+			if delta == nil || delta.BaseRevision != rev || delta.Revision != rev+1 || len(delta.UpsertVips) != 1 || delta.UpsertVips[0].Backends[0].Address != "10.0.0.5" {
+				t.Fatalf("update delta = %+v", delta)
+			}
+			rev = delta.Revision
+			if _, err := mgmt.DeleteVirtualIP(ctx, &pb.DeleteVirtualIPRequest{Namespace: "default", Name: "web"}); err != nil {
+				t.Fatalf("DeleteVirtualIP: %v", err)
+			}
+			delta = recvMessage(t, stream).GetDelta()
+			if delta == nil || delta.BaseRevision != rev || delta.Revision != rev+1 || len(delta.DeleteVips) != 1 || delta.DeleteVips[0].Name != "web" {
+				t.Fatalf("delete delta = %+v", delta)
+			}
+			if _, err := mgmt.DeleteLBCluster(ctx, &pb.DeleteLBClusterRequest{Name: clusterName}); err != nil {
+				t.Fatalf("DeleteLBCluster after VIP removal: %v", err)
+			}
+		})
+	}
+}
+
+func TestNodeAuthorizationRejectsCrossClusterReadsAndStatusWrites(t *testing.T) {
+	pki := newTestPKI(t)
+	st := memory.New()
+	tc := startTestController(t, pki, st)
+	mgmtConn := tc.dial(t, "operator")
+	mgmt := pb.NewManagementServiceClient(mgmtConn)
+	ctx := context.Background()
+	if _, err := mgmt.UpsertDeploymentTarget(ctx, &pb.UpsertDeploymentTargetRequest{Target: &pb.DeploymentTarget{
+		Name: "baremetal-a", Type: pb.DeploymentTargetType_DEPLOYMENT_TARGET_TYPE_BARE_METAL,
+	}}); err != nil {
+		t.Fatalf("UpsertDeploymentTarget: %v", err)
+	}
+	for _, cluster := range []*pb.LBClusterConfig{
+		{Name: "edge-a", TargetRef: "baremetal-a", Nodes: []string{"node1"}, AllowedNamespaces: []string{"default"}, VipRanges: []string{"10.90.0.0/24"}},
+		{Name: "edge-b", TargetRef: "baremetal-a", Nodes: []string{"node2"}, AllowedNamespaces: []string{"default"}, VipRanges: []string{"10.90.1.0/24"}},
+	} {
+		if _, err := mgmt.UpsertLBCluster(ctx, &pb.UpsertLBClusterRequest{Cluster: cluster}); err != nil {
+			t.Fatalf("UpsertLBCluster %s: %v", cluster.Name, err)
+		}
+	}
+	for _, vip := range []*pb.VirtualIPConfig{
+		testVIP("default", "a", "edge-a", "10.90.0.10"),
+		testVIP("default", "b", "edge-b", "10.90.1.10"),
+	} {
+		if _, err := mgmt.UpsertVirtualIP(ctx, &pb.UpsertVirtualIPRequest{Vip: vip}); err != nil {
+			t.Fatalf("UpsertVirtualIP %s: %v", vip.Name, err)
+		}
+	}
+	if _, err := mgmt.UpsertVirtualIP(ctx, &pb.UpsertVirtualIPRequest{Vip: testVIP("default", "a", "edge-b", "10.90.0.10")}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("reassign clusterRef error = %v, want InvalidArgument", err)
+	}
+
+	node1Conn := tc.dial(t, "spiffe://baremetal-a/node1")
+	node2Conn := tc.dial(t, "spiffe://baremetal-a/node2")
+	node1 := enrollAgent(t, node1Conn, "baremetal-a", "edge-a", "node1")
+	node2 := enrollAgent(t, node2Conn, "baremetal-a", "edge-b", "node2")
+
+	// A node identity cannot obtain a second registration for another cluster
+	// or another UUID, even when it supplies an explicit agentUuid.
+	if _, err := pb.NewAgentServiceClient(node1Conn).Enroll(ctx, &pb.EnrollAgentRequest{
+		AgentUuid: "22222222-2222-2222-2222-222222222222", TargetRef: "baremetal-a", ClusterRef: "edge-b", NodeName: "node2",
+	}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("cross-cluster enroll with new UUID code = %v, want PermissionDenied (err=%v)", status.Code(err), err)
+	}
+	if _, err := pb.NewAgentServiceClient(node1Conn).Enroll(ctx, &pb.EnrollAgentRequest{
+		AgentUuid: "33333333-3333-3333-3333-333333333333", TargetRef: "baremetal-a", ClusterRef: "edge-a", NodeName: "node1",
+	}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("duplicate UUID enroll code = %v, want PermissionDenied (err=%v)", status.Code(err), err)
+	}
+
+	// A node cannot open another node's stream or read/write its status.
+	impersonatingStream := openStream(t, node1Conn, node2.AgentUuid, 0)
+	if _, err := impersonatingStream.Recv(); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("cross-cluster stream code = %v, want PermissionDenied (err=%v)", status.Code(err), err)
+	}
+	if _, err := pb.NewManagementServiceClient(node1Conn).GetAgentReport(ctx, &pb.GetAgentReportRequest{AgentUuid: node2.AgentUuid}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("cross-cluster report read code = %v, want PermissionDenied (err=%v)", status.Code(err), err)
+	}
+
+	stream1 := openStream(t, node1Conn, node1.AgentUuid, 0)
+	snapshot1 := recvMessage(t, stream1).GetSnapshot()
+	if snapshot1 == nil || snapshot1.Cluster.GetName() != "edge-a" || len(snapshot1.Vips) != 1 || snapshot1.Vips[0].Name != "a" {
+		t.Fatalf("node1 snapshot = %+v, want only edge-a/a", snapshot1)
+	}
+	stream2 := openStream(t, node2Conn, node2.AgentUuid, 0)
+	snapshot2 := recvMessage(t, stream2).GetSnapshot()
+	if snapshot2 == nil || snapshot2.Cluster.GetName() != "edge-b" || len(snapshot2.Vips) != 1 || snapshot2.Vips[0].Name != "b" {
+		t.Fatalf("node2 snapshot = %+v, want only edge-b/b", snapshot2)
+	}
+	rev := snapshot1.Revision
+	if snapshot2.Revision != rev {
+		t.Fatalf("snapshot revisions differ: node1=%d node2=%d", rev, snapshot2.Revision)
+	}
+	for _, stream := range []pb.AgentService_StreamClient{stream1, stream2} {
+		if err := stream.Send(&pb.AgentMessage{Payload: &pb.AgentMessage_ApplyResult{ApplyResult: &pb.ApplyResult{
+			Revision: rev, Status: pb.ApplyStatus_APPLY_STATUS_APPLIED,
+		}}}); err != nil {
+			t.Fatalf("send ACK: %v", err)
+		}
+		if ack := recvMessage(t, stream).GetApplyAck(); ack == nil || !ack.Accepted {
+			t.Fatalf("ACK = %+v", ack)
+		}
+	}
+
+	// Updating edge-a reaches only node1; node2's next message is the
+	// heartbeat ack, never a cross-cluster delta.
+	updatedA := testVIP("default", "a", "edge-a", "10.90.0.10")
+	updatedA.Backends = []*pb.BackendConfig{{Address: "10.0.0.21", Weight: 1}}
+	if _, err := mgmt.UpsertVirtualIP(ctx, &pb.UpsertVirtualIPRequest{Vip: updatedA}); err != nil {
+		t.Fatalf("update edge-a VIP: %v", err)
+	}
+	delta1 := recvMessage(t, stream1).GetDelta()
+	if delta1 == nil || delta1.BaseRevision != rev || delta1.Revision != rev+1 || len(delta1.UpsertVips) != 1 || delta1.UpsertVips[0].Name != "a" {
+		t.Fatalf("node1 delta = %+v", delta1)
+	}
+	if err := stream2.Send(&pb.AgentMessage{Payload: &pb.AgentMessage_Heartbeat{Heartbeat: &pb.AgentHeartbeat{AppliedRevision: rev}}}); err != nil {
+		t.Fatalf("node2 heartbeat: %v", err)
+	}
+	if hb := recvMessage(t, stream2).GetHeartbeatAck(); hb == nil || hb.Revision != rev+1 || !hb.ResyncRequired {
+		t.Fatalf("node2 heartbeat after edge-a update = %+v, want heartbeat ack without edge-a delta", hb)
+	}
+
+	// ACK node1's delta, then update edge-b and verify the reverse direction.
+	if err := stream1.Send(&pb.AgentMessage{Payload: &pb.AgentMessage_ApplyResult{ApplyResult: &pb.ApplyResult{
+		Revision: rev + 1, Status: pb.ApplyStatus_APPLY_STATUS_APPLIED,
+	}}}); err != nil {
+		t.Fatalf("node1 ACK delta: %v", err)
+	}
+	if ack := recvMessage(t, stream1).GetApplyAck(); ack == nil || !ack.Accepted || ack.Revision != rev+1 {
+		t.Fatalf("node1 delta ACK = %+v", ack)
+	}
+	updatedB := testVIP("default", "b", "edge-b", "10.90.1.10")
+	updatedB.Backends = []*pb.BackendConfig{{Address: "10.0.0.22", Weight: 1}}
+	if _, err := mgmt.UpsertVirtualIP(ctx, &pb.UpsertVirtualIPRequest{Vip: updatedB}); err != nil {
+		t.Fatalf("update edge-b VIP: %v", err)
+	}
+	delta2 := recvMessage(t, stream2).GetDelta()
+	if delta2 == nil || delta2.BaseRevision != rev+1 || delta2.Revision != rev+2 || len(delta2.UpsertVips) != 1 || delta2.UpsertVips[0].Name != "b" {
+		t.Fatalf("node2 delta = %+v, want base %d revision %d", delta2, rev+1, rev+2)
+	}
+	if err := stream1.Send(&pb.AgentMessage{Payload: &pb.AgentMessage_Heartbeat{Heartbeat: &pb.AgentHeartbeat{AppliedRevision: rev + 1}}}); err != nil {
+		t.Fatalf("node1 heartbeat: %v", err)
+	}
+	if hb := recvMessage(t, stream1).GetHeartbeatAck(); hb == nil || hb.Revision != rev+2 || !hb.ResyncRequired {
+		t.Fatalf("node1 heartbeat after edge-b update = %+v, want heartbeat ack without edge-b delta", hb)
+	}
+}

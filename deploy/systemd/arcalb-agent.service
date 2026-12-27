@@ -1,0 +1,33 @@
+[Unit]
+Description=arca-lb Agent
+Documentation=https://github.com/akam1o/arca-lb
+After=network-online.target vpp.service frr.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=arcalb
+Group=arcalb
+EnvironmentFile=-/etc/arca-lb/agent.env
+ExecStart=/usr/local/bin/arcalb-agent --config=/etc/arca-lb/agent.yaml
+Restart=on-failure
+RestartSec=2s
+LimitNOFILE=65536
+# VPP API/CLI sockets and FRR vty sockets may be owned by root/vpp/frr;
+# CAP_DAC_OVERRIDE permits access without running as root. NET_RAW is needed
+# for ping health checks.
+AmbientCapabilities=CAP_NET_RAW CAP_DAC_OVERRIDE
+CapabilityBoundingSet=CAP_NET_RAW CAP_DAC_OVERRIDE
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+StateDirectory=arca-lb
+ReadWritePaths=-/run/vpp -/run/frr -/var/lib/arca-lb
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

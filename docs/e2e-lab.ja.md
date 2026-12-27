@@ -198,6 +198,27 @@ v0.15.0 のマルチ LB クラスタ配置・分離・障害復旧検証（`ENAB
 クリーンアップ、使用中クラスタ削除保護、internal 全停止・復旧中の default 通信/status
 維持を確認します。詳細は [複数 LB クラスタの一元管理](./multi-cluster.ja.md) を参照してください。
 
+v0.20.0 の Kubernetes なしベアメタル/VM 展開検証（`ENABLE_MULTI_CLUSTER=1` が必要。
+VPP の sysctl が 1024 × 2 MiB HugePages を確保するため lb03/lb04 は 4 GiB RAM。
+`create-lab.sh` も 4 GiB で作成するよう更新済み）:
+
+```bash
+VERSION=v0.20.0-rc1 make packages
+VERSION=v0.20.0 make packages
+OLD_VERSION=v0.20.0-rc1 NEW_VERSION=v0.20.0 \
+  ./test/e2e/proxmox/baremetal-vm-tests.sh
+```
+
+スクリプトは `arcalb-cp` の Docker で外部 etcd（Kubernetes 外）を起動し、物理
+`pve01` ホストに Controller とベアメタル Agent パッケージを導入、`lb03`/`lb04`
+の `k3s-agent` を停止して systemd の VPP/FRR Agent パッケージを実行します。
+`arcalbctl` で `BareMetal`/`VM` の target・cluster・VIP を管理し、ノード認可
+（Agent 証明書の `ManagementService` 呼び出しが `PermissionDenied`、他クラスタの
+VPP に VIP が現れないこと）、両 Backend への GRE4 通信、両 VM の OS 再起動、
+Agent/Controller パッケージの更新・切り戻しを確認します。終了時はテストサービスを
+停止し `k3s-agent` を復元します（`KEEP_LAB=1` で保持）。詳細は
+[ベアメタル・VM への展開](./bare-metal-vm.ja.md) を参照してください。
+
 v0.12.0 の HA Operator フェイルオーバー（leader Lease の切替、VIP 通信継続、
 status reconcile）と Helm chart 検証は次で実行します。
 
@@ -243,6 +264,12 @@ Helm の導入/アップグレード/ロールバックは [インストール�
   [高可用性と障害復旧の検証](./ha-recovery.ja.md) を参照してください
 
 - v0.15.0 の `multi-cluster-tests.sh` が 2 クラスタ × 2 ノード（`default`: lb01/lb02、`internal`: lb03/lb04）で PASS。同時 CRUD の分離、対象外 VPP/BGP 状態 0 件、配置拒否、`clusterRef` 不変、移行クリーンアップ、使用中クラスタ削除保護、internal 全停止・復旧中の default 継続を確認。[複数 LB クラスタの一元管理](./multi-cluster.ja.md) を参照。
+- v0.20.0 の `baremetal-vm-tests.sh` が PASS。物理 `pve01` で Controller `v0.20.0-rc1` → `v0.20.0` → 切り戻し、`arcalb-cp` の Docker で外部 etcd（Kubernetes なし）、`lb03`/`lb04`（`k3s-agent` 停止）で VPP 25.10 / FRR 10.7 の systemd Agent を検証:
+  - `BareMetal`（`pve01`、noop データプレーン）の VIP 作成・更新・削除 revision 5–7 は 0–1 秒で適用。VM（`lb03`/`lb04`）の VIP 作成・更新・削除 revision 8–12 は 0–2 秒で適用され、VPP/FRR/BGP 状態の追加・撤回は 0–1 秒、GRE4 HTTP 通信は両 Backend に到達。
+  - Agent 証明書は `ManagementService` で `PermissionDenied`、ベアメタル VIP は VM の VPP に存在しないことを確認。
+  - OS 再起動: `lb03` は 9 秒、`lb04` は 8 秒で新しい boot ID で復帰。両 Agent は revision 12 を 1 秒で適用し、VPP は 3–4 秒で VIP を復元、FRR 経路とクライアント HTTP も復旧。
+  - Agent パッケージ `v0.20.0-rc1 → v0.20.0 → v0.20.0-rc1` と Controller パッケージ更新・切り戻しで、設定・UUID・revision 12・通信を保持し、登録バージョンがパッケージバージョンに更新されることを確認。物理 `pve01` の Agent 更新・切り戻しも PASS。
+  - 共有 Proxmox ホスト `pve01` の OS 再起動は実施せず、物理ホストではパッケージ/systemd/コントロールプレーン経路を、VPP/FRR を含む OS 再起動復旧は専用 VM LB ノードで確認。
 
 ### ラボ削除
 
@@ -270,6 +297,7 @@ REMOVE_BRIDGE=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.s
 | `test/e2e/proxmox/ha-operator-tests.sh` | HA Operator leader フェイルオーバーと status 復旧テスト |
 | `test/e2e/proxmox/restart-recovery-tests.sh` | v0.14.0 Agent 再起動時の古い経路/VPP クリーンアップ時間計測 |
 | `test/e2e/proxmox/multi-cluster-tests.sh` | v0.15.0 複数 LB クラスタの配置・分離・移行・障害復旧検証 |
+| `test/e2e/proxmox/baremetal-vm-tests.sh` | v0.20.0 ベアメタル/VM の systemd パッケージ、CRUD、認可、再起動、更新・切り戻し検証 |
 | `test/helm/chart-test.sh` | Helm chart の lint/render/HA/セキュリティ検証 |
 | `test/e2e/proxmox/conn_probe.py` | 障害テスト用 keep-alive 接続プローブ |
 | `test/e2e/proxmox/destroy-lab.sh` | ラボ VM の削除 |

@@ -902,3 +902,17 @@ routing:
 		t.Fatal("LoadV2Config accepted controller source without endpoint/credentials")
 	}
 }
+
+func TestLoadV2ConfigBareMetalControllerExample(t *testing.T) {
+	path := filepath.Join("..", "..", "..", "deploy", "config", "agent-controller.example.yaml")
+	cfg, err := LoadV2Config(path)
+	if err != nil {
+		t.Fatalf("LoadV2Config(%s): %v", path, err)
+	}
+	if cfg.Agent.Source != "controller" || cfg.Controller.TargetRef != "baremetal-site" || cfg.Controller.ClusterRef != "default" {
+		t.Fatalf("example controller config = %+v", cfg.Controller)
+	}
+	if cfg.DataPlane.Type != "vpp" || cfg.Routing.Type != "frr" {
+		t.Fatalf("example dataplane/routing = %s/%s", cfg.DataPlane.Type, cfg.Routing.Type)
+	}
+}

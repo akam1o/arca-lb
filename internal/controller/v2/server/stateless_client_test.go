@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"sync/atomic"
@@ -251,5 +252,63 @@ func TestStatelessClientReconnectDeltaAfterControllerOutage(t *testing.T) {
 		t.Logf("post-restart delta convergence: %s", time.Since(reconnectStart))
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for post-restart revision 2")
+	}
+}
+
+type failOnceDP struct {
+	dataplane.DataPlane
+	remaining atomic.Int32
+	attempts  atomic.Int64
+}
+
+func (d *failOnceDP) ApplyVIP(ctx context.Context, vip *v1alpha1.VirtualIP, healthy []v1alpha1.BackendSpec) error {
+	d.attempts.Add(1)
+	if d.remaining.Add(-1) >= 0 {
+		return fmt.Errorf("data plane not ready")
+	}
+	return d.DataPlane.ApplyVIP(ctx, vip, healthy)
+}
+
+func TestStatelessClientRetriesAfterApplyFailure(t *testing.T) {
+	pki := newTestPKI(t)
+	st := memory.New()
+	tc := startTestController(t, pki, st)
+	mgmt := pb.NewManagementServiceClient(tc.dial(t, "operator"))
+	importInitial(t, mgmt, testVIP("default", "web", "public", "10.80.0.100"))
+
+	certFile, keyFile := pki.clientFiles(t, "spiffe://arca/agent/lb1")
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	dp := &failOnceDP{DataPlane: dataplane.NewNoop()}
+	dp.remaining.Store(1)
+	applier := stateless.NewApplier(dp, routing.NewNoop(), nil, logger)
+	client, err := stateless.NewClient(stateless.ClientConfig{
+		Endpoint: tc.addr, CertFile: certFile, KeyFile: keyFile, CAFile: pki.caFile,
+		TargetRef: "k8s-a", ClusterRef: "public", NodeName: "lb1", Version: "0.20.0",
+		Capabilities:      []string{"controller-source", "full-snapshot", "ack-nack", "stateless"},
+		HeartbeatInterval: 20 * time.Millisecond, ReconnectMin: 10 * time.Millisecond, ReconnectMax: 20 * time.Millisecond,
+	}, applier, logger)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	defer func() { _ = client.Close() }()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	synced := make(chan int64, 4)
+	go func() {
+		_ = client.Run(ctx, func() { synced <- client.LastAppliedRevision() })
+	}()
+	select {
+	case rev := <-synced:
+		if rev != 1 {
+			t.Fatalf("applied revision = %d, want 1", rev)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for retry after failed apply")
+	}
+	if dp.attempts.Load() < 2 {
+		t.Fatalf("ApplyVIP attempts = %d, want at least 2 (failed then retried)", dp.attempts.Load())
+	}
+	if applier.LastGoodCount() != 1 {
+		t.Fatalf("last good count = %d, want 1", applier.LastGoodCount())
 	}
 }

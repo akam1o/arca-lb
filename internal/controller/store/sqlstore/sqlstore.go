@@ -113,9 +113,57 @@ func (s *Store) rebind(query string) string {
 	return b.String()
 }
 
-// Migrate applies all pending embedded migrations for the dialect.
+// Migrate applies all pending embedded migrations for the dialect. Active-active
+// Controllers can start against the same fresh database concurrently, so
+// migrations are serialized with a dialect-specific advisory lock held on one
+// pinned connection for the whole migration pass.
 func (s *Store) Migrate(ctx context.Context) error {
-	if _, err := s.db.ExecContext(ctx, s.rebind("CREATE TABLE IF NOT EXISTS schema_migrations (version VARCHAR(255) NOT NULL PRIMARY KEY, applied_at TIMESTAMP NOT NULL)")); err != nil {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to acquire migration connection: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+	if err := s.acquireMigrationLock(ctx, conn); err != nil {
+		return err
+	}
+	defer s.releaseMigrationLock(conn)
+	return s.migrateLocked(ctx, conn)
+}
+
+func (s *Store) acquireMigrationLock(ctx context.Context, conn *sql.Conn) error {
+	switch s.dialect {
+	case "mysql":
+		var acquired sql.NullInt64
+		if err := conn.QueryRowContext(ctx, "SELECT GET_LOCK(?, 30)", "arca_lb_controller_migrations").Scan(&acquired); err != nil {
+			return fmt.Errorf("failed to acquire MySQL migration lock: %w", err)
+		}
+		if !acquired.Valid || acquired.Int64 != 1 {
+			return fmt.Errorf("timed out acquiring MySQL migration lock")
+		}
+	case "postgres":
+		var ignored any
+		if err := conn.QueryRowContext(ctx, "SELECT pg_advisory_lock($1)", int64(0x61726361)).Scan(&ignored); err != nil {
+			return fmt.Errorf("failed to acquire PostgreSQL migration lock: %w", err)
+		}
+	}
+	return nil
+}
+
+func (s *Store) releaseMigrationLock(conn *sql.Conn) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	switch s.dialect {
+	case "mysql":
+		var released sql.NullInt64
+		_ = conn.QueryRowContext(ctx, "SELECT RELEASE_LOCK(?)", "arca_lb_controller_migrations").Scan(&released)
+	case "postgres":
+		var released sql.NullBool
+		_ = conn.QueryRowContext(ctx, "SELECT pg_advisory_unlock($1)", int64(0x61726361)).Scan(&released)
+	}
+}
+
+func (s *Store) migrateLocked(ctx context.Context, conn *sql.Conn) error {
+	if _, err := conn.ExecContext(ctx, s.rebind("CREATE TABLE IF NOT EXISTS schema_migrations (version VARCHAR(255) NOT NULL PRIMARY KEY, applied_at TIMESTAMP NOT NULL)")); err != nil {
 		return fmt.Errorf("failed to create schema_migrations: %w", err)
 	}
 	entries, err := migrationFS.ReadDir("migrations/" + s.dialect)
@@ -132,7 +180,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 	for _, name := range versions {
 		version := strings.TrimSuffix(name, ".sql")
 		var exists int
-		err := s.db.QueryRowContext(ctx, s.rebind("SELECT 1 FROM schema_migrations WHERE version = ?"), version).Scan(&exists)
+		err := conn.QueryRowContext(ctx, s.rebind("SELECT 1 FROM schema_migrations WHERE version = ?"), version).Scan(&exists)
 		if err == nil {
 			continue
 		}
@@ -144,11 +192,11 @@ func (s *Store) Migrate(ctx context.Context) error {
 			return fmt.Errorf("failed to read migration %s: %w", version, err)
 		}
 		for _, statement := range splitStatements(string(data)) {
-			if _, err := s.db.ExecContext(ctx, statement); err != nil {
+			if _, err := conn.ExecContext(ctx, statement); err != nil {
 				return fmt.Errorf("failed to apply migration %s: %w", version, err)
 			}
 		}
-		if _, err := s.db.ExecContext(ctx, s.rebind("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)"), version, time.Now().UTC()); err != nil {
+		if _, err := conn.ExecContext(ctx, s.rebind("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)"), version, time.Now().UTC()); err != nil {
 			return fmt.Errorf("failed to record migration %s: %w", version, err)
 		}
 	}

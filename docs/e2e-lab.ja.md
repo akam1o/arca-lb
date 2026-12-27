@@ -180,7 +180,7 @@ RUN_BULK=0 RUN_TRAFFIC=1 ./test/e2e/proxmox/performance-tests.sh
 RUN_BULK=1 RUN_TRAFFIC=0 VIP_COUNT=200 BULK_CYCLES=3 ./test/e2e/proxmox/performance-tests.sh
 ./test/e2e/proxmox/restart-recovery-tests.sh
 ./test/e2e/proxmox/set-lb-cores.sh 1
-DURATION_SECONDS=600 ./test/e2e/proxmox/endurance-tests.sh
+DURATION_SECONDS=600 ./test/e2e/proxmox/legacy-kubernetes-endurance-tests.sh
 ```
 
 手順・実測値・ボトルネック・検証済み範囲は
@@ -286,6 +286,34 @@ HELM_BIN=/path/to/helm ./test/e2e/proxmox/helm-upgrade-tests.sh
   順次 v0.23.0-rc1 まで更新し、各段階で直前リリースへ切り戻しながら通信プローブ、
   CRD/VIP 保持、経路を確認します。
 
+v0.24.0 の Controller 10 分回帰テスト（`ENABLE_MULTI_CLUSTER=1` ラボ、
+`VERSION=v0.24.0-rc1` パッケージ、`arcalb-cp` の Docker に etcd/PostgreSQL/MySQL
+イメージ、ラボへの SSH アクセスが必要。Kubernetes や `kubectl` には依存しません）:
+
+```bash
+VERSION=v0.24.0-rc1 make packages
+DURATION_SECONDS=600 VIP_COUNT=100 CHANGE_INTERVAL=5 STORAGE_BACKEND=all \
+  RESULTS_DIR=/tmp/arcalb-v024 ./test/e2e/proxmox/endurance-tests.sh
+```
+
+スクリプトは `pve01` で Controller A を systemd の `arcalb-controller` サービス
+（`:9443` gRPC、`:9444` REST、metrics `127.0.0.1:19100`）として、Controller B を
+別プロセス（`:9543` gRPC、REST 無効、metrics `127.0.0.1:19101`）として起動し、
+1 つの外部 etcd/MySQL/PostgreSQL バックエンドを共有します。`lb03`/`lb04` の
+systemd Agent はそれぞれ別の Controller に接続し、実 VPP/FRR と GRE4 通信を
+動かします。代表構成として 100 個の固定 VIP（`10.90.0.1`-`10.90.0.100`）と
+1 個の切替 VIP（`10.82.0.102`）を作成し、切替 VIP のバックエンドを 1 個と
+2 個の間で 5 秒ごとに 600 秒切り替えます。クライアント VM は送信元ポートを
+毎回新しくして通信をプローブし（以前のバックエンドへの VPP LB フローテーブル
+親和性を除外）、ドライバーは REST コミット、認証付き status API からの各 Agent
+ACK、実測した通信変化を同一クロックで記録します。アナライザーは測定欠落、NACK、
+再起動、定常通信失敗、誤配送、VIP/経路の欠落や古い状態で失敗します。
+`KEEP_LAB=1` でない限り終了時に `lb03`/`lb04` の `k3s-agent` と元のラボ構成を
+復元します。旧 kubectl 連続稼働試験は `legacy-kubernetes-endurance-tests.sh` に
+移動しました。条件と結果は
+[性能・スケーラビリティ検証](./performance.ja.md#v0240-controller-回帰テスト)
+を参照してください。
+
 v0.12.0 の HA Operator フェイルオーバー（leader Lease の切替、VIP 通信継続、
 status reconcile）と Helm chart 検証は次で実行します。
 
@@ -385,6 +413,25 @@ Helm の導入/アップグレード/ロールバックは [インストール�
     0.2 秒間隔の通信プローブは各更新/切り戻しで 0–4 サンプル失敗、最大ギャップ
     1420–1428 ms で、準備完了後に欠落・古い経路はなかった。
 
+- v0.24.0 の Controller 回帰試験が 3 つのストレージバックエンドすべてで PASS:
+  - `endurance-tests.sh` は各バックエンドで 600 秒間、`pve01` の Controller A/B と
+    `lb03`/`lb04` の systemd Agent を、外部 etcd v3.5.17、PostgreSQL 16、MySQL
+    8.0.32 のいずれかを共有させて実行しました。各実行で 100 個の固定 VIP と
+    `10.82.0.102` の切替 VIP を作成し、5 秒ごとの backend 変更を 120 回完了、
+    HTTP プローブは etcd 5,695、PostgreSQL 5,979、MySQL 5,996 リクエストでした。
+  - コミット avg/p95 は etcd 11.8/15.0 ms、PostgreSQL 10.2/13.3 ms、MySQL
+    12.4/15.7 ms。各 Agent ACK avg/p95 は etcd 5.4/7.6 と 5.0/6.7 ms、
+    PostgreSQL 45.6/47.3 と 103.5/107.0 ms、MySQL 78.2/86.0 と 73.2/76.4 ms。
+    実通信変化 avg/p95 はそれぞれ 606/1088、623/1063、613/1053 ms でした。
+  - ストレージコミットレイテンシ avg/p95 は etcd 4.1/10 ms、PostgreSQL
+    4.7/10 ms、MySQL 6.5/10 ms で、コミットエラー 0、NACK 0、適用 ACK は各
+    バックエンド 240 でした。Controller CPU は 0.007 コア以下、ピーク RSS は
+    38.8 MB 以下、Agent CPU は 0.013 コア以下、ピーク RSS は 53.6 MB 以下でした。
+  - 全実行で予期しない再起動、測定欠落、定常通信失敗、遷移中失敗、誤配送、経路
+    欠落、切替 VIP/経路の残存は 0 件で、元のラボ k3s クラスタと VIP を復元しました。
+    新しい MySQL への 2 Controller 同時起動でマイグレーション競合が見つかり、
+    advisory lock による直列化と同時起動統合テストで修正しました。
+
 ### ラボ削除
 
 ```bash
@@ -405,7 +452,10 @@ REMOVE_BRIDGE=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.s
 | `test/e2e/proxmox/chaos-tests.sh` | Agent ローカル DB 破損、ディスク枯渇、Operator 停止、Kubernetes API サーバ停止の検証 |
 | `test/e2e/proxmox/observability-tests.sh` | v0.10.0 メトリクス、Conditions/Events、診断バンドルの検証 |
 | `test/e2e/proxmox/performance-tests.sh` | v0.11.0 通信・一括 VIP スケーラビリティ試験 |
-| `test/e2e/proxmox/endurance-tests.sh` | v0.11.0 長時間連続稼働試験 |
+| `test/e2e/proxmox/legacy-kubernetes-endurance-tests.sh` | 旧 v0.11.0 kubectl ベース長時間連続稼働試験 |
+| `test/e2e/proxmox/endurance-tests.sh` | v0.24.0 10 分 Controller 回帰テスト（etcd/PostgreSQL/MySQL、kubectl 不要） |
+| `test/e2e/proxmox/controller_regression_driver.py` | v0.24.0 クライアント側 REST 変更・通信プローブドライバー |
+| `test/e2e/proxmox/analyze_controller_regression.py` | v0.24.0 回帰サマリー検証（測定欠落で失敗） |
 | `test/e2e/proxmox/set-lb-cores.sh` | LB VM の vCPU コア数変更用スクリプト |
 | `test/e2e/proxmox/perf-server/` | 固定長応答用の軽量 Go HTTP サーバー |
 | `test/e2e/proxmox/ha-operator-tests.sh` | HA Operator leader フェイルオーバーと status 復旧テスト |

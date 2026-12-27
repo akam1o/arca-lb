@@ -78,21 +78,12 @@ sequenceDiagram
 
 | バージョン | 優先度 | 目標 |
 | --- | --- | --- |
-| v0.24.0 | P0 | Controller と 3 種のストレージで 10 分間の回帰試験を自動化する |
 | v0.25.0 | P0 | 負荷中の障害復旧と監視を検証し、v1.0 の対応範囲を確定する |
 | v1.0.0-rc.1 | P0 | 配布物で 10 分間の負荷試験と更新・切り戻しを行う |
 | v1.0.0 | P0 | 本番運用に必要なリリース条件を満たす |
 | v1.x 以降 | P2 | 利用者の需要と検証結果に応じて機能を拡張する |
 
 P0 は最優先の作業とリリースの必須条件、P1 は本番運用に向けて進める作業、P2 は将来の候補です。
-
-## v0.24.0：Controller 経由の 10 分間の回帰試験
-
-[v0.14.0 の 200 VIP 試験](docs/performance.ja.md) は Controller 導入前の結果です。現行の配布経路では固定した代表構成でリリース間の変化を追います。
-
-- [ ] **最初の Issue：** [耐久試験](test/e2e/proxmox/endurance-tests.sh) の `kubectl` 依存を分離し、Controller 2 台と systemd Agent 2 台で 600 秒の通信・定期更新を実行する。Revision 確定、各 Agent の ACK、実通信への反映を別々に計測し、計測不能は失敗とする。
-- [ ] etcd・PostgreSQL・MySQL で同じ代表構成を各 10 分間試し、配布遅延、NACK、DB 書き込み時間、各プロセスの CPU・RSS を記録する。
-- [ ] **完了条件：** 予期しない再起動、収束失敗、残存経路、誤配信が各 0 件であることを確認し、試験条件と結果を公開する。
 
 ## v0.25.0：負荷中の復旧とサポート範囲
 
@@ -114,7 +105,15 @@ v0.23.0 からの保留項目です。専用ラボで合格するまで該当構
 - [ ] 実 OpenStack で [Octavia](docs/octavia-compatibility.ja.md) の Tempest を実行し、作成・更新・削除と状態再同期を検証する。
 - [ ] [IPv6 / Dual Stack](docs/ipv6-dual-stack.ja.md) の疎通、経路撤回・再広報をアドレスファミリー別に検証する。
 
-## 実装履歴（v0.16.0〜v0.23.0）
+## 実装履歴（v0.16.0〜v0.24.0）
+
+## v0.24.0：Controller 経由の 10 分間の回帰試験
+
+[v0.14.0 の 200 VIP 試験](docs/performance.ja.md) は Controller 導入前の結果です。現行の配布経路では固定した代表構成でリリース間の変化を追います。
+
+- [x] **最初の Issue：** [耐久試験](test/e2e/proxmox/endurance-tests.sh) の `kubectl` 依存を分離し、Controller 2 台と systemd Agent 2 台で 600 秒の通信・定期更新を実行する。Revision 確定、各 Agent の ACK、実通信への反映を別々に計測し、計測不能は失敗とする。旧 kubectl 連続稼働試験は `legacy-kubernetes-endurance-tests.sh` に移動し、新スクリプトは `pve01` の Controller A/B、`lb03`/`lb04` の systemd Agent、クライアントドライバーで REST コミット、各 Agent ACK、実通信変化を同一クロックで計測し、測定欠落、NACK、再起動、誤配送で失敗します。Controller Prometheus メトリクスはストレージコミット時間・エラーと Agent 適用結果を公開します。
+- [x] etcd・PostgreSQL・MySQL で同じ代表構成を各 10 分間試し、配布遅延、NACK、DB 書き込み時間、各プロセスの CPU・RSS を記録する。3 バックエンドとも 600 秒、100 固定 VIP と 1 切替 VIP、120 回変更で PASS：コミット avg/p95 は etcd 11.8/15.0 ms、PostgreSQL 10.2/13.3 ms、MySQL 12.4/15.7 ms、NACK とコミットエラー 0、適用 ACK 240、Controller CPU 0.007 コア以下、ピーク RSS 38.8 MB 以下、Agent CPU 0.013 コア以下、ピーク RSS 53.6 MB 以下。新規 MySQL への 2 Controller 同時起動でマイグレーション競合が見つかり、advisory lock による直列化と同時起動統合テストで修正しました。
+- [x] **完了条件：** 予期しない再起動、収束失敗、残存経路、誤配信が各 0 件であることを確認し、試験条件と結果を公開する。全実行で予期しない再起動、定常・遷移中の通信失敗、誤配送、経路欠落、切替 VIP/経路の残存は 0 件で、条件と結果を [性能・スケーラビリティ検証](docs/performance.ja.md) と [E2E 検証環境](docs/e2e-lab.ja.md) に公開しました。
 
 ## v0.16.0：Controller 基盤・Storage Interface・etcd
 
@@ -231,7 +230,7 @@ v0.23.0 からの保留項目です。専用ラボで合格するまで該当構
 - [x] パケットサイズ、CPU コア数、NUMA、HugePages、DPDK の設定による差を比較する。64 B / 1 KiB / 64 KiB と LB vCPU 1/2/4 を測定（2 vCPU 超の改善なし。VPP 単一 main thread・AF_PACKET・backend 律速）。ラボは NUMA 1 ノード・DPDK プラグインなしのため、NUMA/HugePages/DPDK の制約と本番向け指針を [性能とスケーラビリティの検証](docs/performance.ja.md) に記載。
 - [x] VIP 作成から通信開始までの時間と、大量更新後の収束時間を測定する。単一 VIP 作成から初回通信まで約 1 秒。100 VIP/200 backend で作成 20 秒・更新 30 秒・削除 21 秒、200 VIP は 73 秒で収束したが Agent restart を観測、500-1,000 VIP は 2 vCPU/4 GiB ラボで timeout/OOM（詳細は [性能とスケーラビリティの検証](docs/performance.ja.md)）。
 - [x] ヘルスチェックと Agent の CPU・メモリ使用量、goroutine 数、Kubernetes API への負荷を測定する。100 VIP 実行で Agent 0.07 cores、RSS 55-64 MB、goroutine 238-243、API 119.5 req/s 全体 / virtualips 79.2 req/s。client-go 既定 QPS 5/Burst 10 のスロットリングを確認し `kubernetes.qps`/`burst`（既定 50/100）を追加、1,000 VIP では OOM を確認。詳細は [性能とスケーラビリティの検証](docs/performance.ja.md)。
-- [x] 長時間連続稼働でリソースリークや性能劣化を調べる。`test/e2e/proxmox/endurance-tests.sh` を追加し、継続通信付き 600 秒 soak を実施。結果・しきい値・リソース増加サマリーは [性能とスケーラビリティの検証](docs/performance.ja.md) に記載。
+- [x] 長時間連続稼働でリソースリークや性能劣化を調べる。`test/e2e/proxmox/legacy-kubernetes-endurance-tests.sh` を追加し、継続通信付き 600 秒 soak を実施。結果・しきい値・リソース増加サマリーは [性能とスケーラビリティの検証](docs/performance.ja.md) に記載。
 
 **完了条件：** 測定環境、実行手順、結果、ボトルネックを公開し、規模別の推奨構成と検証済みの運用範囲を示す。
 

@@ -79,7 +79,7 @@ RUN_BULK=0 RUN_TRAFFIC=1 RESULTS_DIR=/tmp/arcalb-perf RESULT_LABEL=cores1 \
 
 ```bash
 DURATION_SECONDS=600 SAMPLE_INTERVAL=30 RESULTS_DIR=/tmp/arcalb-endurance RESULT_LABEL=cores2 \
-  ./test/e2e/proxmox/endurance-tests.sh
+  ./test/e2e/proxmox/legacy-kubernetes-endurance-tests.sh
 ```
 
 Runs continuous `wrk` traffic through the GRE4 VIP while sampling Agent CPU,
@@ -210,7 +210,7 @@ General guidance:
 
 ## Endurance results
 
-See `test/e2e/proxmox/endurance-tests.sh` and the results below (600 s soak
+See `test/e2e/proxmox/legacy-kubernetes-endurance-tests.sh` and the results below (600 s soak
 with continuous HTTP traffic; raw CSV and `summary-cores2.txt` are generated
 under `RESULTS_DIR`):
 
@@ -300,6 +300,79 @@ stale VPP VIPs before becoming Ready; no manual cleanup was required.
   (200 backends / 400 backends respectively) on 2 vCPU/4 GiB LB VMs with
   Agent memory limit 512 MiB, `kubernetes.qps=50`, `burst=100`. Larger sizes
   require a separate configuration benchmark before being published.
+
+## v0.24.0 Controller regression
+
+The v0.24.0 regression test runs the Controller distribution path for 600
+seconds on each external storage backend with two active-active Controllers
+and two systemd Agents. It has no Kubernetes or `kubectl` dependency. See
+[E2E Verification Environment](./e2e-lab.md) for the lab procedure.
+
+### Conditions
+
+| Item | Value |
+| --- | --- |
+| Date | 2026-12-27 |
+| Version | `v0.24.0-rc1` packages built from this repository |
+| Controllers | Controller A systemd `arcalb-controller` on `pve01` (`:9443` gRPC, `:9444` REST, metrics `127.0.0.1:19100`); Controller B second process on `pve01` (`:9543` gRPC, REST disabled, metrics `127.0.0.1:19101`) |
+| Storage | etcd `v3.5.17`, PostgreSQL `16-alpine`, MySQL `8.0.32` containers on `arcalb-cp`, one backend per run, shared by both Controllers |
+| Agents | systemd `arcalb-agent` on `lb03` (-> Controller A) and `lb04` (-> Controller B), real VPP `25.10` / FRR `10.x`, GRE4 traffic; heartbeat 2 s, status freshness 8 s, reconnect 0.5-3 s |
+| Representative configuration | 100 steady GRE4 VIPs (`10.90.0.1`-`10.90.0.100`) plus one toggle VIP (`10.82.0.102`), backends `10.80.0.11`/`10.80.0.12`; toggle changes between one and two backends every 5 s (120 changes per run) |
+| Traffic probe | 10 HTTP requests/s on the client VM to `10.82.0.102:80`, each request bound to a fresh source port so VPP LB 5-tuple flow-table affinity from a previous backend cannot be counted as stale configuration |
+| Measurement | One client monotonic clock for REST commit, each Agent ACK observed from authenticated `/api/v1/vips/default/reg-toggle/status`, and observed backend traffic change; Controller metrics scraped every 10 s for storage commit histogram, errors, apply results, CPU and RSS |
+| Failure rules | Fail on any missing measurement, NACK, storage commit error, unexpected restart, steady traffic failure, misdelivery, missing VIP/route or stale toggle VIP/route |
+
+### Distribution and storage write latency
+
+All values are milliseconds. Commit is the client REST request duration; ACK is
+the delay from commit completion to the Controller status showing that Agent's
+applied revision; traffic change is the delay to observe the new backend set.
+Database write latency is the Controller `arca_controller_storage_commit_duration_seconds`
+histogram delta; p95 is the Prometheus bucket upper bound.
+
+| Backend | Commit avg / p95 / max | lb03 ACK avg / p95 / max | lb04 ACK avg / p95 / max | Traffic change avg / p95 / max | DB write avg / p95 | Commit count | Commit errors | NACKs | Applied ACKs |
+| --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| etcd | 11.829 / 15.001 / 18.448 | 5.376 / 7.649 / 21.209 | 5.028 / 6.748 / 18.667 | 606.040 / 1087.749 / 2722.830 | 4.128 / 10.0 | 120 | 0 | 0 | 240 |
+| PostgreSQL | 10.159 / 13.266 / 16.271 | 45.569 / 47.256 / 335.903 | 103.498 / 106.959 / 499.306 | 623.020 / 1062.908 / 2065.617 | 4.705 / 10.0 | 121 | 0 | 0 | 240 |
+| MySQL | 12.414 / 15.734 / 32.650 | 78.213 / 86.002 / 88.161 | 73.247 / 76.398 / 367.610 | 612.963 / 1053.271 / 1100.668 | 6.509 / 10.0 | 120 | 0 | 0 | 240 |
+
+### Process resources
+
+CPU is process CPU cores averaged over the run; RSS is MB at start/end and
+maximum across samples.
+
+| Backend | Process | Samples | CPU cores | RSS start / end / max (MB) | Max goroutines | Max FDs |
+| --- | --- | ---: | ---: | --- | ---: | ---: |
+| etcd | controller1 | 51 | 0.0028 | 35.82 / 33.21 / 37.89 | 27 | 13 |
+| etcd | controller2 | 51 | 0.0016 | 26.45 / 29.08 / 29.55 | 25 | 11 |
+| etcd | agent-lb03 | 51 | 0.0121 | 42.75 / 52.06 / 52.06 | 123 | 15 |
+| etcd | agent-lb04 | 51 | 0.0123 | 43.38 / 48.83 / 52.46 | 123 | 14 |
+| PostgreSQL | controller1 | 51 | 0.0066 | 27.87 / 30.20 / 30.31 | 21 | 14 |
+| PostgreSQL | controller2 | 51 | 0.0037 | 26.07 / 29.15 / 29.15 | 17 | 12 |
+| PostgreSQL | agent-lb03 | 51 | 0.0123 | 43.25 / 51.03 / 51.58 | 125 | 14 |
+| PostgreSQL | agent-lb04 | 51 | 0.0119 | 43.00 / 49.83 / 52.21 | 124 | 15 |
+| MySQL | controller1 | 52 | 0.0062 | 27.69 / 29.86 / 29.86 | 21 | 14 |
+| MySQL | controller2 | 52 | 0.0037 | 26.19 / 28.35 / 28.77 | 18 | 12 |
+| MySQL | agent-lb03 | 52 | 0.0115 | 43.50 / 49.46 / 53.02 | 124 | 15 |
+| MySQL | agent-lb04 | 52 | 0.0115 | 43.12 / 50.55 / 53.56 | 124 | 15 |
+
+### Traffic, convergence and acceptance
+
+All runs completed 120 changes in about 601 seconds with zero unexpected
+restarts, zero missing measurements, zero convergence failures and zero NACKs.
+
+| Backend | Requests | Steady failures | Transition failures | Misdeliveries | b1 / b2 responses | Restarts unchanged | Routes / VIPs (start -> end) | Result |
+| --- | ---: | ---: | ---: | ---: | --- | --- | --- | --- |
+| etcd | 5695 | 0 | 0 | 0 | 4257 / 1438 | yes | 101 -> 100 per Agent, 100 steady routes | PASS |
+| PostgreSQL | 5979 | 0 | 0 | 0 | 4482 / 1497 | yes | 101 -> 100 per Agent, 100 steady routes | PASS |
+| MySQL | 5996 | 0 | 0 | 0 | 4506 / 1490 | yes | 101 -> 100 per Agent, 100 steady routes | PASS |
+
+The toggle VIP and its VPP/FRR state were removed on both Agents after the run,
+and the original lab k3s cluster and VIPs were restored. During development,
+starting two Controllers simultaneously against a fresh MySQL database exposed
+a concurrent schema-migration race; v0.24 serializes SQL migrations with a
+dialect-specific advisory lock and includes concurrent-start integration tests
+for MySQL and PostgreSQL.
 
 ## Raw results and reproduction notes
 

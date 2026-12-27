@@ -7,8 +7,10 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -112,8 +114,21 @@ func run() int {
 		logger.Error("failed to create Controller REST server", "error", err)
 		return 1
 	}
+	var metricsSrv *http.Server
+	if strings.TrimSpace(cfg.Metrics.ListenAddress) != "" {
+		mux := http.NewServeMux()
+		mux.Handle(cfg.Metrics.Path, srv.MetricsHandler())
+		metricsSrv = &http.Server{
+			Addr:              cfg.Metrics.ListenAddress,
+			Handler:           mux,
+			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       30 * time.Second,
+			WriteTimeout:      30 * time.Second,
+			IdleTimeout:       60 * time.Second,
+		}
+	}
 
-	errCh := make(chan error, 2)
+	errCh := make(chan error, 3)
 	go func() {
 		logger.Info("starting arca-lb controller", "listen", cfg.GRPC.ListenAddress)
 		errCh <- srv.Start()
@@ -122,6 +137,12 @@ func run() int {
 		go func() {
 			logger.Info("starting arca-lb Controller REST API", "listen", cfg.REST.ListenAddress)
 			errCh <- restSrv.Start()
+		}()
+	}
+	if metricsSrv != nil {
+		go func() {
+			logger.Info("starting arca-lb Controller metrics", "listen", cfg.Metrics.ListenAddress, "path", cfg.Metrics.Path)
+			errCh <- metricsSrv.ListenAndServe()
 		}()
 	}
 
@@ -143,6 +164,11 @@ func run() int {
 	if restSrv != nil {
 		if err := restSrv.Stop(shutdownCtx); err != nil {
 			logger.Warn("failed to stop REST server gracefully", "error", err)
+		}
+	}
+	if metricsSrv != nil {
+		if err := metricsSrv.Shutdown(shutdownCtx); err != nil {
+			logger.Warn("failed to stop metrics server gracefully", "error", err)
 		}
 	}
 	if err := srv.Stop(shutdownCtx); err != nil {

@@ -67,6 +67,27 @@ tracks counter deltas and handles VPP counter resets after a VPP restart.
   VPP CLI-derived metrics are intentionally limited to the four fixed LB
   counter kinds and interface names.
 
+## Controller metrics (v0.24.0)
+
+The v2 Controller exposes an optional Prometheus endpoint configured by
+`metrics.listenAddress` and `metrics.path` (default `/metrics`). It is
+disabled by default; bind it to loopback or a management address. Each
+Controller process has its own registry, so scrape both active-active replicas
+separately.
+
+| Metric | Labels | Type | Meaning |
+| --- | --- | --- | --- |
+| `arca_controller_storage_commit_duration_seconds` | — | histogram | Duration of `Store.Commit` calls (configuration write latency). |
+| `arca_controller_storage_commit_errors_total` | — | counter | Failed `Store.Commit` calls. |
+| `arca_controller_apply_results_total` | `status` | counter | Accepted Agent apply results (`applied` or `failed`/NACK). |
+| `process_cpu_seconds_total`, `process_resident_memory_bytes`, `process_open_fds`, `go_goroutines` | — | process/Go | Standard process and Go runtime metrics. |
+
+Use the commit histogram delta and `apply_results_total` delta together with
+each Agent's ACK latency to distinguish storage write latency, Controller
+distribution latency and data-plane convergence. The v0.24 lab regression
+uses these metrics to record storage commit p95 and NACK counts per backend;
+see [Performance and Scalability Verification](./performance.md#v0240-controller-regression).
+
 ## VirtualIP conditions and Kubernetes Events
 
 The Operator aggregates Agent observations into the VirtualIP status. In

@@ -17,10 +17,18 @@ import (
 type Config struct {
 	GRPC            GRPCConfig          `yaml:"grpc"`
 	REST            RESTConfig          `yaml:"rest"`
+	Metrics         MetricsConfig       `yaml:"metrics"`
 	Authorization   AuthorizationConfig `yaml:"authorization"`
 	Storage         StorageConfig       `yaml:"storage"`
 	StatusFreshness time.Duration       `yaml:"statusFreshness"`
 	Log             LogConfig           `yaml:"log"`
+}
+
+// MetricsConfig configures the optional Prometheus metrics listener. An empty
+// listenAddress disables the endpoint. Path defaults to /metrics.
+type MetricsConfig struct {
+	ListenAddress string `yaml:"listenAddress"`
+	Path          string `yaml:"path"`
 }
 
 // AuthorizationConfig optionally restricts management and REST identities to
@@ -141,6 +149,9 @@ func LoadConfig(path string) (*Config, error) {
 func (c *Config) applyDefaults() {
 	if c.GRPC.ListenAddress == "" {
 		c.GRPC.ListenAddress = ":9443"
+	}
+	if c.Metrics.Path == "" {
+		c.Metrics.Path = "/metrics"
 	}
 	if c.Storage.Type == "" {
 		c.Storage.Type = "etcd"
@@ -265,6 +276,9 @@ func (c *Config) Validate() error {
 	}
 	if c.StatusFreshness <= 0 {
 		return fmt.Errorf("statusFreshness must be positive")
+	}
+	if c.Metrics.Path == "" || !strings.HasPrefix(c.Metrics.Path, "/") {
+		return fmt.Errorf("metrics.path must start with /")
 	}
 	seenPolicies := make(map[string]struct{}, len(c.Authorization.TargetPolicies))
 	for i, policy := range c.Authorization.TargetPolicies {

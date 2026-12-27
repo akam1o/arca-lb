@@ -78,21 +78,12 @@ sequenceDiagram
 
 | Version | Priority | Goal |
 | --- | --- | --- |
-| v0.24.0 | P0 | Automate 10-minute Controller regression tests across all three storage backends |
 | v0.25.0 | P0 | Verify recovery and monitoring under load and define v1.0 support |
 | v1.0.0-rc.1 | P0 | Run 10-minute load tests, upgrades and rollbacks with release artifacts |
 | v1.0.0 | P0 | Meet the production release criteria |
 | v1.x and beyond | P2 | Extend functionality based on user demand and validation results |
 
 P0 covers top priorities and mandatory release criteria. P1 covers production readiness work. P2 covers future candidates.
-
-## v0.24.0: 10-minute Controller regression tests
-
-The [v0.14.0 run at 200 VIPs](docs/performance.md) predates the Controller. Track changes across releases using a fixed representative configuration on the current distribution path.
-
-- [ ] **First issue:** Isolate the `kubectl` dependencies in the [endurance test](test/e2e/proxmox/endurance-tests.sh). Run traffic and periodic changes for 600 seconds with two Controllers and two systemd Agents. Measure revision commit, each Agent's ACK and the observed traffic change separately. Fail the run on missing measurements.
-- [ ] Run the same representative configuration for 10 minutes each on etcd, PostgreSQL and MySQL. Record distribution latency, NACKs, database write latency and per-process CPU and RSS.
-- [ ] **Acceptance:** Verify zero unexpected restarts, convergence failures, stale routes or misdeliveries. Publish test conditions and results.
 
 ## v0.25.0: Recovery under load and support scope
 
@@ -114,7 +105,15 @@ These items carry over from v0.23.0. Defer official support until dedicated lab 
 - [ ] Run [Octavia](docs/octavia-compatibility.md) Tempest tests on OpenStack covering creation, updates, deletion and status resynchronization.
 - [ ] Verify [IPv6 and dual-stack](docs/ipv6-dual-stack.md) connectivity, route withdrawal and re-advertisement per address family.
 
-## Implementation history (v0.16.0–v0.23.0)
+## Implementation history (v0.16.0–v0.24.0)
+
+## v0.24.0: 10-minute Controller regression tests
+
+The [v0.14.0 run at 200 VIPs](docs/performance.md) predates the Controller. Track changes across releases using a fixed representative configuration on the current distribution path.
+
+- [x] **First issue:** Isolate the `kubectl` dependencies in the [endurance test](test/e2e/proxmox/endurance-tests.sh). Run traffic and periodic changes for 600 seconds with two Controllers and two systemd Agents. Measure revision commit, each Agent's ACK and the observed traffic change separately. Fail the run on missing measurements. The legacy kubectl soak test moved to `legacy-kubernetes-endurance-tests.sh`; the new script runs Controller A/B on `pve01`, two systemd Agents on `lb03`/`lb04`, and a client driver that records REST commit, per-Agent ACK and observed traffic change on one clock, failing on missing measurements, NACKs, restarts or misdeliveries. Controller Prometheus metrics expose storage commit latency/errors and Agent apply results.
+- [x] Run the same representative configuration for 10 minutes each on etcd, PostgreSQL and MySQL. Record distribution latency, NACKs, database write latency and per-process CPU and RSS. All three backends passed 600 s with 100 steady VIPs plus one toggle VIP and 120 changes: commit avg/p95 11.8/15.0 ms (etcd), 10.2/13.3 ms (PostgreSQL), 12.4/15.7 ms (MySQL); zero NACKs and commit errors; 240 applied ACKs per backend; Controller CPU <=0.007 cores, peak RSS <=38.8 MB; Agent CPU <=0.013 cores, peak RSS <=53.6 MB. Starting two Controllers against fresh MySQL exposed a concurrent migration race, fixed with an advisory-lock migration lock and concurrent-start integration tests.
+- [x] **Acceptance:** Verify zero unexpected restarts, convergence failures, stale routes or misdeliveries. Publish test conditions and results. All runs had zero unexpected restarts, steady/transition traffic failures, misdeliveries, missing routes or stale toggle VIP/route; conditions and results are published in [Performance and Scalability Verification](docs/performance.md) and [E2E Verification Environment](docs/e2e-lab.md).
 
 ## v0.16.0: Controller, storage interface and etcd
 
@@ -231,7 +230,7 @@ These are proposed load test sizes. Measurements will determine supported limits
 - [x] Compare packet sizes, CPU core counts, and NUMA, HugePages, and DPDK settings. Measured 64 B / 1 KiB / 64 KiB payloads and 1/2/4 LB vCPU (no gain above 2 vCPU; VPP single main thread/AF_PACKET/backend bound). Lab has one NUMA node and no DPDK plugin; NUMA/HugePages/DPDK limitations and production guidance are documented in [Performance and Scalability Verification](docs/performance.md).
 - [x] Measure time from VIP creation to first successful traffic and convergence time after bulk updates. Single VIP creation to first traffic: ~1 s. 100 VIPs/200 backends: create 20 s, update 30 s, delete 21 s; 200 VIPs converged in 73 s with an Agent restart; 500-1,000 VIPs timed out/OOM on the 2 vCPU/4 GiB lab (documented in [Performance and Scalability Verification](docs/performance.md)).
 - [x] Measure CPU and memory usage for health checks and the Agent, goroutine counts, and Kubernetes API load. 100-VIP run: Agent 0.07 cores, RSS 55-64 MB, 238-243 goroutines, 119.5 API req/s total / 79.2 virtualips req/s; discovered client-go QPS 5/Burst 10 throttling (fixed with configurable `kubernetes.qps`/`burst` default 50/100) and OOM at 1,000 VIPs; see [Performance and Scalability Verification](docs/performance.md).
-- [x] Run endurance tests to detect resource leaks and performance degradation. Added `test/e2e/proxmox/endurance-tests.sh` and ran a 600 s soak with continuous traffic; results, thresholds, and resource-growth summary are in [Performance and Scalability Verification](docs/performance.md).
+- [x] Run endurance tests to detect resource leaks and performance degradation. Added `test/e2e/proxmox/legacy-kubernetes-endurance-tests.sh` and ran a 600 s soak with continuous traffic; results, thresholds, and resource-growth summary are in [Performance and Scalability Verification](docs/performance.md).
 
 **Exit criteria:** Publish the test environment, procedures, results, and bottlenecks. Document recommended configurations and verified operating ranges for each scale.
 

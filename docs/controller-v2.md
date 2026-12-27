@@ -79,7 +79,9 @@ migrations under `internal/controller/store/sqlstore/migrations/`.
 - `SELECT ... FOR UPDATE` on the revision row serializes concurrent writers;
   only one conflicting compare-and-swap write succeeds.
 - Schema migrations are recorded in `schema_migrations` and are idempotent.
-  Re-running migrations preserves configuration, revision and history.
+  Re-running migrations preserves configuration, revision and history. A
+  dialect-specific advisory lock serializes migrations when multiple Controller
+  replicas start against the same fresh database.
 - Watch polls revision-ordered history and emits every revision; if history is
   pruned while a watcher is behind it emits `ErrHistoryLost`, and the Controller
   sends a full snapshot to recover.
@@ -186,11 +188,20 @@ See `deploy/config/controller-v2.yaml`. Required settings:
 | `rest.listenAddress` | HTTPS REST listen address; empty disables REST (example `:9444`) |
 | `rest.allowedIdentities` | Optional allowlist of client certificate identities for REST |
 | `authorization.targetPolicies` | Optional identity-to-deployment-target authorization allowlists |
+| `metrics.listenAddress` | Optional Prometheus metrics listen address; empty disables metrics (example `127.0.0.1:9100`) |
+| `metrics.path` | Metrics HTTP path (default `/metrics`, must start with `/`) |
 | `storage.type` | `etcd`, `mysql` or `postgres` |
 | `storage.etcd.endpoints` | Dedicated arca-lb etcd endpoints |
 | `storage.etcd.keyPrefix` | Default `/arca-lb/controller/v1` |
 | `storage.etcd.tls` / certificate files | etcd client TLS |
 | `storage.mysql.*` / `storage.postgres.*` | SQL connection fields or `dsn`, password file, TLS/SSL settings, pool and `watchPollInterval` |
+
+The optional metrics listener exposes process/Go metrics, storage commit
+duration and errors, and accepted Agent apply results (applied or NACK). Bind
+it to loopback or a management address and scrape it only over a protected
+path. See [Observability and Operations](./observability.md) for the metric
+names and the [v0.24 Controller regression results](./performance.md#v0240-controller-regression)
+for measured storage write and distribution latency.
 
 Run:
 
@@ -246,5 +257,6 @@ configuration and history persist across reconnects.
 - v0.21 adds management of multiple independent Kubernetes clusters, Agent-only Helm installs, status freshness and deletion reconciliation; see [Management Across Kubernetes Clusters](./multi-k8s.md).
 - v0.22 adds the authenticated Controller REST API (`rest.listenAddress`) and direct Octavia Controller mode without Kubernetes; see [Authenticated Controller REST API and Direct Octavia Integration](./controller-rest.md).
 - v0.23 adds target-level authorization, Agent certificate rotation/revocation and retirement, restore reconciliation with stale-snapshot protection, and version/CRD compatibility policy; see [Compatibility, Version Skew and Upgrade Policy](./compatibility.md), [Backup, Restore and Reconciliation](./backup-restore.md) and [Agent Enrollment, Certificate Rotation, Revocation and Retirement](./agent-certificates.md).
+- v0.24 adds optional Controller Prometheus metrics and the automated 10-minute Controller regression test across etcd, PostgreSQL and MySQL; see [Performance and Scalability Verification](./performance.md) and [E2E Verification Environment](./e2e-lab.md).
 - Dedicated etcd backup/restore and certificate rotation procedures are
   expanded in v0.23.

@@ -69,7 +69,7 @@ v0.23.0 でも CRD は `arca.io/v1alpha1`（served/storage）を維持し、
 
 ## Helm values とマニフェストの互換性
 
-- Helm chart バージョンはリリースに合わせます（`0.23.0` / `v0.23.0`）。
+- Helm chart バージョンはリリースに合わせます（`0.24.0` / `v0.24.0`）。
 - v0.12.0〜v0.22.0 の既存 values は受け付け、新規 values は任意の追加で既定値
   を持ちます。`operator.enabled`、`agent.enabled`、`agent.source`、
   `agent.controller.*`、既存の image/resource/security values の動作は維持します。

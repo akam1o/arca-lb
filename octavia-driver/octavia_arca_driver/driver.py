@@ -4,8 +4,9 @@
 """Octavia provider driver for ArcaLB.
 
 This driver translates Octavia load balancer API operations into
-VirtualIP custom resource operations on a Kubernetes cluster where
-arca-lb is deployed. Each Octavia Listener maps to one VirtualIP CR.
+VirtualIP operations. In Kubernetes mode it uses VirtualIP custom resources;
+in Controller mode (v0.22.0+) it calls the authenticated Controller REST API
+directly. Each Octavia Listener maps to one VirtualIP.
 
 Mapping:
     Octavia Loadbalancer  →  VirtualIP.spec.address (VIP address)
@@ -20,6 +21,7 @@ import json
 import logging
 import re
 import threading
+from typing import Any
 
 from kubernetes import client as k8s_client
 from octavia_lib.api.drivers import driver_lib
@@ -28,6 +30,10 @@ from octavia_lib.api.drivers import provider_base as driver_base
 from oslo_config import cfg
 
 from octavia_arca_driver import constants
+from octavia_arca_driver.controller_client import (
+    ControllerVirtualIPClient,
+    ControllerVirtualIPStatusWatcher,
+)
 from octavia_arca_driver.k8s_client import VirtualIPClient, VirtualIPStatusWatcher
 
 LOG = logging.getLogger(__name__)
@@ -56,7 +62,7 @@ class _VirtualIPUpdateSkipped(Exception):
 
 
 class ArcaLBDriver(driver_base.ProviderDriver):
-    """Octavia provider driver backed by ArcaLB VirtualIP CRDs."""
+    """Octavia provider driver backed by ArcaLB VirtualIPs."""
 
     name = constants.DRIVER_NAME
     description = constants.DRIVER_DESCRIPTION
@@ -66,10 +72,47 @@ class ArcaLBDriver(driver_base.ProviderDriver):
         constants.register_opts(CONF)
         conf = CONF.driver_arca
 
-        self._k8s = VirtualIPClient(
-            kubeconfig_path=conf.kubernetes_config,
-            namespace=conf.namespace,
-        )
+        connection_mode = getattr(conf, "connection_mode", "kubernetes")
+        status_watcher: Any
+        if connection_mode == "controller":
+            endpoint = getattr(conf, "controller_endpoint", "")
+            ca_file = getattr(conf, "controller_ca_file", "")
+            cert_file = getattr(conf, "controller_cert_file", "")
+            key_file = getattr(conf, "controller_key_file", "")
+            timeout = getattr(conf, "controller_timeout", 10.0)
+            if not endpoint or not ca_file or not cert_file or not key_file:
+                raise ValueError(
+                    "controller_endpoint, controller_ca_file, "
+                    "controller_cert_file and controller_key_file are "
+                    "required when connection_mode=controller"
+                )
+            self._k8s: Any = ControllerVirtualIPClient(
+                endpoint=endpoint,
+                ca_file=ca_file,
+                cert_file=cert_file,
+                key_file=key_file,
+                namespace=conf.namespace,
+                timeout=timeout,
+            )
+            status_watcher = ControllerVirtualIPStatusWatcher(
+                endpoint=endpoint,
+                ca_file=ca_file,
+                cert_file=cert_file,
+                key_file=key_file,
+                namespace=conf.namespace,
+                sync_interval=getattr(conf, "status_sync_interval", 0),
+                timeout=timeout,
+            )
+        else:
+            self._k8s = VirtualIPClient(
+                kubeconfig_path=conf.kubernetes_config,
+                namespace=conf.namespace,
+            )
+            status_watcher = VirtualIPStatusWatcher(
+                kubeconfig_path=conf.kubernetes_config,
+                namespace=conf.namespace,
+                sync_interval=getattr(conf, "status_sync_interval", 0),
+            )
         self._default_encap_type = conf.default_encap_type
         self._default_dscp = conf.default_dscp
         self._default_cluster_ref = getattr(
@@ -82,14 +125,12 @@ class ArcaLBDriver(driver_base.ProviderDriver):
         self._loadbalancer_vips_lock = threading.Lock()
 
         # Start background status watcher.
-        self._status_watcher = VirtualIPStatusWatcher(
-            kubeconfig_path=conf.kubernetes_config,
-            namespace=conf.namespace,
-            sync_interval=getattr(conf, "status_sync_interval", 0),
-        )
+        self._status_watcher = status_watcher
         self._status_watcher.start(self._on_virtualip_status_change)
-        LOG.info("ArcaLB Octavia driver initialized (namespace=%s)",
-                 conf.namespace)
+        LOG.info(
+            "ArcaLB Octavia driver initialized (mode=%s namespace=%s)",
+            connection_mode, conf.namespace,
+        )
 
     # ------------------------------------------------------------------
     # Loadbalancer operations

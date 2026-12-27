@@ -238,6 +238,7 @@ func cmdVIPUpsert(ctx context.Context, client pb.ManagementServiceClient, args [
 	namespace := fs.String("namespace", "default", "VirtualIP namespace")
 	name := fs.String("name", "", "VirtualIP name")
 	cluster := fs.String("cluster", "", "LBCluster name")
+	owner := fs.String("owner", "management", "Resource owner used for cross-owner protection")
 	address := fs.String("address", "", "VIP address")
 	port := fs.Int("port", 0, "VIP port")
 	protocol := fs.String("protocol", "TCP", "TCP or UDP")
@@ -265,7 +266,7 @@ func cmdVIPUpsert(ctx context.Context, client pb.ManagementServiceClient, args [
 		return err
 	}
 	vip := &pb.VirtualIPConfig{
-		Namespace: *namespace, Name: *name, ClusterRef: *cluster, Owner: "management",
+		Namespace: *namespace, Name: *name, ClusterRef: *cluster, Owner: *owner,
 		Address: *address, Port: int32(*port), Protocol: strings.ToUpper(*protocol), EncapType: strings.ToUpper(*encap),
 		Backends: backendList,
 	}
@@ -314,13 +315,14 @@ func cmdVIPDelete(ctx context.Context, client pb.ManagementServiceClient, args [
 	fs := flag.NewFlagSet("vip delete", flag.ContinueOnError)
 	namespace := fs.String("namespace", "default", "VirtualIP namespace")
 	name := fs.String("name", "", "VirtualIP name")
+	owner := fs.String("owner", "management", "Resource owner used for cross-owner protection")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *name == "" {
 		return fmt.Errorf("--name is required")
 	}
-	resp, err := client.DeleteVirtualIP(ctx, &pb.DeleteVirtualIPRequest{Namespace: *namespace, Name: *name})
+	resp, err := client.DeleteVirtualIP(ctx, &pb.DeleteVirtualIPRequest{Namespace: *namespace, Name: *name, Owner: *owner})
 	if err != nil {
 		return err
 	}

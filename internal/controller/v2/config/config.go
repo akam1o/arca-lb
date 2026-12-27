@@ -16,9 +16,18 @@ import (
 // Config is the Controller configuration.
 type Config struct {
 	GRPC            GRPCConfig    `yaml:"grpc"`
+	REST            RESTConfig    `yaml:"rest"`
 	Storage         StorageConfig `yaml:"storage"`
 	StatusFreshness time.Duration `yaml:"statusFreshness"`
 	Log             LogConfig     `yaml:"log"`
+}
+
+// RESTConfig configures the authenticated HTTPS management API. An empty
+// listenAddress disables the REST server. It reuses the gRPC server
+// certificate, key and client CA for mutual TLS.
+type RESTConfig struct {
+	ListenAddress     string   `yaml:"listenAddress"`
+	AllowedIdentities []string `yaml:"allowedIdentities"`
 }
 
 // GRPCConfig configures the Controller's mTLS gRPC listener.

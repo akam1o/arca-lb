@@ -392,3 +392,17 @@ spec:
     - address: 10.0.4.1
     - address: 10.0.4.2
 ```
+
+中央 Controller は、Kubernetes なしで VirtualIP を管理する認証付き HTTPS REST API も提供します。Controller のクライアント CA による相互 TLS を使用し、クライアント証明書識別子からリソース所有元（`rest:<identity>`）を導出し、配置・所有元・リビジョン・冪等性を Operator インポートおよび gRPC 管理と共有します。
+
+| メソッド | パス | 用途 |
+| --- | --- | --- |
+| `GET` | `/api/v1/revision` | 現在の設定リビジョン |
+| `GET` | `/api/v1/vips` | VirtualIP 一覧（任意で `?cluster_ref=`） |
+| `POST` | `/api/v1/vips` | 作成（`Idempotency-Key` 対応） |
+| `GET` | `/api/v1/vips/{namespace}/{name}` | 取得 |
+| `PUT` | `/api/v1/vips/{namespace}/{name}` | 更新（`resourceVersion`/`If-Match` 対応） |
+| `DELETE` | `/api/v1/vips/{namespace}/{name}` | 削除（冪等） |
+| `GET` | `/api/v1/vips/{namespace}/{name}/status` | Agent 状態の集約 |
+
+リクエスト/レスポンス形式、状態 Condition、エラー対応、Octavia Controller モード、検証の詳細は [認証付き Controller REST API と Octavia 直接連携](./controller-rest.ja.md) を参照してください。

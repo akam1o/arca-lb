@@ -13,6 +13,15 @@ grpc:
   managementIdentities:
     - operator
 
+# Authenticated HTTPS REST API (mutual TLS with the same server certificate,
+# key and client CA as gRPC). Leave listenAddress empty to disable it.
+# The owner of a REST-created VirtualIP is derived from the client certificate
+# identity as "rest:<identity>". Configure allowedIdentities to restrict which
+# client certificates may use the REST API; empty allows any CA-signed client.
+rest:
+  listenAddress: ":9444"
+  allowedIdentities: []
+
 storage:
   # Supported types: etcd (dedicated arca-lb etcd), mysql, postgres.
   type: etcd

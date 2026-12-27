@@ -976,7 +976,7 @@ func TestBareMetalAndVMDeploymentsWithoutKubernetes(t *testing.T) {
 				t.Fatalf("update delta = %+v", delta)
 			}
 			rev = delta.Revision
-			if _, err := mgmt.DeleteVirtualIP(ctx, &pb.DeleteVirtualIPRequest{Namespace: "default", Name: "web"}); err != nil {
+			if _, err := mgmt.DeleteVirtualIP(ctx, &pb.DeleteVirtualIPRequest{Namespace: "default", Name: "web", Owner: "kubernetes"}); err != nil {
 				t.Fatalf("DeleteVirtualIP: %v", err)
 			}
 			delta = recvMessage(t, stream).GetDelta()

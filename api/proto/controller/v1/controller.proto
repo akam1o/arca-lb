@@ -75,6 +75,7 @@ message VirtualIPConfig {
   optional uint32 dscp = 9;
   repeated BackendConfig backends = 11;
   HealthCheckConfig health_check = 12;
+  map<string, string> annotations = 13;
 }
 
 // AgentRegistration binds an immutable Agent UUID to a target, cluster, node
@@ -208,6 +209,7 @@ message UpsertVirtualIPResponse {
 message DeleteVirtualIPRequest {
   string namespace = 1;
   string name = 2;
+  string owner = 3;
 }
 message DeleteVirtualIPResponse {
   int64 revision = 1;

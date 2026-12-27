@@ -232,6 +232,9 @@ func (s *Server) ImportSnapshot(ctx context.Context, req *pb.ImportSnapshotReque
 		seenVIPs[key] = struct{}{}
 		vips = append(vips, vip)
 	}
+	if err := s.validateImportedSnapshotPlacement(ctx, req.GetSource(), target, clusters, vips, req.GetPrune()); err != nil {
+		return nil, err
+	}
 	result, err := store.ImportSnapshot(ctx, s.store, req.GetSource(), target, clusters, vips, req.GetPrune())
 	if err != nil {
 		return nil, mapStoreError(err)

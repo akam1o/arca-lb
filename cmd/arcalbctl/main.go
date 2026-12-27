@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"net/netip"
@@ -50,7 +51,16 @@ func run(args []string) error {
 	}
 	rest := fs.Args()
 	if len(rest) < 1 {
-		return fmt.Errorf("usage: arcalbctl --endpoint HOST:9443 --cert FILE --key FILE --ca FILE <target|cluster|vip|snapshot|agent|report|restore>")
+		return fmt.Errorf("usage: arcalbctl [--endpoint HOST:9443 --cert FILE --key FILE --ca FILE] <config|doctor|target|cluster|vip|snapshot|agent|report|restore>")
+	}
+	if rest[0] == "config" {
+		if len(rest) < 2 || rest[1] != "validate" {
+			return fmt.Errorf("usage: arcalbctl config validate --controller-config FILE | --agent-config FILE")
+		}
+		return cmdConfigValidate(rest[2:])
+	}
+	if rest[0] == "doctor" {
+		return cmdDoctor(opts, rest[1:])
 	}
 	if opts.endpoint == "" || opts.cert == "" || opts.key == "" || opts.ca == "" {
 		return fmt.Errorf("--endpoint, --cert, --key and --ca are required")
@@ -339,14 +349,33 @@ func cmdVIPDelete(ctx context.Context, client pb.ManagementServiceClient, args [
 func cmdVIPList(ctx context.Context, client pb.ManagementServiceClient, args []string) error {
 	fs := flag.NewFlagSet("vip list", flag.ContinueOnError)
 	cluster := fs.String("cluster", "", "Optional LBCluster filter")
+	status := fs.Bool("status", false, "Include desired/applied revisions and NACK reasons per VirtualIP")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	resp, err := client.ListVirtualIPs(ctx, &pb.ListVirtualIPsRequest{ClusterRef: *cluster})
+	if !*status {
+		resp, err := client.ListVirtualIPs(ctx, &pb.ListVirtualIPsRequest{ClusterRef: *cluster})
+		if err != nil {
+			return err
+		}
+		return printProto(resp)
+	}
+	state, err := loadControllerState(ctx, client, *cluster)
 	if err != nil {
 		return err
 	}
-	return printProto(resp)
+	for clusterName, err := range state.clusterErrs {
+		if clusterHasVIPs(state.vips, clusterName) {
+			return fmt.Errorf("load snapshot for cluster %s: %w", clusterName, err)
+		}
+	}
+	vips := buildDoctorVIPs(state)
+	data, err := json.MarshalIndent(map[string]any{"vips": vips}, "", "  ")
+	if err != nil {
+		return err
+	}
+	fmt.Println(string(data))
+	return nil
 }
 
 func cmdSnapshotGet(ctx context.Context, client pb.ManagementServiceClient, args []string) error {

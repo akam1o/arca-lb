@@ -1,4 +1,4 @@
-# Compatibility, Version Skew and Support Matrix (v0.25.0)
+# Compatibility, Version Skew and Support Matrix (v0.26.0)
 
 [English](./compatibility.md) | [日本語](./compatibility.ja.md)
 
@@ -9,19 +9,19 @@ status, Helm values and configuration.
 
 ## Supported versions and skew
 
-| Component | Supported with Controller v0.25.0 | Notes |
+| Component | Supported with Controller v0.26.0 | Notes |
 | --- | --- | --- |
-| Controller | v0.25.x, v0.24.x | Storage schema and gRPC/REST APIs are backward compatible within this window |
-| Operator | v0.25.x, v0.24.x | Older Operators may omit newer optional fields but remain valid |
-| Agent (DaemonSet or systemd) | v0.25.x, v0.24.x | Agent protocol is compatible; older Agents ignore newer optional fields |
-| Octavia driver | v0.25.x, v0.24.x | Both Kubernetes CRD mode and Controller REST mode remain supported |
+| Controller | v0.26.x, v0.25.x | Storage schema and gRPC/REST APIs are backward compatible within this window |
+| Operator | v0.26.x, v0.25.x | Older Operators may omit newer optional fields but remain valid |
+| Agent (DaemonSet or systemd) | v0.26.x, v0.25.x | Agent protocol is compatible; older Agents ignore newer optional fields |
+| Octavia driver | v0.26.x, v0.25.x | Both Kubernetes CRD mode and Controller REST mode remain supported |
 | CRD API | `arca.io/v1alpha1` | Served and storage version; no conversion webhook required |
 
 **Skew window:** a mixed `N` / `N-1` deployment is supported for staged rollout
 or rollback for up to **7 days** (or until the next Controller minor upgrade,
 whichever comes first). Running `N-2` components with an `N` Controller is not
-supported. New v0.25 fields are additive and optional; the Controller rejects
-no valid v0.24 request.
+supported. New v0.26 fields are additive and optional; the Controller rejects
+no valid v0.25 request.
 
 ### Upgrade order
 
@@ -67,8 +67,9 @@ enforce certificate fingerprints or restore fencing).
   versions served, conversion tests and a documented storage migration.
 - **Controller configuration**: YAML parsing is strict. New settings are
   optional and defaulted; existing `deploy/config/controller-v2.yaml` keys keep
-  their behavior. The v0.25 metrics additions are documented in
-  [Observability and Operations](./observability.md).
+  their behavior. v0.26 adds `arcalbctl config validate`, `doctor` and
+  `vip list --status` without changing configuration keys; see
+  [CLI Diagnostics, Configuration Validation and Planned Shutdowns](./planned-shutdown.md).
 - **Agent configuration**: strict YAML with `controller.*`, `dataplane.*`,
   `routing.*` and `metrics.*` unchanged within the skew window.
 - **Helm values**: additive with defaults; v0.12.0–v0.24.0 values remain
@@ -88,7 +89,7 @@ enforce certificate fingerprints or restore fencing).
 
 ## Support matrix and validation evidence
 
-The matrix below is the official support scope for v0.25.0. A combination is
+The matrix below is the official support scope for v0.26.0. A combination is
 officially supported only when it appears with validation evidence. Results are
 from the Proxmox lab and automated suites; exact conditions and measurements are
 in [E2E Verification Environment](./e2e-lab.md) and
@@ -96,9 +97,9 @@ in [E2E Verification Environment](./e2e-lab.md) and
 
 | Deployment type | Configuration source / storage | Scale verified | Evidence | Support status |
 | --- | --- | --- | --- | --- |
-| systemd bare metal/VM | Controller v2, two active-active Controllers + two systemd Agents; etcd 3.5.17 | 100 steady VIPs + 1 toggle VIP | v0.24.0 600 s regression; v0.25.0 single/total Controller outage, storage outage, WAN partition, restore + Agent restart, 100 VIPs | Supported |
-| systemd bare metal/VM | Controller v2; PostgreSQL 16 | 100 steady VIPs + 1 toggle VIP | v0.24.0 600 s regression; v0.25.0 recovery/restore tests | Supported |
-| systemd bare metal/VM | Controller v2; MySQL 8.0.32 | 100 steady VIPs + 1 toggle VIP | v0.24.0 600 s regression; v0.25.0 recovery/restore tests | Supported |
+| systemd bare metal/VM | Controller v2, two active-active Controllers + two systemd Agents; etcd 3.5.17 | 100 steady VIPs + 1 toggle VIP | v0.24.0 600 s regression; v0.25.0 single/total Controller outage, storage outage, WAN partition, restore + Agent restart, 100 VIPs; v0.26.0 config validate, doctor, planned shutdown/restart/reboot | Supported |
+| systemd bare metal/VM | Controller v2; PostgreSQL 16 | 100 steady VIPs + 1 toggle VIP | v0.24.0 600 s regression; v0.25.0 recovery/restore tests; v0.26.0 config/doctor/planned shutdown (etcd) | Supported |
+| systemd bare metal/VM | Controller v2; MySQL 8.0.32 | 100 steady VIPs + 1 toggle VIP | v0.24.0 600 s regression; v0.25.0 recovery/restore tests; v0.26.0 config/doctor/planned shutdown (etcd) | Supported |
 | Kubernetes Operator + DaemonSet Agent (CRD source) | Kubernetes API / CRDs; no Controller storage | 100 and 200 VIPs | v0.14.0 bulk/soak, v0.23.0 staged upgrade and Helm upgrade/rollback | Supported for CRD source |
 | Kubernetes Agent-only Helm (Controller source) | Controller v2 + etcd 3.5.17 | Multi-cluster functional scenario | v0.21.0 multi-Kubernetes tests, v0.23.0 mixed DaemonSet/systemd upgrade | Supported for documented multi-cluster use; 100-VIP scale not separately measured on this path |
 | Kubernetes Agent-only Helm (Controller source) | Controller v2 + PostgreSQL/MySQL | — | Not run on this deployment path in v0.24/v0.25 | Not officially supported until validated |
@@ -111,11 +112,16 @@ scenarios on etcd, PostgreSQL and MySQL with zero existing/new connection
 failures and zero stale VIPs or misdeliveries. Recovery times and alert-node
 identification evidence are in
 [Performance and Scalability Verification](./performance.md#v0250-recovery-under-load-monitoring-and-restorerestart).
+v0.26.0 adds CLI/config validation and planned shutdown evidence for the
+systemd etcd configuration (graceful Controller/Agent stop/restart, certificate
+rotation, planned etcd maintenance, OS reboot) and Kubernetes node
+drain/graceful Agent pod restart in
+[CLI Diagnostics, Configuration Validation and Planned Shutdowns](./planned-shutdown.md).
 
 ### Unverified combinations excluded from official support
 
 The following are explicitly **not** claimed as officially supported in
-v0.25.0:
+v0.26.0:
 
 - OpenStack Tempest execution against a real OpenStack deployment (P1, deferred).
 - IPv6 and dual-stack connectivity/route-withdrawal validation (P1, deferred).
@@ -125,7 +131,7 @@ v0.25.0:
 - MySQL versions other than the validated 8.0.32 lab image, PostgreSQL versions
   other than 16, and etcd versions other than 3.5.x.
 - Controller REST/Octavia direct mode at 100-VIP scale or with SQL storage.
-- Any `N-2` version-skew combination with a v0.25 Controller.
+- Any `N-2` version-skew combination with a v0.26 Controller.
 
 ## Verification
 
@@ -143,3 +149,7 @@ v0.25.0:
 - `test/e2e/proxmox/v025-recovery-tests.sh` runs outage, storage, WAN partition,
   monitoring/alert and restore/restart recovery scenarios with existing and new
   connection probes.
+- `test/e2e/proxmox/v026-planned-shutdown-tests.sh` and
+  `test/e2e/proxmox/v026-kubernetes-drain-tests.sh` verify config validate,
+  doctor, diagnostic bundles, graceful shutdowns, node drain, certificate
+  rotation, planned database maintenance and OS reboot.

@@ -355,6 +355,28 @@ recovery. The original k3s lab is restored on exit unless `KEEP_LAB=1`. See
 [Compatibility, Version Skew and Support Matrix](./compatibility.md#support-matrix-and-validation-evidence)
 for the support matrix and results.
 
+For v0.26.0 CLI diagnostics and planned shutdown acceptance (systemd and
+Kubernetes; requires packages `VERSION=v0.26.0-rc1`, local `make build` for
+`bin/arcalbctl`, and the existing cluster A for the Kubernetes phase):
+
+```bash
+VERSION=v0.26.0-rc1 make packages
+make build
+RESULTS_DIR=/tmp/arcalb-v026-planned ./test/e2e/proxmox/v026-planned-shutdown-tests.sh
+RESULTS_DIR=/tmp/arcalb-v026-k8s ./test/e2e/proxmox/v026-kubernetes-drain-tests.sh
+```
+
+- `v026-planned-shutdown-tests.sh` validates real/invalid Controller and Agent
+  configuration files (field identification, secret redaction), checks
+  `vip list --status` and `doctor`, then exercises graceful Controller and
+  Agent stop/start, systemd restart, certificate rotation, planned etcd
+  maintenance, OS reboot of lb04 with traffic pinned to lb03, and the systemd
+  diagnostic bundle with existing/new connection probes.
+- `v026-kubernetes-drain-tests.sh` drains `arcalb-lb01`, verifies the
+  DaemonSet Agent keeps VPP/FRR state and traffic, performs a graceful Agent
+  pod restart, and validates the Kubernetes diagnostic bundle.
+See [CLI Diagnostics, Configuration Validation and Planned Shutdowns](./planned-shutdown.md).
+
 For v0.12.0 HA Operator failover (leader Lease handoff, VIP traffic continuity,
 and status reconciliation) and Helm chart validation:
 
@@ -538,6 +560,23 @@ and [Security Hardening](./security.md) for the hardened Agent verification.
     Full conditions and measurements are in
     [Performance and Scalability Verification](./performance.md#v0250-recovery-under-load-monitoring-and-restorerestart).
 
+- v0.26.0 CLI diagnostics and planned shutdown tests passed:
+  - `v026-planned-shutdown-tests.sh` passed `config validate` (field
+    identification, secret redaction, nonzero errors), `vip list --status`
+    (101 VIPs inSync at desired=applied revision), `doctor` (healthy and
+    unhealthy node identification), graceful Controller stop/start (stop 0-1 s,
+    0 existing/new probe failures, recovery 3-4 s), graceful Agent stop/start
+    (0 failures, recovery 2 s), systemd restart (0 failures, recovery 2 s),
+    Agent certificate rotation (UUID preserved, fingerprint changed, 0
+    failures), planned etcd maintenance (0 failures, recovery 17 s), lb04 OS
+    reboot with traffic pinned to lb03 (boot 19 s, services/Agent 6 s, recovery
+    26 s, 0 failures), and the systemd diagnostic bundle.
+  - `v026-kubernetes-drain-tests.sh` drained `arcalb-lb01` in 14 s with the
+    DaemonSet Agent retained and 0 existing/new probe failures; graceful Agent
+    pod replacement recovered in 6 s with 0 failures; Kubernetes diagnostic
+    bundle contents verified. Details are in
+    [CLI Diagnostics, Configuration Validation and Planned Shutdowns](./planned-shutdown.md).
+
 ### Destroy the lab
 
 ```bash
@@ -565,6 +604,8 @@ REMOVE_BRIDGE=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.s
 | `test/e2e/proxmox/v025-recovery-tests.sh` | v0.25.0 Controller/storage/WAN outage, monitoring and restore/restart recovery test |
 | `test/e2e/proxmox/recovery_traffic_probe.py` | v0.25.0 existing-connection and new-connection traffic probe |
 | `test/e2e/proxmox/controller_alert_eval.py` | v0.25.0 alert-condition evaluator identifying affected Controller/Agent nodes |
+| `test/e2e/proxmox/v026-planned-shutdown-tests.sh` | v0.26.0 config validate, doctor, systemd planned shutdown/restart, certificate rotation, DB maintenance and OS reboot test |
+| `test/e2e/proxmox/v026-kubernetes-drain-tests.sh` | v0.26.0 Kubernetes node drain, graceful Agent pod restart and diagnostics bundle test |
 | `test/e2e/proxmox/set-lb-cores.sh` | Change LB VM vCPU cores for comparison runs |
 | `test/e2e/proxmox/perf-server/` | Lightweight Go HTTP server for deterministic payload tests |
 | `test/e2e/proxmox/ha-operator-tests.sh` | HA Operator leader failover and status recovery test |

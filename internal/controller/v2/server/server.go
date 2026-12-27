@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/akam1o/arca-lb/internal/controller/store"
@@ -43,6 +44,8 @@ type Server struct {
 	targetPolicies       map[string]map[string]struct{}
 	targetPolicyEnabled  bool
 	statusFreshness      time.Duration
+	shutdownCh           chan struct{}
+	shutdownOnce         sync.Once
 }
 
 // New creates a Controller gRPC server with mutual TLS.
@@ -96,6 +99,7 @@ func New(cfg *config.Config, st store.Store, logger *slog.Logger) (*Server, erro
 		targetPolicies:       targetPolicies,
 		targetPolicyEnabled:  len(targetPolicies) > 0,
 		statusFreshness:      freshness,
+		shutdownCh:           make(chan struct{}),
 	}
 	s.grpcServer = grpc.NewServer(grpc.Creds(credentials.NewTLS(tlsConfig)))
 	pb.RegisterManagementServiceServer(s.grpcServer, s)
@@ -152,6 +156,10 @@ func (s *Server) Stop(ctx context.Context) error {
 	if s.grpcServer == nil {
 		return nil
 	}
+	// Agent streams are long-lived; ask them to finish before GracefulStop so
+	// planned Controller shutdowns complete promptly instead of waiting for the
+	// shutdown deadline.
+	s.shutdownOnce.Do(func() { close(s.shutdownCh) })
 	done := make(chan struct{})
 	go func() {
 		s.grpcServer.GracefulStop()
@@ -666,6 +674,8 @@ func (s *Server) Stream(stream pb.AgentService_StreamServer) error {
 	for {
 		select {
 		case <-ctx.Done():
+			return nil
+		case <-s.shutdownCh:
 			return nil
 		case err := <-recvErrCh:
 			if errors.Is(err, io.EOF) || status.Code(err) == codes.Canceled {

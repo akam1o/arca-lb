@@ -23,6 +23,7 @@
 - **認証付き Controller REST API**: mTLS で VirtualIP 管理を中央 Controller に直接実行
 - **セキュリティと復旧**: target 単位認可、Agent 証明書の更新・失効、バックエンドのバックアップ/リストア照合、バージョン/CRD 互換性方針
 - **Controller 回帰・障害復旧検証**: Controller/Agent 同期メトリクス、etcd/PostgreSQL/MySQL での 10 分回帰テスト、Controller/DB/WAN 障害・リストア/再起動復旧試験とアラート/手順検証
+- **運用診断・計画保守**: `arcalbctl config validate`、`doctor`、`vip list --status`、Kubernetes/systemd 診断バンドル、検証済みの正常停止・drain・再起動・証明書更新・OS 再起動動作
 
 ## アーキテクチャ
 
@@ -206,6 +207,7 @@ make clean         # ビルド成果物を削除
 - [互換性、バージョンスキュー、アップグレード方針](docs/compatibility.ja.md) - v0.23 対応バージョン、更新順、CRD v1alpha1、廃止予告方針
 - [バックアップ、リストア、照合](docs/backup-restore.ja.md) - v0.23 バックエンドのバックアップ/リストア、古いスナップショット防止、照合手順
 - [Agent 登録、証明書更新、失効、ノード廃止](docs/agent-certificates.ja.md) - v0.23 証明書更新/失効、target 認可
+- [CLI 診断・設定検証・計画停止](docs/planned-shutdown.ja.md) - v0.26 config validate、doctor、診断バンドル、計画保守動作
 - [可観測性と運用手順](docs/observability.ja.md) - メトリクス、アラート、ダッシュボード、復旧手順、診断
 - [性能とスケーラビリティの検証](docs/performance.ja.md) - 負荷試験手順、実測値、ボトルネック、検証済み範囲
 - [セキュリティ強化](docs/security.ja.md) - RBAC、コンテナ強化、NetworkPolicy、SBOM、署名済みイメージ

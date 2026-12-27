@@ -4,7 +4,7 @@ English | [日本語](ROADMAP.ja.md)
 
 arca-lb aims to provide high-performance Layer 4 load balancing for bare-metal and private cloud environments. Its core components are VPP for packet processing, BGP and ECMP for horizontal scaling, Kubernetes CRDs for configuration, and OpenStack Octavia integration.
 
-**Implementation is complete through v0.25.0. For v1.0.0, users should be able to install, diagnose, upgrade and roll back using only published documentation and release artifacts.**
+**Implementation is complete through v0.26.0. For v1.0.0, users should be able to install, diagnose, upgrade and roll back using only published documentation and release artifacts.**
 
 Through v1.5, run 10-minute (600-second) load tests per configuration. Measure operating limits and endurance after the v1.5 features are complete.
 
@@ -80,7 +80,6 @@ sequenceDiagram
 
 | Version | Priority | Goal |
 | --- | --- | --- |
-| v0.26.0 | P1 | Improve CLI diagnostics and configuration validation and measure planned shutdown impact |
 | v0.27.0 | P0 | Finalize compatibility and security policies, artifacts and installation guides |
 | v1.0.0-rc.1 | P0 | Freeze features and test installation, upgrade, rollback and 10-minute loads with release artifacts |
 | v1.0.0-rc.2 (if needed) | P0 | Fix release blockers and retest the corrected artifacts |
@@ -88,13 +87,6 @@ sequenceDiagram
 | v1.x and beyond | P2 | Extend functionality based on user demand and validation results |
 
 P0 covers top priorities and mandatory release criteria. P1 covers production readiness work. P2 covers future candidates.
-
-## v0.26.0: CLI, configuration validation and planned shutdowns
-
-- [ ] **First issue:** Add `config validate` to [arcalbctl](cmd/arcalbctl/main.go). Use the Controller and Agent configuration loaders to detect unknown keys, missing required fields and invalid values before startup. Identify affected fields, redact secrets and exit nonzero on errors.
-- [ ] Build on `agent list`, `report` and `vip list`. Add `doctor` checks for Controller connectivity, certificates and Agent synchronization. Expose desired and applied revisions and NACK reasons per VIP. Extend [diagnostic collection](scripts/collect-diagnostics.sh) to systemd deployments.
-- [ ] Test graceful Controller and Agent shutdowns, Kubernetes node drains, systemd restarts and OS shutdowns. Include certificate rotation and planned database maintenance. Document when routes stay advertised or are withdrawn, the impact on existing and new connections and the recovery order.
-- [ ] **Acceptance:** On Kubernetes and systemd, operators can follow the runbook to distinguish configuration errors from synchronization failures and verify routes and connectivity after planned downtime.
 
 ## v0.27.0: Compatibility, security and release preparation
 
@@ -123,7 +115,14 @@ These items carry over from v0.23.0. Defer official support until dedicated lab 
 - [ ] Run [Octavia](docs/octavia-compatibility.md) Tempest tests on OpenStack covering creation, updates, deletion and status resynchronization.
 - [ ] Verify [IPv6 and dual-stack](docs/ipv6-dual-stack.md) connectivity, route withdrawal and re-advertisement per address family.
 
-## Implementation history (v0.16.0–v0.25.0)
+## Implementation history (v0.16.0–v0.26.0)
+
+## v0.26.0: CLI, configuration validation and planned shutdowns
+
+- [x] **First issue:** Add `config validate` to [arcalbctl](cmd/arcalbctl/main.go). Use the Controller and Agent configuration loaders to detect unknown keys, missing required fields and invalid values before startup. Identify affected fields, redact secrets and exit nonzero on errors. Added `arcalbctl config validate --controller-config/--agent-config` using the strict loaders with field paths (`agent.unknownField`, `storage.type`, etc.), secret redaction to `[REDACTED]` and nonzero exit; unit and lab tests cover valid, unknown, duplicate, missing, invalid and secret cases.
+- [x] Build on `agent list`, `report` and `vip list`. Add `doctor` checks for Controller connectivity, certificates and Agent synchronization. Expose desired and applied revisions and NACK reasons per VIP. Extend [diagnostic collection](scripts/collect-diagnostics.sh) to systemd deployments. Added `arcalbctl doctor` (certificate, connectivity, agent-sync, virtual-ips checks), `arcalbctl vip list --status` (desired/applied revision, inSync, NACK reasons, per-Agent state) and Kubernetes/systemd/mixed diagnostic collection with redacted configs, units, journal, status, metrics, VPP/FRR, config validation and doctor output.
+- [x] Test graceful Controller and Agent shutdowns, Kubernetes node drains, systemd restarts and OS shutdowns. Include certificate rotation and planned database maintenance. Document when routes stay advertised or are withdrawn, the impact on existing and new connections and the recovery order. Controller graceful stop now ends long-lived Agent streams promptly (0-1 s). `v026-planned-shutdown-tests.sh` passed config validate/doctor/vip status, graceful Controller/Agent stop/restart, systemd restart, certificate rotation, planned etcd maintenance, lb04 OS reboot and systemd bundle with zero existing/new connection failures; `v026-kubernetes-drain-tests.sh` passed node drain (DaemonSet retained, 0 failures), graceful Agent pod restart (6 s, 0 failures) and Kubernetes bundle. Documented in [CLI Diagnostics, Configuration Validation and Planned Shutdowns](docs/planned-shutdown.md).
+- [x] **Acceptance:** On Kubernetes and systemd, operators can follow the runbook to distinguish configuration errors from synchronization failures and verify routes and connectivity after planned downtime. Config validation errors, doctor check names, status revisions/NACK reasons, diagnostic bundles, shutdown behavior and recovery order are documented and verified on both deployment types.
 
 ## v0.25.0: Recovery under load and support scope
 

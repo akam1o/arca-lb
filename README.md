@@ -39,6 +39,7 @@ explicit and auditable.
 - **Multi-Kubernetes management**: one central Controller manages Agents installed via Helm in multiple independent Kubernetes clusters
 - **Observable**: OpenTelemetry traces/metrics, Prometheus endpoints for Agent and Controller, structured logging
 - **Controller regression tested**: optional Controller and Agent sync metrics, automated 10-minute two-Controller/two-Agent regression across etcd, PostgreSQL and MySQL, plus outage, storage, WAN partition and restore/restart recovery tests with alert-runbook verification
+- **Operator diagnostics and planned maintenance**: `arcalbctl config validate`, `doctor` and `vip list --status`, Kubernetes/systemd diagnostic bundles, and verified graceful shutdown, drain, restart, certificate rotation and OS reboot behavior
 - **OpenStack Octavia**: Provider driver for integration with OpenStack LBaaS API, including direct Controller REST mode without Kubernetes
 - **Authenticated Controller REST API**: mTLS VirtualIP management directly against the central Controller
 - **Security and recovery**: target-level authorization, Agent certificate rotation/revocation, backend backup/restore reconciliation, and version/CRD compatibility policy
@@ -225,6 +226,7 @@ For detailed documentation, see the `docs/` directory:
 - [Compatibility, Version Skew and Upgrade Policy](docs/compatibility.md) - v0.23 supported versions, upgrade order, CRD v1alpha1 and deprecation policy
 - [Backup, Restore and Reconciliation](docs/backup-restore.md) - v0.23 backend backup/restore, stale-snapshot protection and reconcile procedure
 - [Agent Enrollment, Certificate Rotation, Revocation and Retirement](docs/agent-certificates.md) - v0.23 certificate rotation/revocation and target authorization
+- [CLI Diagnostics, Configuration Validation and Planned Shutdowns](docs/planned-shutdown.md) - v0.26 config validate, doctor, diagnostic bundles and planned maintenance behavior
 - [Observability and Operations](docs/observability.md) - metrics, alerts, dashboards, runbooks, and diagnostics
 - [Performance and Scalability Verification](docs/performance.md) - load test procedures, measurements, bottlenecks, and verified ranges
 - [Security Hardening](docs/security.md) - RBAC, container hardening, NetworkPolicy, SBOMs, and signed images

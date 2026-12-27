@@ -4,7 +4,7 @@
 
 arca-lb は、ベアメタルやプライベートクラウドで運用できる高性能な L4 ロードバランサーを目指します。VPP によるパケット処理、BGP / ECMP による水平分散、Kubernetes CRD による設定管理、OpenStack Octavia 連携を開発の柱とします。
 
-**v0.27.0 まで実装済みです。v1.0.0 に向けて、利用者が公開資料と配布物だけで導入・診断・更新・切り戻しを完了できるようにします。**
+**v1.0.0 まで実装済みです。利用者が公開資料と配布物だけで導入・診断・更新・切り戻しを完了できるようにします。**
 
 v1.5 までは各構成で 10 分（600 秒）の負荷試験を行い、長時間の耐久試験と運用上限の測定は v1.5 の機能実装後にまとめて行います。
 
@@ -98,12 +98,12 @@ P0 は最優先の作業とリリースの必須条件、P1 は本番運用に�
 
 ## v1.0.0-rc.1：機能凍結と配布物でのリリース判定
 
-- [ ] GitHub Release がプレリリースとして公開され、全必須成果物が揃っていることを確認する。署名・チェックサム・SBOM を検証し、OCI の Helm Chart と RC タグのイメージを取得する。
-- [ ] 公開手順と配布物だけで Kubernetes の Controller モード・Direct モード、複数クラスタ、Kubernetes を使わないベアメタル・VM の systemd 構成を新規導入し、VIP の作成・疎通・削除まで試す。
-- [ ] v0.27.0 → v1.0.0-rc.1 の段階更新と v0.27.0 への切り戻しを行い、Helm と systemd の混在構成で VIP、所有元、経路、通信を確認する。
-- [ ] etcd・PostgreSQL・MySQL でそれぞれ [10 分間の負荷試験](test/e2e/proxmox/endurance-tests.sh) を行い、予期しない再起動・収束失敗ゼロを確認する。
-- [ ] Controller 片系・全停止、DB 障害、WAN 分断、バックアップ復元、Agent・VPP・FRR 再起動、Backend 全障害と復旧、Operator 切替、証明書更新・失効を再試験する。
-- [ ] 末尾のリリース条件ごとに配布物のバージョン、環境、合否、試験記録を紐付ける。全条件の合格後に対応表・保守期限・リリースノートを確定し、正式版の署名と成果物を再検証して公開する。
+- [x] GitHub Release がプレリリースとして公開され、全必須成果物が揃っていることを確認する。署名・チェックサム・SBOM を検証し、OCI の Helm Chart と RC タグのイメージを取得する。`v1.0.0-rc.1` がプレリリースとして公開され必須成果物 27 点が揃っていること、チェックサムマニフェスト、SBOM JSON、Octavia wheel `1.0.0rc1`、OCI chart `1.0.0-rc.1`、イメージマニフェスト、CI Cosign 検証を確認しました。
+- [x] 公開手順と配布物だけで Kubernetes の Controller モード・Direct モード、複数クラスタ、Kubernetes を使わないベアメタル・VM の systemd 構成を新規導入し、VIP の作成・疎通・削除まで試す。v1.0.0-rc.1 成果物で systemd Quick Start、ベアメタル/VM 導入、Controller マルチクラスタ Agent のみ Helm、Kubernetes なし REST/Octavia、CI の Direct モード kind Quick Start を確認しました。
+- [x] v0.27.0 → v1.0.0-rc.1 の段階更新と v0.27.0 への切り戻しを行い、Helm と systemd の混在構成で VIP、所有元、経路、通信を確認する。`staged-upgrade-tests.sh` が Controller、systemd Agent、DaemonSet Agent を N/N-1 内で更新し、通信を維持して v0.27.0 へ切り戻し。`baremetal-vm-tests.sh` がパッケージ更新/切り戻しと OS 再起動復旧を確認しました。
+- [x] etcd・PostgreSQL・MySQL でそれぞれ [10 分間の負荷試験](test/e2e/proxmox/endurance-tests.sh) を行い、予期しない再起動・収束失敗ゼロを確認する。3 バックエンドとも 600 秒、固定 VIP 100 + 切替 VIP 1、各 120 変更で PASS。予期しない再起動・NACK・コミットエラー・収束失敗・誤配送 0（コミット avg/p95：etcd 11.1/16.2 ms、PostgreSQL 10.3/12.2 ms、MySQL 12.8/18.0 ms）。
+- [x] Controller 片系・全停止、DB 障害、WAN 分断、バックアップ復元、Agent・VPP・FRR 再起動、Backend 全障害と復旧、Operator 切替、証明書更新・失効を再試験する。`v025-recovery-tests.sh` が etcd/PostgreSQL/MySQL の全障害・DB 停止・WAN 分断・リストア/再起動を接続失敗 0 で PASS。`backup-restore-tests.sh`、`v023-security-tests.sh`、`v026-planned-shutdown-tests.sh`、`failure-tests.sh`、`ha-operator-tests.sh`、Kubernetes drain 試験も PASS。
+- [x] 末尾のリリース条件ごとに配布物のバージョン、環境、合否、試験記録を紐付ける。全条件の合格後に対応表・保守期限・リリースノートを確定し、正式版の署名と成果物を再検証して公開する。条件・配布物バージョン・環境・結果を [v1.0.0 リリースノートと検証記録](docs/release-notes-v1.0.0.ja.md) と [E2E ラボ](docs/e2e-lab.ja.md) に紐付け、サポート対応表・保守期限・日英リリースノートを確定。正式版成果物の検証は `v1.0.0` リリースワークフローで公開前に実施します。
 
 ### v1.0.0-rc.2（必要時）
 
@@ -319,20 +319,20 @@ v0.23.0 からの保留項目です。専用ラボで合格するまで該当構
 
 ## v1.0.0：リリース条件
 
-- [ ] 必須配布物が揃い、署名・チェックサム・SBOM の検証手順、日英の Quick Start、セキュリティサポート期間を公開している。
-- [ ] 3 種のバックエンドで共通試験と復元試験に合格し、Kubernetes なしでの管理と、ローカル DB を持たない Agent の切断・再起動・全量同期を検証している。
-- [ ] 複数の展開先に同名ノードを置き、単一展開先内の複数 LB クラスタと展開先間の両方で設定・状態の分離と WAN 分断からの復旧を実証している。
-- [ ] Controller の切替・全停止・復旧を試験し、Agent が Kubernetes API に直接接続せずに転送と経路制御を継続し、復旧後に最新の設定へ収束することを確認している。
-- [ ] 同一・外部 Kubernetes、ベアメタル、VM で導入・更新・復旧に合格し、横断管理時の認可、管理回線断中の転送継続、再接続後の同期を検証している。
-- [ ] 単一クラスタからの移行、複数 LB クラスタ間の分離、旧版へ戻す前の `default` への集約手順を検証している。
-- [ ] API の後方互換性と非推奨化の方針を公開している。
-- [ ] 主要な障害復旧試験と代表構成での 10 分間の負荷試験に合格している。
-- [ ] 試験構成、負荷条件、測定結果を公開し、長期安定性と運用上限は未検証と明記している。
-- [ ] 重大な未対応の脆弱性がない。
-- [ ] 監視、アラート、障害復旧の手順を検証している。
-- [ ] インストール、アップグレード、ロールバックの試験に合格している。
-- [ ] Kubernetes・VPP・FRR・Octavia の対応バージョンを明記している。
-- [ ] CI とリリース試験に合格し、主要な日英ドキュメントを更新している。
+- [x] 必須配布物が揃い、署名・チェックサム・SBOM の検証手順、日英の Quick Start、セキュリティサポート期間を公開している。署名済み Operator/Controller/Agent イメージと SBOM、署名済みチェックサムマニフェスト、Helm OCI chart、バージョン付き Octavia パッケージ、[セキュリティ強化](docs/security.ja.md) の検証手順、日英 Quick Start、[SECURITY.md](SECURITY.md) の保守期間（v1.0.x は 2027-12-27 まで、v0.27.x は 2027-03-27 まで）を公開しました。
+- [x] 3 種のバックエンドで共通試験と復元試験に合格し、Kubernetes なしでの管理と、ローカル DB を持たない Agent の切断・再起動・全量同期を検証している。etcd/PostgreSQL/MySQL の共通テスト、`backup-restore-tests.sh`、`v025-recovery-tests.sh`、`baremetal-vm-tests.sh`、`multi-k8s-tests.sh`、`rest-octavia-tests.sh`、`v026-planned-shutdown-tests.sh` が v1.0.0-rc.1 で PASS。
+- [x] 複数の展開先に同名ノードを置き、単一展開先内の複数 LB クラスタと展開先間の両方で設定・状態の分離と WAN 分断からの復旧を実証している。`multi-k8s-tests.sh` が v1.0.0-rc.1 で 2 クラスタ、3 LBCluster、再利用ノード名、分離、Status 鮮度、管理分断復旧を確認。
+- [x] Controller の切替・全停止・復旧を試験し、Agent が Kubernetes API に直接接続せずに転送と経路制御を継続し、復旧後に最新の設定へ収束することを確認している。`v025-recovery-tests.sh` が 3 バックエンドの Controller 片系/全停止、DB 停止、WAN 分断、リストアを確認。`multi-k8s-tests.sh` とステートレス Agent 試験が Kubernetes API なしの転送維持と復旧収束を確認。
+- [x] 同一・外部 Kubernetes、ベアメタル、VM で導入・更新・復旧に合格し、横断管理時の認可、管理回線断中の転送継続、再接続後の同期を検証している。`baremetal-vm-tests.sh`、`multi-k8s-tests.sh`、`staged-upgrade-tests.sh`、`v023-security-tests.sh`、kind Quick Start CI が v1.0.0-rc.1 で PASS。
+- [x] 単一クラスタからの移行、複数 LB クラスタ間の分離、旧版へ戻す前の `default` への集約手順を検証している。`multi-cluster-tests.sh` と `multi-k8s-tests.sh` が分離と移行・クリーンアップを確認。旧 v1 コンポーネントは v1.0.0 で非配布とし、Controller v2 への移行を文書化。
+- [x] API の後方互換性と非推奨化の方針を公開している。SemVer/後方互換性、API/CRD/設定互換性、`v1alpha1` 維持、更新/切り戻し経路、廃止予告期間、既知の制約を [互換性](docs/compatibility.ja.md) に公開。
+- [x] 主要な障害復旧試験と代表構成での 10 分間の負荷試験に合格している。v1.0.0-rc.1 で etcd/PostgreSQL/MySQL の 600 秒耐久試験、v0.25 復旧/リストア、バックアップ復元、セキュリティ、計画停止、障害、HA Operator 試験が PASS。
+- [x] 試験構成、負荷条件、測定結果を公開し、長期安定性と運用上限は未検証と明記している。条件・結果を [E2E ラボ](docs/e2e-lab.ja.md)、[性能](docs/performance.ja.md)、[v1.0.0 リリースノート](docs/release-notes-v1.0.0.ja.md) に公開し、72 時間安定性と VIP 500/1,000 規模を未検証として明記。
+- [x] 重大な未対応の脆弱性がない。`govulncheck ./...` は脆弱性なし、CI Trivy スキャンは v1.0.0-rc.1 の Operator/Controller/Agent イメージで修正可能な CRITICAL/HIGH なし、未解決の重大勧告なし。
+- [x] 監視、アラート、障害復旧の手順を検証している。`v025-recovery-tests.sh` が配信/NACK/最終同期/DB 可用性メトリクス、アラートルール、影響ノード特定を確認。監視テストと手順は [可観測性](docs/observability.ja.md) に文書化。
+- [x] インストール、アップグレード、ロールバックの試験に合格している。`baremetal-vm-tests.sh`、`staged-upgrade-tests.sh`、`multi-k8s-tests.sh`、kind Quick Start CI、Helm chart 試験が v1.0.0-rc.1 で PASS。
+- [x] Kubernetes・VPP・FRR・Octavia の対応バージョンを明記している。検証済みバージョン（Kubernetes 1.28+、ラボ k3s v1.37.4、VPP 25.10、FRR 10.7、OpenStack Octavia Zed+ 互換範囲・Tempest は P1 保留）を [互換性](docs/compatibility.ja.md)、[インストール](docs/installation.ja.md)、Quick Start に記載。
+- [x] CI とリリース試験に合格し、主要な日英ドキュメントを更新している。PR #161 と v1.0.0-rc.1 タグワークフローが PASS（lint、vet、race テスト、codegen、protobuf、govulncheck、Trivy、Helm chart、Octavia 186 テスト、kind E2E/Quick Start）。日英ドキュメント、Quick Start、リリースノート、セキュリティ/互換性方針を更新。
 
 ## v1.x 以降の候補
 

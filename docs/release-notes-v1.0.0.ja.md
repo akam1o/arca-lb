@@ -79,9 +79,9 @@ Python パッケージバージョンは `v1.0.0-rc.1` を `1.0.0rc1` に正規�
 
 | リリース条件 | 配布物バージョン | 環境 | 結果 / 記録 |
 | --- | --- | --- | --- |
-| リリース成果物検証（プレリリース、署名、チェックサム、SBOM、OCI chart、RC イメージ） | v1.0.0-rc.1 | GitHub Release / GHCR | RC 検証待ち |
-| クリーン導入（Kubernetes Direct/Controller モード、複数クラスタ、systemd ベアメタル/VM） | v1.0.0-rc.1 | Proxmox ラボ / CI kind | RC 検証待ち |
-| 段階更新・切り戻し v0.27.0 → v1.0.0-rc.1 | v0.27.0, v1.0.0-rc.1 | Proxmox ラボ Helm/systemd 混在 | RC 検証待ち |
-| 10 分間負荷試験（etcd、PostgreSQL、MySQL） | v1.0.0-rc.1 | Proxmox ラボ | RC 検証待ち |
-| 復旧・セキュリティ再試験 | v1.0.0-rc.1 | Proxmox ラボ | RC 検証待ち |
-| CI・単体・chart・Octavia 試験 | v1.0.0-rc.1 / main | GitHub Actions | RC 検証待ち |
+| リリース成果物検証（プレリリース、署名、チェックサム、SBOM、OCI chart、RC イメージ） | v1.0.0-rc.1 | GitHub Release / GHCR | PASS：プレリリースに必須成果物 27 点を公開。チェックサムマニフェスト、SBOM JSON、Octavia wheel `1.0.0rc1`、OCI chart `1.0.0-rc.1`、イメージマニフェスト、CI Cosign 検証が PASS |
+| クリーン導入（Kubernetes Direct/Controller モード、複数クラスタ、systemd ベアメタル/VM） | v1.0.0-rc.1 | Proxmox ラボ / CI kind | PASS：systemd Quick Start（`v027-quickstart-tests.sh`）、systemd ベアメタル/VM（`baremetal-vm-tests.sh`）、Controller マルチクラスタ Agent のみ Helm（`multi-k8s-tests.sh`）、Kubernetes なし REST/Octavia（`rest-octavia-tests.sh`）、RC CI の Direct モード kind chart Quick Start |
+| 段階更新・切り戻し v0.27.0 → v1.0.0-rc.1 | v0.27.0, v1.0.0-rc.1 | Proxmox ラボ Helm/systemd 混在 | PASS：`staged-upgrade-tests.sh` が Controller・systemd Agent・DaemonSet Agent を N/N-1 内で更新し、通信を維持して v0.27.0 へ切り戻し。`baremetal-vm-tests.sh` がパッケージ更新/切り戻しと OS 再起動復旧を検証 |
+| 10 分間負荷試験（etcd、PostgreSQL、MySQL） | v1.0.0-rc.1 | Proxmox ラボ | PASS：`endurance-tests.sh` 600 秒 × 3 バックエンド、固定 VIP 100 + 切替 VIP 1、各 120 変更。予期しない再起動・NACK・コミットエラー・収束失敗・誤配送 0（コミット avg/p95：etcd 11.1/16.2 ms、PostgreSQL 10.3/12.2 ms、MySQL 12.8/18.0 ms） |
+| 復旧・セキュリティ再試験 | v1.0.0-rc.1 | Proxmox ラボ | PASS：`v025-recovery-tests.sh`（etcd/PostgreSQL/MySQL の Controller 片系/全停止、DB 停止、WAN 分断、リストア + Agent 再起動、既存/新規接続失敗 0）、`backup-restore-tests.sh`（3 バックエンド）、`v023-security-tests.sh`（認可、証明書更新・失効）、`v026-planned-shutdown-tests.sh`（計画停止、DB 保守、OS 再起動、診断）、`v026-kubernetes-drain-tests.sh`、`failure-tests.sh`（VPP/FRR/Backend 障害、分断、API 切断）、`ha-operator-tests.sh` |
+| CI・単体・chart・Octavia 試験 | v1.0.0-rc.1 / main | GitHub Actions | PASS：PR #161 とタグワークフロー（lint、vet、race テスト、codegen、protobuf、govulncheck、Trivy、Helm chart、Octavia ruff/mypy/pytest 186、kind E2E と候補 Quick Start）。正式版の成果物再検証は公開前に v1.0.0 リリースワークフローで実施 |

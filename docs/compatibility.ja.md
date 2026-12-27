@@ -128,14 +128,14 @@ Agent の登録とレポートを確認してください（旧 Controller は�
 
 | 展開方式 | 設定ソース / ストレージ | 検証規模 | 検証記録 | サポート状態 |
 | --- | --- | --- | --- | --- |
-| systemd ベアメタル/VM | Controller v2、Active-Active Controller 2 台 + systemd Agent 2 台、etcd 3.5.17 | 固定 VIP 100 + 切替 VIP 1 | v0.24.0 600 秒回帰、v0.25.0 Controller 片系/全停止、DB 停止、WAN 分断、リストア + Agent 再起動、100 VIP、v0.26.0 config validate・doctor・計画停止/再起動/OS 再起動、v0.27.0 候補成果物 Quick Start（署名/チェックサム/chart/Octavia 確認、初回 VIP、通信、削除） | 対応 |
-| systemd ベアメタル/VM | Controller v2、PostgreSQL 16 | 固定 VIP 100 + 切替 VIP 1 | v0.24.0 600 秒回帰、v0.25.0 復旧/リストア試験、v0.26.0 設定検証/doctor/計画停止（etcd） | 対応 |
-| systemd ベアメタル/VM | Controller v2、MySQL 8.0.32 | 固定 VIP 100 + 切替 VIP 1 | v0.24.0 600 秒回帰、v0.25.0 復旧/リストア試験、v0.26.0 設定検証/doctor/計画停止（etcd） | 対応 |
-| Kubernetes Operator + DaemonSet Agent（CRD ソース） | Kubernetes API / CRD。Controller ストレージなし | VIP 100 / 200 | v0.14.0 一括/soak、v0.23.0 段階更新と Helm 更新/切り戻し | CRD ソースとして対応 |
-| Kubernetes Agent のみの Helm（Controller ソース） | Controller v2 + etcd 3.5.17 | マルチクラスタ機能シナリオ | v0.21.0 複数 Kubernetes 試験、v0.23.0 DaemonSet/systemd 混在更新 | 文書化されたマルチクラスタ用途で対応。この経路の 100 VIP 規模は個別未計測 |
+| systemd ベアメタル/VM | Controller v2、Active-Active Controller 2 台 + systemd Agent 2 台、etcd 3.5.17 | 固定 VIP 100 + 切替 VIP 1 | v0.24.0 600 秒回帰、v0.25.0 Controller 片系/全停止、DB 停止、WAN 分断、リストア + Agent 再起動、100 VIP、v0.26.0 config validate・doctor・計画停止/再起動/OS 再起動、v0.27.0 候補成果物 Quick Start、v1.0.0-rc.1 600 秒回帰、復旧（Controller 片系/全停止、DB 停止、WAN 分断、リストア + Agent 再起動）、セキュリティ、計画停止、OS 再起動、パッケージ更新/切り戻し | 対応 |
+| systemd ベアメタル/VM | Controller v2、PostgreSQL 16 | 固定 VIP 100 + 切替 VIP 1 | v0.24.0 600 秒回帰、v0.25.0 復旧/リストア試験、v0.26.0 設定検証/doctor/計画停止（etcd）、v1.0.0-rc.1 600 秒回帰・復旧/リストア・バックアップ復元 | 対応 |
+| systemd ベアメタル/VM | Controller v2、MySQL 8.0.32 | 固定 VIP 100 + 切替 VIP 1 | v0.24.0 600 秒回帰、v0.25.0 復旧/リストア試験、v0.26.0 設定検証/doctor/計画停止（etcd）、v1.0.0-rc.1 600 秒回帰・復旧/リストア・バックアップ復元 | 対応 |
+| Kubernetes Operator + DaemonSet Agent（CRD ソース） | Kubernetes API / CRD。Controller ストレージなし | VIP 100 / 200 | v0.14.0 一括/soak、v0.23.0 段階更新と Helm 更新/切り戻し、v1.0.0-rc.1 CI kind Quick Start・障害試験・Kubernetes drain/Agent 再起動 | CRD ソースとして対応 |
+| Kubernetes Agent のみの Helm（Controller ソース） | Controller v2 + etcd 3.5.17 | マルチクラスタ機能シナリオ | v0.21.0 複数 Kubernetes 試験、v0.23.0 DaemonSet/systemd 混在更新、v1.0.0-rc.1 2 クラスタ Agent のみ Helm・Status 鮮度・障害復旧収束 | 文書化されたマルチクラスタ用途で対応。この経路の 100 VIP 規模は個別未計測 |
 | Kubernetes Agent のみの Helm（Controller ソース） | Controller v2 + PostgreSQL/MySQL | — | v0.24/v0.25 でこの展開経路の試験なし | 検証まで公式サポート外 |
-| Helm DaemonSet + systemd Agent 混在 | Controller v2 + etcd 3.5.17 | 既存 CRD/VIP 構成 | v0.23.0 段階更新/切り戻し | 更新/切り戻しとして対応 |
-| Controller REST 直接 / Octavia Controller モード | Controller v2 + etcd（ラボ） | 機能 CRUD/通信シナリオ | v0.22.0 Octavia 受け入れ試験 | REST CRUD と Controller モードで対応。この経路の 100 VIP 規模・他ストレージは個別未計測 |
+| Helm DaemonSet + systemd Agent 混在 | Controller v2 + etcd 3.5.17 | 既存 CRD/VIP 構成 | v0.23.0 段階更新/切り戻し、v1.0.0-rc.1 v0.27.0 → v1.0.0-rc.1 段階更新・切り戻し（通信維持） | 更新/切り戻しとして対応 |
+| Controller REST 直接 / Octavia Controller モード | Controller v2 + etcd（ラボ） | 機能 CRUD/通信シナリオ | v0.22.0 Octavia 受け入れ試験、v1.0.0-rc.1 Kubernetes なし REST/Octavia CRUD・所有元/冪等性・更新・通信 | REST CRUD と Controller モードで対応。この経路の 100 VIP 規模・他ストレージは個別未計測 |
 
 v0.25.0 の復旧結果：100 VIP の代表構成で Controller 片系/全停止、DB 停止、WAN
 分断、リストア/再起動の全シナリオが etcd、PostgreSQL、MySQL で PASS し、既存接続・

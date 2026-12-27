@@ -4,7 +4,7 @@ English | [日本語](ROADMAP.ja.md)
 
 arca-lb aims to provide high-performance Layer 4 load balancing for bare-metal and private cloud environments. Its core components are VPP for packet processing, BGP and ECMP for horizontal scaling, Kubernetes CRDs for configuration, and OpenStack Octavia integration.
 
-**Implementation is complete through v0.27.0. For v1.0.0, users should be able to install, diagnose, upgrade and roll back using only published documentation and release artifacts.**
+**Implementation is complete through v1.0.0. Users can install, diagnose, upgrade and roll back using only published documentation and release artifacts.**
 
 Through v1.5, run 10-minute (600-second) load tests per configuration. Measure operating limits and endurance after the v1.5 features are complete.
 
@@ -98,12 +98,12 @@ P0 covers top priorities and mandatory release criteria. P1 covers production re
 
 ## v1.0.0-rc.1: Feature freeze and release artifact validation
 
-- [ ] Verify that the GitHub release is a prerelease with all required assets. Check signatures, checksums and SBOMs and pull the OCI Helm chart and RC-tagged images.
-- [ ] Using only published instructions and artifacts, test clean installs in Kubernetes Controller and Direct modes, across multiple clusters and under systemd on bare metal and VMs without Kubernetes. Create a VIP, verify traffic and delete it.
-- [ ] Stage an upgrade from v0.27.0 to v1.0.0-rc.1 and roll back to v0.27.0. Check VIPs, ownership, routes and traffic in mixed Helm and systemd deployments.
-- [ ] Run the [10-minute load test](test/e2e/proxmox/endurance-tests.sh) separately on etcd, PostgreSQL and MySQL. Require zero unexpected restarts or convergence failures.
-- [ ] Retest single and total Controller outages, storage failure, WAN partitions, backup restoration, Agent/VPP/FRR restarts, total backend failure and recovery, Operator failover, certificate rotation and revocation.
-- [ ] Link each release criterion below to artifact versions, environment, outcome and test records. Once all pass, finalize the support matrix, maintenance dates and release notes. Recheck stable artifacts and signatures before publication.
+- [x] Verify that the GitHub release is a prerelease with all required assets. Check signatures, checksums and SBOMs and pull the OCI Helm chart and RC-tagged images. Verified `v1.0.0-rc.1` as a published prerelease with 27 required assets; checksum manifest, SBOM JSON, Octavia wheel `1.0.0rc1`, OCI chart `1.0.0-rc.1`, image manifests and CI Cosign verification passed.
+- [x] Using only published instructions and artifacts, test clean installs in Kubernetes Controller and Direct modes, across multiple clusters and under systemd on bare metal and VMs without Kubernetes. Create a VIP, verify traffic and delete it. Verified systemd quickstart and bare-metal/VM installs, Controller multi-cluster Agent-only Helm installs, REST/Octavia without Kubernetes, and Direct-mode kind quickstart in CI using v1.0.0-rc.1 artifacts.
+- [x] Stage an upgrade from v0.27.0 to v1.0.0-rc.1 and roll back to v0.27.0. Check VIPs, ownership, routes and traffic in mixed Helm and systemd deployments. `staged-upgrade-tests.sh` upgraded Controller, systemd Agents and DaemonSet Agents within N/N-1 and rolled back to v0.27.0 with traffic preserved; `baremetal-vm-tests.sh` verified package upgrade/rollback and OS reboot recovery.
+- [x] Run the [10-minute load test](test/e2e/proxmox/endurance-tests.sh) separately on etcd, PostgreSQL and MySQL. Require zero unexpected restarts or convergence failures. All three backends passed 600 s with 100 steady VIPs + 1 toggle, 120 changes each, zero unexpected restarts/NACKs/commit errors/convergence failures/misdeliveries (commit avg/p95: etcd 11.1/16.2 ms, PostgreSQL 10.3/12.2 ms, MySQL 12.8/18.0 ms).
+- [x] Retest single and total Controller outages, storage failure, WAN partitions, backup restoration, Agent/VPP/FRR restarts, total backend failure and recovery, Operator failover, certificate rotation and revocation. `v025-recovery-tests.sh` passed all etcd/PostgreSQL/MySQL outage, storage, WAN, restore/restart scenarios with zero connection failures; `backup-restore-tests.sh`, `v023-security-tests.sh`, `v026-planned-shutdown-tests.sh`, `failure-tests.sh`, `ha-operator-tests.sh` and Kubernetes drain tests all passed.
+- [x] Link each release criterion below to artifact versions, environment, outcome and test records. Once all pass, finalize the support matrix, maintenance dates and release notes. Recheck stable artifacts and signatures before publication. Linked criteria, artifact versions, environments and outcomes in [v1.0.0 Release Notes and Verification Evidence](docs/release-notes-v1.0.0.md) and [E2E lab](docs/e2e-lab.md); finalized support matrix, maintenance dates and English/Japanese release notes; stable artifact verification is enforced by the `v1.0.0` release workflow before publication.
 
 ### v1.0.0-rc.2 (if needed)
 
@@ -319,20 +319,20 @@ For example, one Operator manages `public` and `internal` LB clusters with expli
 
 ## v1.0.0: Release criteria
 
-- [ ] Supply all required artifacts and publish signature, checksum and SBOM verification instructions, English and Japanese quick starts and the security support window.
-- [ ] Pass shared conformance and restore tests on all three backends. Verify management without Kubernetes and test disconnects, restarts and full synchronization with no Agent database.
-- [ ] Test identically named nodes on different targets. Demonstrate configuration and status isolation both within a target hosting multiple LB clusters and across targets, and verify WAN partition recovery.
-- [ ] Test Controller failover, total outage and recovery. Verify that Agents maintain forwarding and routing without direct Kubernetes API access and converge to current configuration after recovery.
-- [ ] Verify installation, upgrades and recovery on local and remote Kubernetes, bare metal and VMs. Test authorization across clusters, forwarding during management outages and synchronization after reconnection.
-- [ ] Verify migration from a single cluster, isolation between LB clusters and consolidation into `default` before downgrading to a legacy release.
-- [ ] Publish API backward compatibility and deprecation policies.
-- [ ] Pass the main recovery tests and 10-minute load tests on representative configurations.
-- [ ] Publish configurations, workloads and results. Explicitly identify long-term stability and operating limits as unverified.
-- [ ] Resolve all critical vulnerabilities.
-- [ ] Validate monitoring, alerts, and recovery procedures.
-- [ ] Pass installation, upgrade, and rollback tests.
-- [ ] List supported Kubernetes, VPP, FRR, and Octavia versions.
-- [ ] Pass CI and release tests and update the core English and Japanese documentation.
+- [x] Supply all required artifacts and publish signature, checksum and SBOM verification instructions, English and Japanese quick starts and the security support window. Published signed Operator/Controller/Agent images with SBOMs, signed checksum manifest, Helm OCI chart, versioned Octavia package, verification commands in [Security Hardening](docs/security.md), bilingual quick starts and [SECURITY.md](SECURITY.md) windows (v1.0.x through 2027-12-27, v0.27.x through 2027-03-27).
+- [x] Pass shared conformance and restore tests on all three backends. Verify management without Kubernetes and test disconnects, restarts and full synchronization with no Agent database. Shared etcd/PostgreSQL/MySQL tests, `backup-restore-tests.sh`, `v025-recovery-tests.sh`, `baremetal-vm-tests.sh`, `multi-k8s-tests.sh`, `rest-octavia-tests.sh` and `v026-planned-shutdown-tests.sh` passed on v1.0.0-rc.1.
+- [x] Test identically named nodes on different targets. Demonstrate configuration and status isolation both within a target hosting multiple LB clusters and across targets, and verify WAN partition recovery. `multi-k8s-tests.sh` verified two clusters, three LBClusters, reused node names, isolation, status freshness and WAN/management partition recovery on v1.0.0-rc.1.
+- [x] Test Controller failover, total outage and recovery. Verify that Agents maintain forwarding and routing without direct Kubernetes API access and converge to current configuration after recovery. `v025-recovery-tests.sh` verified single/total Controller outage, storage outage, WAN partition and restore on all three backends; `multi-k8s-tests.sh` and stateless Agent tests verified forwarding without Kubernetes API access and convergence after recovery.
+- [x] Verify installation, upgrades and recovery on local and remote Kubernetes, bare metal and VMs. Test authorization across clusters, forwarding during management outages and synchronization after reconnection. `baremetal-vm-tests.sh`, `multi-k8s-tests.sh`, `staged-upgrade-tests.sh`, `v023-security-tests.sh` and kind quickstart CI passed on v1.0.0-rc.1.
+- [x] Verify migration from a single cluster, isolation between LB clusters and consolidation into `default` before downgrading to a legacy release. `multi-cluster-tests.sh` and `multi-k8s-tests.sh` verified cluster isolation and migration/cleanup; legacy v1 components are not distributed in v1.0.0 and migration to Controller v2 is documented.
+- [x] Publish API backward compatibility and deprecation policies. Published SemVer/backward-compatibility, API/CRD/configuration compatibility, retention of `v1alpha1`, upgrade/rollback paths, deprecation notice period and known limitations in [Compatibility](docs/compatibility.md).
+- [x] Pass the main recovery tests and 10-minute load tests on representative configurations. v1.0.0-rc.1 passed 600 s endurance tests on etcd/PostgreSQL/MySQL, v0.25 recovery/restore tests, backup restore, security, planned shutdown, failure and HA Operator tests.
+- [x] Publish configurations, workloads and results. Explicitly identify long-term stability and operating limits as unverified. Published conditions/results in [E2E lab](docs/e2e-lab.md), [Performance](docs/performance.md) and [v1.0.0 Release Notes](docs/release-notes-v1.0.0.md); 72-hour stability and 500/1,000-VIP scale are explicitly listed as unverified.
+- [x] Resolve all critical vulnerabilities. `govulncheck ./...` reported no vulnerabilities and CI Trivy scans passed with no fixable CRITICAL/HIGH on Operator, Controller and Agent images for v1.0.0-rc.1; no open critical advisories.
+- [x] Validate monitoring, alerts, and recovery procedures. `v025-recovery-tests.sh` verified delivery/NACK/last-sync/storage metrics, alert rules and affected-node identification; observability tests and runbooks are documented in [Observability](docs/observability.md).
+- [x] Pass installation, upgrade, and rollback tests. `baremetal-vm-tests.sh`, `staged-upgrade-tests.sh`, `multi-k8s-tests.sh`, kind quickstart CI and Helm chart tests passed on v1.0.0-rc.1.
+- [x] List supported Kubernetes, VPP, FRR, and Octavia versions. Listed verified versions (Kubernetes 1.28+ with k3s v1.37.4 lab, VPP 25.10, FRR 10.7, OpenStack Octavia Zed+ compatibility scope with Tempest P1 deferred) in [Compatibility](docs/compatibility.md), [Installation](docs/installation.md) and quick starts.
+- [x] Pass CI and release tests and update the core English and Japanese documentation. PR #161 and v1.0.0-rc.1 tag workflows passed (lint, vet, race tests, codegen, protobuf, govulncheck, Trivy, Helm chart, Octavia 186 tests, kind E2E/quickstart); English/Japanese docs, quick starts, release notes and security/compatibility policies updated.
 
 ## v1.x and beyond
 

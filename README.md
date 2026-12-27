@@ -43,6 +43,7 @@ explicit and auditable.
 - **OpenStack Octavia**: Provider driver for integration with OpenStack LBaaS API, including direct Controller REST mode without Kubernetes
 - **Authenticated Controller REST API**: mTLS VirtualIP management directly against the central Controller
 - **Security and recovery**: target-level authorization, Agent certificate rotation/revocation, backend backup/restore reconciliation, and version/CRD compatibility policy
+- **Verifiable releases**: signed Operator/Controller/Agent images with SBOMs, signed checksum manifest for binaries and systemd packages, Helm OCI chart, versioned Octavia package and gated draft-to-published releases
 
 ## Architecture
 
@@ -197,44 +198,50 @@ make clean         # Remove build artifacts
 
 ## Documentation
 
-For detailed documentation, see the `docs/` directory:
+For detailed documentation, see the `docs/` directory.
+
+### Installation and quick starts
+- [Installation Guide](docs/installation.md) - Installation steps and setup
+- [Kubernetes Quick Start](docs/quickstart-kubernetes.md) - v0.27 artifact verification, Helm OCI install, first VIP, traffic and deletion
+- [systemd Quick Start](docs/quickstart-systemd.md) - v0.27 artifact verification, packages, Controller/Agent, first VIP, traffic and deletion
+- [Configuration Guide](docs/configuration.md) - How to configure Operator and Agent
+- [Backend Server Setup Guide](docs/backend-setup.md) - How to configure backend servers
+- [Bare Metal and VM Deployments](docs/bare-metal-vm.md) - systemd packages, external storage, node authorization, and management without Kubernetes
 
 ### Operations
-- [Installation Guide](docs/installation.md) - Installation steps and setup
-- [Configuration Guide](docs/configuration.md) - How to configure Operator and Agent
-- [API Reference](docs/api.md) - CRD API reference and REST API (v1)
+- [CLI Diagnostics, Configuration Validation and Planned Shutdowns](docs/planned-shutdown.md) - config validate, doctor, diagnostic bundles and planned maintenance behavior
+- [Observability and Operations](docs/observability.md) - metrics, alerts, dashboards, runbooks, and diagnostics
+- [Backup, Restore and Reconciliation](docs/backup-restore.md) - backend backup/restore, stale-snapshot protection and reconcile procedure
+- [Agent Enrollment, Certificate Rotation, Revocation and Retirement](docs/agent-certificates.md) - certificate rotation/revocation and target authorization
+- [Compatibility, Version Skew and Support Matrix](docs/compatibility.md) - v0.27 support matrix, upgrade paths, v1beta1 decision and deprecation policy
+- [Security Hardening](docs/security.md) - RBAC, container hardening, NetworkPolicy, SBOMs, signed images and release artifact verification
+- [Troubleshooting](docs/troubleshooting.md) - Common issues and fixes
 - [OpenStack Octavia Integration](docs/octavia.md) - Octavia provider driver setup
 - [Octavia Operations Guide](docs/octavia-operations.md) - Octavia status checks and route ERROR recovery
-- [Troubleshooting](docs/troubleshooting.md) - Common issues and fixes
-- [Backend Server Setup Guide](docs/backend-setup.md) - How to configure backend servers
 
-### Developer Docs
+### API and integration
+- [API Reference](docs/api.md) - CRD API reference and REST API (v1)
+- [Controller, Storage Interface and etcd](docs/controller-v2.md) - Controller v2, dedicated etcd, mTLS Agent stream, CRD import
+- [Authenticated Controller REST API and Direct Octavia Integration](docs/controller-rest.md) - mTLS REST API, ownership/idempotency, and Octavia Controller mode without Kubernetes
+- [Multiple LB Clusters](docs/multi-cluster.md) - LBCluster membership, placement, activation gate, migration, and Octavia placement
+- [Management Across Kubernetes Clusters](docs/multi-k8s.md) - central Controller, Agent-only Helm installs, status freshness, and outage convergence
+- [Octavia Compatibility and Operations](docs/octavia-compatibility.md) - API matrix, idempotency, recovery, Tempest, upgrades
+- [Tenant Isolation Policy](docs/tenant-isolation.md) - multi-tenant RBAC, address pool, and data-plane boundaries
+
+### Development and verification
 - [Architecture](docs/architecture.md) - System architecture and design
 - [Development Environment](docs/development.md) - Dev environment setup and workflow
+- [Contribution Guide](docs/contributing.md) - How to contribute to the project
 - [Agent Update Flow](docs/agent-update-flow.md) - Watcher → reconciler → VPP ApplyVIP trace
-- [Legacy Components](docs/legacy-components.md) - v1 compatibility and deprecation plan
+- [Stateless Controller-Stream Agent](docs/stateless-agent.md) - v0.18 stateless Agent source, rollback, migration and outage behavior
+- [Controller Availability and Delta Synchronization](docs/controller-availability.md) - v0.19 active-active Controllers, session epochs, delta sync and failure behavior
+- [Legacy Components](docs/legacy-components.md) - v1 compatibility, distribution/support status and deprecation plan
 - [E2E Verification Environment](docs/e2e-lab.md) - kind and Proxmox VPP/FRR lab
 - [High Availability and Recovery Verification](docs/ha-recovery.md) - failure scenarios, measurements, and limitations
 - [Data-Plane Partitions and Path Exclusion](docs/data-plane-partitions.md) - vantage points, automatic/manual exclusion, BFD coverage
-- [Multiple LB Clusters](docs/multi-cluster.md) - LBCluster membership, placement, activation gate, migration, and Octavia placement
-- [Controller, Storage Interface and etcd](docs/controller-v2.md) - v0.16 Controller, dedicated etcd, mTLS Agent stream, CRD import
-- [Stateless Controller-Stream Agent](docs/stateless-agent.md) - v0.18 stateless Agent source, rollback, migration and outage behavior
-- [Controller Availability and Delta Synchronization](docs/controller-availability.md) - v0.19 active-active Controllers, session epochs, delta sync and failure behavior
-- [Bare Metal and VM Deployments](docs/bare-metal-vm.md) - v0.20 systemd packages, external storage, node authorization, and management without Kubernetes
-- [Management Across Kubernetes Clusters](docs/multi-k8s.md) - v0.21 central Controller, Agent-only Helm installs, status freshness, and outage convergence
-- [Authenticated Controller REST API and Direct Octavia Integration](docs/controller-rest.md) - v0.22 mTLS REST API, ownership/idempotency, and Octavia Controller mode without Kubernetes
-- [Compatibility, Version Skew and Upgrade Policy](docs/compatibility.md) - v0.23 supported versions, upgrade order, CRD v1alpha1 and deprecation policy
-- [Backup, Restore and Reconciliation](docs/backup-restore.md) - v0.23 backend backup/restore, stale-snapshot protection and reconcile procedure
-- [Agent Enrollment, Certificate Rotation, Revocation and Retirement](docs/agent-certificates.md) - v0.23 certificate rotation/revocation and target authorization
-- [CLI Diagnostics, Configuration Validation and Planned Shutdowns](docs/planned-shutdown.md) - v0.26 config validate, doctor, diagnostic bundles and planned maintenance behavior
-- [Observability and Operations](docs/observability.md) - metrics, alerts, dashboards, runbooks, and diagnostics
 - [Performance and Scalability Verification](docs/performance.md) - load test procedures, measurements, bottlenecks, and verified ranges
-- [Security Hardening](docs/security.md) - RBAC, container hardening, NetworkPolicy, SBOMs, and signed images
 - [CRD Validation Assessment](docs/crd-validation.md) - v1beta1 migration decision and CEL/webhook responsibilities
-- [Tenant Isolation Policy](docs/tenant-isolation.md) - multi-tenant RBAC, address pool, and data-plane boundaries
 - [IPv6 and Dual-Stack Support](docs/ipv6-dual-stack.md) - supported IPv6/dual-stack scope and limitations
-- [Octavia Compatibility and Operations](docs/octavia-compatibility.md) - API matrix, idempotency, recovery, Tempest, upgrades
-- [Contribution Guide](docs/contributing.md) - How to contribute to the project
 
 ## Contributing
 

@@ -88,6 +88,16 @@ REST API、認証、所有元、再試行の詳細は [認証付き Controller R
 
 ### 1. ドライバーパッケージのインストール
 
+GitHub Release に添付されたバージョン付き wheel をインストールします
+（リリースのチェックサムマニフェストと署名の検証は
+[セキュリティ強化](./security.ja.md) を参照）。
+
+```bash
+pip install octavia_arca_driver-0.27.0-py3-none-any.whl
+```
+
+ソースチェックアウトからビルドしてインストールする場合：
+
 ```bash
 cd octavia-driver/
 pip install .

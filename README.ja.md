@@ -22,6 +22,7 @@
 - **OpenStack Octavia 連携**: Octavia プロバイダードライバーによる OpenStack LBaaS API 統合（Kubernetes 不要の Controller REST モードを含む）
 - **認証付き Controller REST API**: mTLS で VirtualIP 管理を中央 Controller に直接実行
 - **セキュリティと復旧**: target 単位認可、Agent 証明書の更新・失効、バックエンドのバックアップ/リストア照合、バージョン/CRD 互換性方針
+- **検証可能なリリース**: Operator/Controller/Agent イメージの署名と SBOM、バイナリ/systemd パッケージの署名済みチェックサムマニフェスト、Helm OCI chart、バージョン付き Octavia パッケージ、ドラフト検証後のリリース公開
 - **Controller 回帰・障害復旧検証**: Controller/Agent 同期メトリクス、etcd/PostgreSQL/MySQL での 10 分回帰テスト、Controller/DB/WAN 障害・リストア/再起動復旧試験とアラート/手順検証
 - **運用診断・計画保守**: `arcalbctl config validate`、`doctor`、`vip list --status`、Kubernetes/systemd 診断バンドル、検証済みの正常停止・drain・再起動・証明書更新・OS 再起動動作
 
@@ -178,44 +179,50 @@ make clean         # ビルド成果物を削除
 
 ## ドキュメント
 
-詳細なドキュメントは `docs/` ディレクトリを参照してください：
+詳細なドキュメントは `docs/` ディレクトリを参照してください。
 
-### 運用ドキュメント
+### インストール・クイックスタート
 - [インストールガイド](docs/installation.ja.md) - インストール手順とセットアップ
+- [Kubernetes クイックスタート](docs/quickstart-kubernetes.ja.md) - v0.27 成果物検証、Helm OCI 導入、初回 VIP、通信確認、削除
+- [systemd クイックスタート](docs/quickstart-systemd.ja.md) - v0.27 成果物検証、パッケージ導入、Controller/Agent、初回 VIP、通信確認、削除
 - [設定ガイド](docs/configuration.ja.md) - Operator と Agent の設定方法
-- [API リファレンス](docs/api.ja.md) - CRD API リファレンスと REST API (v1)
+- [バックエンドサーバー設定ガイド](docs/backend-setup.ja.md) - バックエンドサーバーの設定方法
+- [ベアメタル・VM への展開](docs/bare-metal-vm.ja.md) - systemd パッケージ、外部ストレージ、ノード認可、Kubernetes なしの管理
+
+### 運用
+- [CLI 診断・設定検証・計画停止](docs/planned-shutdown.ja.md) - config validate、doctor、診断バンドル、計画保守動作
+- [可観測性と運用手順](docs/observability.ja.md) - メトリクス、アラート、ダッシュボード、復旧手順、診断
+- [バックアップ、リストア、照合](docs/backup-restore.ja.md) - バックエンドのバックアップ/リストア、古いスナップショット防止、照合手順
+- [Agent 登録、証明書更新、失効、ノード廃止](docs/agent-certificates.ja.md) - 証明書更新/失効、target 認可
+- [互換性、バージョンスキュー、サポート対応表](docs/compatibility.ja.md) - v0.27 対応範囲、更新経路、v1beta1 判断、廃止予告方針
+- [セキュリティ強化](docs/security.ja.md) - RBAC、コンテナ強化、NetworkPolicy、SBOM、署名済みイメージ、成果物検証
+- [トラブルシューティング](docs/troubleshooting.ja.md) - よくある問題と解決方法
 - [OpenStack Octavia 連携](docs/octavia.ja.md) - Octavia プロバイダードライバーのセットアップ
 - [Octavia 運用ガイド](docs/octavia-operations.ja.md) - Octavia 連携の状態確認、route ERROR 復旧手順
-- [トラブルシューティング](docs/troubleshooting.ja.md) - よくある問題と解決方法
-- [バックエンドサーバー設定ガイド](docs/backend-setup.ja.md) - バックエンドサーバーの設定方法
 
-### 開発者ドキュメント
+### API・連携
+- [API リファレンス](docs/api.ja.md) - CRD API リファレンスと REST API (v1)
+- [Controller、ストレージインターフェース、専用 etcd](docs/controller-v2.ja.md) - Controller v2、専用 etcd、mTLS Agent ストリーム、CRD インポート
+- [認証付き Controller REST API と Octavia 直接連携](docs/controller-rest.ja.md) - mTLS REST API、所有元/冪等性、Kubernetes 不要の Octavia Controller モード
+- [複数 LB クラスタの一元管理](docs/multi-cluster.ja.md) - LBCluster の所属・配置、有効化ゲート、移行、Octavia からの配置指定
+- [複数 Kubernetes クラスタの横断管理](docs/multi-k8s.ja.md) - 中央 Controller、Agent のみの Helm 導入、Status 鮮度、障害復旧収束
+- [Octavia 互換性と運用](docs/octavia-compatibility.ja.md) - API 一覧、冪等性、復旧、Tempest、アップグレード
+- [マルチテナント分離ポリシー](docs/tenant-isolation.ja.md) - テナント RBAC、アドレスプール、データプレーン境界
+
+### 開発・検証
 - [アーキテクチャ](docs/architecture.ja.md) - システムアーキテクチャと設計思想
 - [開発環境セットアップ](docs/development.ja.md) - 開発環境のセットアップとワークフロー
+- [コントリビューションガイド](docs/contributing.ja.md) - プロジェクトへの貢献方法
 - [Agent 更新フロー](docs/agent-update-flow.ja.md) - Watcher → Reconciler → VPP ApplyVIP の追跡
-- [旧コンポーネント](docs/legacy-components.ja.md) - v1 互換性と廃止手順
+- [ステートレス Controller ストリーム Agent](docs/stateless-agent.ja.md) - v0.18 ステートレス Agent ソース、ロールバック、移行、障害動作
+- [Controller 高可用性と差分同期](docs/controller-availability.ja.md) - v0.19 Active-Active Controller、セッション epoch、差分同期、障害動作
+- [旧コンポーネント](docs/legacy-components.ja.md) - v1 互換性、配布・サポート範囲、廃止手順
 - [E2E 検証環境](docs/e2e-lab.ja.md) - kind と Proxmox の VPP/FRR ラボ
 - [高可用性と障害復旧の検証](docs/ha-recovery.ja.md) - 障害シナリオ、実測値、制約
 - [データプレーン分断と経路除外](docs/data-plane-partitions.ja.md) - 観測点、自動/手動除外、BFD の検知範囲
-- [複数 LB クラスタの一元管理](docs/multi-cluster.ja.md) - LBCluster の所属・配置、有効化ゲート、移行、Octavia からの配置指定
-- [Controller、ストレージインターフェース、専用 etcd](docs/controller-v2.ja.md) - v0.16 Controller、専用 etcd、mTLS Agent ストリーム、CRD インポート
-- [ステートレス Controller ストリーム Agent](docs/stateless-agent.ja.md) - v0.18 ステートレス Agent ソース、ロールバック、移行、障害動作
-- [Controller 高可用性と差分同期](docs/controller-availability.ja.md) - v0.19 Active-Active Controller、セッション epoch、差分同期、障害動作
-- [ベアメタル・VM への展開](docs/bare-metal-vm.ja.md) - v0.20 systemd パッケージ、外部ストレージ、ノード認可、Kubernetes なしの管理
-- [複数 Kubernetes クラスタの横断管理](docs/multi-k8s.ja.md) - v0.21 中央 Controller、Agent のみの Helm 導入、Status 鮮度、障害復旧収束
-- [認証付き Controller REST API と Octavia 直接連携](docs/controller-rest.ja.md) - v0.22 mTLS REST API、所有元/冪等性、Kubernetes 不要の Octavia Controller モード
-- [互換性、バージョンスキュー、アップグレード方針](docs/compatibility.ja.md) - v0.23 対応バージョン、更新順、CRD v1alpha1、廃止予告方針
-- [バックアップ、リストア、照合](docs/backup-restore.ja.md) - v0.23 バックエンドのバックアップ/リストア、古いスナップショット防止、照合手順
-- [Agent 登録、証明書更新、失効、ノード廃止](docs/agent-certificates.ja.md) - v0.23 証明書更新/失効、target 認可
-- [CLI 診断・設定検証・計画停止](docs/planned-shutdown.ja.md) - v0.26 config validate、doctor、診断バンドル、計画保守動作
-- [可観測性と運用手順](docs/observability.ja.md) - メトリクス、アラート、ダッシュボード、復旧手順、診断
 - [性能とスケーラビリティの検証](docs/performance.ja.md) - 負荷試験手順、実測値、ボトルネック、検証済み範囲
-- [セキュリティ強化](docs/security.ja.md) - RBAC、コンテナ強化、NetworkPolicy、SBOM、署名済みイメージ
 - [CRD 検証の評価](docs/crd-validation.ja.md) - v1beta1 移行判断と CEL/webhook の責務
-- [マルチテナント分離ポリシー](docs/tenant-isolation.ja.md) - テナント RBAC、アドレスプール、データプレーン境界
 - [IPv6 と Dual Stack の対応範囲](docs/ipv6-dual-stack.ja.md) - IPv6/dual-stack の対応範囲と制約
-- [Octavia 互換性と運用](docs/octavia-compatibility.ja.md) - API 一覧、冪等性、復旧、Tempest、アップグレード
-- [コントリビューションガイド](docs/contributing.ja.md) - プロジェクトへの貢献方法
 
 ## コントリビュート
 

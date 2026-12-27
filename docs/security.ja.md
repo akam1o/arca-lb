@@ -97,15 +97,32 @@ Agent は各 LB ノードの VPP API/CLI ソケットと FRR vty ソケットへ
 変更してください。Helm chart では `networkPolicy.enabled=true` で Operator 用
 ポリシーを描画できます。
 
-## SBOM と署名済みイメージ
+## SBOM・署名済みイメージ・署名済みリリース成果物（v0.27.0）
 
 リリースビルド（`.github/workflows/build.yml`）は以下を生成・添付します。
 
-- Trivy による CycloneDX SBOM:
-  `arca-lb-operator-<version>.cdx.json`、`arca-lb-agent-<version>.cdx.json`
-- GHCR に push したイメージタグへの keyless Sigstore Cosign 署名
-  （GitHub Actions OIDC、transparency log）
-- バイナリ/イメージアーカイブの SHA-256 チェックサム
+- Operator・Controller・Agent の Trivy CycloneDX SBOM:
+  `arca-lb-operator-<version>.cdx.json`、
+  `arca-lb-controller-<version>.cdx.json`、
+  `arca-lb-agent-<version>.cdx.json`
+- GHCR に push した Operator・Controller・Agent イメージタグへの keyless
+  Sigstore Cosign 署名（GitHub Actions OIDC、transparency log）
+- イメージ、バイナリ、systemd パッケージ、Helm chart、Octavia パッケージの
+  SHA-256 チェックサム
+- Cosign で keyless 署名したリリース全体の `arcalb-<version>-checksums.txt`
+  マニフェスト（`.sig`、`.pem`）
+- `oci://ghcr.io/akam1o/charts` へ公開しリリースにも添付する Helm chart
+  `arca-lb-<chart-version>.tgz`
+- バージョン付き Octavia Python wheel/sdist
+  （`octavia_arca_driver-<version>-py3-none-any.whl`、
+  `octavia_arca_driver-<version>.tar.gz`）
+
+タグ push は **draft** GitHub Release を作成します。成果物ジョブは `--clobber`
+でアップロードし（再実行安全）、`release-verify` ジョブが全成果物をダウンロード
+してチェックサムマニフェストを生成・署名し、必須成果物、SBOM JSON、イメージ署名、
+OCI Helm chart を検証してからリリースを公開します。`-` を含む RC タグは
+プレリリースとして公開されます。必須成果物が欠ける場合、正式版の公開はブロック
+され、失敗したジョブは draft のまま残ります。
 
 リリースイメージの署名検証:
 
@@ -113,17 +130,47 @@ Agent は各 LB ノードの VPP API/CLI ソケットと FRR vty ソケットへ
 cosign verify \
   --certificate-identity-regexp 'https://github.com/akam1o/arca-lb/.github/workflows/build.yml@refs/tags/v.*' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  ghcr.io/akam1o/arca-lb-agent:v0.12.0
+  ghcr.io/akam1o/arca-lb-agent:v0.27.0
+# arca-lb-operator と arca-lb-controller も同様
+```
+
+チェックサムマニフェストと成果物の検証:
+
+```bash
+cosign verify-blob \
+  --certificate arcalb-v0.27.0-checksums.txt.pem \
+  --signature arcalb-v0.27.0-checksums.txt.sig \
+  --certificate-identity-regexp 'https://github.com/akam1o/arca-lb/.github/workflows/build.yml@refs/tags/v.*' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  arcalb-v0.27.0-checksums.txt
+sha256sum -c arcalb-v0.27.0-checksums.txt
 ```
 
 SBOM の確認:
 
 ```bash
-trivy sbom arca-lb-agent-v0.12.0.cdx.json
+trivy sbom arca-lb-agent-v0.27.0.cdx.json
 ```
 
-CI では `govulncheck ./...` と、修正可能な CRITICAL/HIGH で失敗する Trivy
-イメージスキャンも実行します。
+バージョン付き Octavia パッケージと OCI Helm chart の導入:
+
+```bash
+pip install octavia_arca_driver-0.27.0-py3-none-any.whl
+helm pull oci://ghcr.io/akam1o/charts/arca-lb --version 0.27.0
+```
+
+### v0.27.0 セキュリティ再確認
+
+- `go run golang.org/x/vuln/cmd/govulncheck@v1.3.0 ./...` と CI Trivy スキャンが
+  PASS（Operator・Controller・Agent イメージに修正可能な CRITICAL/HIGH なし）。
+- RBAC テスト（`config/rbac/role_test.go`）と Helm RBAC レンダリングで
+  Operator/Agent の最小権限を確認。Controller v2 は Kubernetes API RBAC を持ちません。
+- VPP/FRR ソケット権限と hostPath は `/run/vpp`、`/run/frr`、`/var/lib/arca-lb`
+  に限定し、Agent capability は `DAC_OVERRIDE` と `NET_RAW` のみを維持。
+- 証明書更新・失効と target 認可を v0.23 セキュリティ受け入れ試験で再確認。
+  v0.26 計画停止試験でも証明書更新時の既存/新規接続失敗 0 件を確認。
+- リリース成果物の順序、draft 公開、チェックサム/署名マニフェスト、Helm OCI push、
+  Octavia パッケージを v0.27.0 の RC/正式リリースワークフローで検証。
 
 ## 脆弱性報告と対応
 

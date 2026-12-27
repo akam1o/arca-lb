@@ -42,10 +42,12 @@ spec:
             - /bin/sh
             - -ec
             - |
+{{- if eq .Values.agent.config.routing.type "frr" }}
               until /usr/bin/vtysh -c "show version" >/dev/null 2>&1; do
                 echo "waiting for node-local FRR vty socket"
                 sleep 1
               done
+{{- end }}
               exec /app/arcalb-agent --config=/etc/arca-lb/agent.yaml
           env:
             - name: ARCA_AGENT_ID
@@ -74,6 +76,7 @@ spec:
               host: 127.0.0.1
             periodSeconds: 10
             failureThreshold: 3
+          {{- if eq .Values.agent.config.routing.type "frr" }}
           startupProbe:
             exec:
               command:
@@ -82,6 +85,7 @@ spec:
                 - show version
             failureThreshold: 12
             periodSeconds: 5
+          {{- end }}
           resources:
 {{ toYaml .Values.agent.resources | indent 12 }}
           securityContext:
@@ -135,7 +139,7 @@ spec:
         - name: frr-runtime
           hostPath:
             path: /run/frr
-            type: Directory
+            type: DirectoryOrCreate
         - name: agent-state
           hostPath:
             path: /var/lib/arca-lb

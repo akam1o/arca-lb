@@ -4,7 +4,7 @@
 
 arca-lb は、ベアメタルやプライベートクラウドで運用できる高性能な L4 ロードバランサーを目指します。VPP によるパケット処理、BGP / ECMP による水平分散、Kubernetes CRD による設定管理、OpenStack Octavia 連携を開発の柱とします。
 
-**v0.26.0 まで実装済みです。v1.0.0 に向けて、利用者が公開資料と配布物だけで導入・診断・更新・切り戻しを完了できるようにします。**
+**v0.27.0 まで実装済みです。v1.0.0 に向けて、利用者が公開資料と配布物だけで導入・診断・更新・切り戻しを完了できるようにします。**
 
 v1.5 までは各構成で 10 分（600 秒）の負荷試験を行い、長時間の耐久試験と運用上限の測定は v1.5 の機能実装後にまとめて行います。
 
@@ -88,16 +88,6 @@ sequenceDiagram
 
 P0 は最優先の作業とリリースの必須条件、P1 は本番運用に向けて進める作業、P2 は将来の候補です。
 
-## v0.27.0：互換性・セキュリティ・配布準備
-
-- [ ] [互換性方針](docs/compatibility.ja.md) に REST、gRPC、CRD、設定、Helm values の互換性保証と廃止予告、v0.25.x から v1.0.0 までの更新経路と混在可能期間を明記する。旧 Controller などの[旧コンポーネント](docs/legacy-components.ja.md) の配布・サポート範囲も整理する。
-- [ ] `v1alpha1` の既存リソースを保持したまま `v1beta1` へ移行できるか評価する。新規導入には Controller モードを推奨し、Helm の既定値変更は既存の Kubernetes Direct 環境で更新・切り戻しを検証してから判断する。どちらの変更も v1.0.0 の必須条件にはしない。
-- [ ] [SECURITY.md](SECURITY.md) の対象バージョンを更新し、修正提供期間、バックポート、EOL、報告窓口を公開する。依存関係とイメージの脆弱性、RBAC、ソケット権限、証明書更新・失効を再確認する。
-- [ ] Operator・Controller・Agent イメージの署名と SBOM、各バイナリ（`arcalbctl` 含む）と systemd パッケージの署名・チェックサムを検証する。Helm Chart の OCI 公開と Octavia のバージョン付き Python パッケージを整備する。
-- [ ] タグ作成から成果物添付までの順序、失敗時の再実行、RC のプレリリース扱いを検証する。必須成果物が欠けた状態で正式公開しない。
-- [ ] 日英の README に導入・運用・API・開発の目的別索引を設ける。既存リンクを維持し、Kubernetes と systemd それぞれの Quick Start で初回 VIP の作成、疎通確認、削除まで案内する。
-- [ ] **完了条件：** 初めて導入する利用者が、公開手順と候補版の配布物だけで署名検証から VIP の削除まで再現できる。
-
 ## v1.0.0-rc.1：機能凍結と配布物でのリリース判定
 
 - [ ] 署名と SBOM を確認した配布物で新規導入、直前版からの段階更新・切り戻しを試す。Helm と systemd の混在構成で VIP、所有元、経路、通信を確認する。
@@ -115,7 +105,17 @@ v0.23.0 からの保留項目です。専用ラボで合格するまで該当構
 - [ ] 実 OpenStack で [Octavia](docs/octavia-compatibility.ja.md) の Tempest を実行し、作成・更新・削除と状態再同期を検証する。
 - [ ] [IPv6 / Dual Stack](docs/ipv6-dual-stack.ja.md) の疎通、経路撤回・再広報をアドレスファミリー別に検証する。
 
-## 実装履歴（v0.16.0〜v0.26.0）
+## 実装履歴（v0.16.0〜v0.27.0）
+
+## v0.27.0：互換性・セキュリティ・配布準備
+
+- [x] [互換性方針](docs/compatibility.ja.md) に REST、gRPC、CRD、設定、Helm values の互換性保証と廃止予告、v0.25.x から v1.0.0 までの更新経路と混在可能期間を明記する。旧 Controller などの[旧コンポーネント](docs/legacy-components.ja.md) の配布・サポート範囲も整理する。v0.27.0 の互換性・バージョンスキュー・廃止予告方針（v0.25.x → v0.26.x → v0.27.x → v1.0.0 の 1 マイナーずつ更新、N/N-1 のみ、REST/gRPC/CRD/設定/Helm 保証）を追加し、旧 v1 Controller、REST v1、gRPC ConfigSync、旧 Agent パッケージは v0.27.0 で配布・サポートしないことを明記しました。
+- [x] `v1alpha1` の既存リソースを保持したまま `v1beta1` へ移行できるか評価する。新規導入には Controller モードを推奨し、Helm の既定値変更は既存の Kubernetes Direct 環境で更新・切り戻しを検証してから判断する。どちらの変更も v1.0.0 の必須条件にはしない。v1.0.0 では `arca.io/v1alpha1` を唯一の served/storage CRD のまま維持し、現時点では `v1beta1` へ移行しない方針、新規導入では Controller モードを推奨しつつ、Kubernetes Direct の更新・切り戻し互換性のため Helm 既定値（`operator.enabled: true`、`agent.source: kubernetes`）は変更しない方針を文書化しました。
+- [x] [SECURITY.md](SECURITY.md) の対象バージョンを更新し、修正提供期間、バックポート、EOL、報告窓口を公開する。依存関係とイメージの脆弱性、RBAC、ソケット権限、証明書更新・失効を再確認する。対象バージョン（v0.27.x 現行、v0.26.x 90 日メンテナンス期間、v0.25.x 以前 EOL）、バックポート規則、EOL、GitHub Security Advisories 窓口を更新し、govulncheck/Trivy、RBAC、ソケット権限、証明書更新・失効と target 認可を再確認しました。
+- [x] Operator・Controller・Agent イメージの署名と SBOM、各バイナリ（`arcalbctl` 含む）と systemd パッケージの署名・チェックサムを検証する。Helm Chart の OCI 公開と Octavia のバージョン付き Python パッケージを整備する。Controller イメージのビルド・SBOM・署名・アーカイブを追加し、バイナリ/systemd パッケージ/イメージアーカイブ/chart/Octavia パッケージを対象とする署名済みチェックサムマニフェスト、Helm chart の `oci://ghcr.io/akam1o/charts` 公開、バージョン付き Octavia wheel/sdist（`0.27.0`）を整備しました。
+- [x] タグ作成から成果物添付までの順序、失敗時の再実行、RC のプレリリース扱いを検証する。必須成果物が欠けた状態で正式公開しない。リリースワークフローを draft 作成 → `--clobber` で成果物添付 → 必須成果物/SBOM/イメージ署名/OCI chart/Octavia パッケージ検証とチェックサムマニフェスト署名 → 公開の順に変更し、RC はプレリリース、必須成果物欠落時は `scripts/release-verify.sh` で正式公開をブロックすることを検証しました。
+- [x] 日英の README に導入・運用・API・開発の目的別索引を設ける。既存リンクを維持し、Kubernetes と systemd それぞれの Quick Start で初回 VIP の作成、疎通確認、削除まで案内する。日英 README に目的別索引を追加し、成果物の署名/チェックサム検証から初回 VIP 作成、通信確認、削除までの Kubernetes/systemd Quick Start を追加しました。
+- [x] **完了条件：** 初めて導入する利用者が、公開手順と候補版の配布物だけで署名検証から VIP の削除まで再現できる。候補パッケージのチェックサム、設定検証、パッケージ済み Helm chart、Octavia wheel を検証し、systemd Quick Start（パッケージ導入、etcd、mTLS Controller/Agent、target/cluster、初回 VIP、doctor、status、通信、削除、VPP/FRR クリーンアップ）をラボで実行しました。CI 用の `kind-quickstart.sh` とリリース検証ゲート・ワークフロー順序の検証も追加しました。
 
 ## v0.26.0：CLI・設定検証・計画停止
 

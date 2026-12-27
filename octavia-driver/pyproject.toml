@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "octavia-arca-driver"
-version = "0.1.0"
+version = "0.27.0"
 description = "Octavia provider driver for ArcaLB (VPP-based L3DSR Load Balancer)"
 readme = "README.md"
 license = {text = "Apache-2.0"}

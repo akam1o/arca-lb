@@ -1,0 +1,48 @@
+# Multi-stage build for the arca-lb v2 Controller.
+FROM golang:1.27.5-alpine AS builder
+
+RUN apk add --no-cache ca-certificates git
+
+WORKDIR /build
+
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . .
+
+ARG TARGETOS
+ARG TARGETARCH
+
+RUN if [ -n "$TARGETOS" ]; then export GOOS="$TARGETOS"; fi; \
+    if [ -n "$TARGETARCH" ]; then export GOARCH="$TARGETARCH"; fi; \
+    CGO_ENABLED=0 go build \
+    -trimpath \
+    -ldflags="-w -s" \
+    -o /build/bin/arcalb-controller-v2 \
+    ./cmd/arcalb-controller-v2 && \
+    CGO_ENABLED=0 go build \
+    -trimpath \
+    -ldflags="-w -s" \
+    -o /build/bin/arcalbctl \
+    ./cmd/arcalbctl
+
+FROM alpine:3.25
+
+RUN apk upgrade --no-cache && \
+    apk add --no-cache ca-certificates tzdata && \
+    addgroup -g 1000 arcalb && \
+    adduser -D -u 1000 -G arcalb arcalb
+
+WORKDIR /app
+
+COPY --from=builder /build/bin/arcalb-controller-v2 /app/arcalb-controller-v2
+COPY --from=builder /build/bin/arcalbctl /app/arcalbctl
+
+RUN mkdir -p /etc/arca-lb && chown -R 1000:1000 /app
+
+USER 1000:1000
+
+EXPOSE 9443 9444 9100
+
+ENTRYPOINT ["/app/arcalb-controller-v2"]
+CMD ["--config=/etc/arca-lb/controller.yaml"]

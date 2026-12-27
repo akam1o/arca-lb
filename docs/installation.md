@@ -98,14 +98,21 @@ kubectl get vip
 
 ### Method 1b: Helm chart (HA Operator, recommended)
 
-A Helm chart is available under `deploy/helm/arca-lb/`:
+The chart is published to GHCR OCI (`oci://ghcr.io/akam1o/charts/arca-lb`) and
+is also available under `deploy/helm/arca-lb/`:
 
 ```bash
-helm install arca-lb deploy/helm/arca-lb \
+helm install arca-lb oci://ghcr.io/akam1o/charts/arca-lb \
+  --version 0.27.0 \
   --namespace arca-lb-system --create-namespace \
-  --set operator.image.tag=v0.12.0 \
-  --set agent.image.tag=v0.12.0
+  --set operator.image.tag=v0.27.0 \
+  --set agent.image.tag=v0.27.0
 ```
+
+For a complete first-time walkthrough including artifact signature/checksum
+verification, first VIP creation, traffic check and deletion, see the
+[Kubernetes Quick Start](./quickstart-kubernetes.md) and
+[systemd Quick Start](./quickstart-systemd.md).
 
 The chart installs the VirtualIP CRD (`crds/arca.io_virtualips.yaml`), RBAC,
 ServiceAccounts, Agent ConfigMap/DaemonSet, Operator Deployment, and an

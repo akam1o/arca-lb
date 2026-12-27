@@ -6,8 +6,11 @@ This driver enables OpenStack users to provision arca-lb load balancers through 
 
 ## Quick Start
 
+Install the versioned wheel attached to the GitHub Release (or build from
+source with `pip install .`):
+
 ```bash
-pip install .
+pip install octavia_arca_driver-0.27.0-py3-none-any.whl
 ```
 
 Add to `/etc/octavia/octavia.conf`:

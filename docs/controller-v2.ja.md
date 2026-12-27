@@ -43,7 +43,7 @@ Operator / 管理クライアント ── mTLS ManagementService ──┐
 
 - 設定行、リビジョン行、変更履歴行、冪等性行、Agent/状態行を 1 つの SQL トランザクションで確定します。失敗や CAS 競合は全変更をロールバックするため、失敗した変更はリビジョンを進めず Agent にも届きません。
 - リビジョン行の `SELECT ... FOR UPDATE` で同時書き込みを直列化し、競合する compare-and-swap の片方だけが成功します。
-- スキーママイグレーションは `schema_migrations` に記録され、冪等です。再実行しても設定・リビジョン・履歴を保持します。
+- スキーママイグレーションは `schema_migrations` に記録され、冪等です。再実行しても設定・リビジョン・履歴を保持します。複数の Controller レプリカが同じ新規データベースへ同時に起動した場合は、dialect ごとの advisory lock でマイグレーションを直列化します。
 - Watch はリビジョン順の履歴をポーリングして全リビジョンを通知します。watcher が遅れている間に履歴が削除された場合は `ErrHistoryLost` を通知し、Controller は全量スナップショットを送って復旧します。
 - `storage.type` は `etcd`、`mysql`、`postgres` を受け付け、SQL バックエンドは構造化接続設定または明示 `dsn`、パスワードファイル、接続プール、`watchPollInterval` に対応します。
 
@@ -110,11 +110,15 @@ protobuf 定義は `api/proto/controller/v1/controller.proto`、生成パッケ�
 | `rest.listenAddress` | HTTPS REST 待ち受けアドレス。空で無効（例 `:9444`） |
 | `rest.allowedIdentities` | REST を許可するクライアント証明書識別子の任意リスト |
 | `authorization.targetPolicies` | 識別子ごとの展開先 target 認可リスト（任意） |
+| `metrics.listenAddress` | 任意の Prometheus メトリクス待ち受けアドレス。空で無効（例 `127.0.0.1:9100`） |
+| `metrics.path` | メトリクス HTTP パス（既定 `/metrics`、`/` で始まる必要あり） |
 | `storage.type` | `etcd`、`mysql`、`postgres` |
 | `storage.etcd.endpoints` | 専用 arca-lb etcd エンドポイント |
 | `storage.etcd.keyPrefix` | 既定 `/arca-lb/controller/v1` |
 | `storage.etcd.tls` / 証明書 | etcd クライアント TLS |
 | `storage.mysql.*` / `storage.postgres.*` | SQL 接続設定または `dsn`、パスワードファイル、TLS/SSL、プール、`watchPollInterval` |
+
+任意のメトリクスリスナーはプロセス/Go メトリクス、ストレージコミット時間・エラー、受理した Agent 適用結果（applied/NACK）を公開します。loopback または管理用アドレスに bind し、保護された経路からのみ scrape してください。メトリクス名は [Observability and Operations](./observability.ja.md)、測定したストレージ書き込み・配信レイテンシは [v0.24 Controller 回帰結果](./performance.ja.md#v0240-controller-回帰テスト) を参照してください。
 
 起動：
 
@@ -156,5 +160,6 @@ POSTGRES_DSN='postgres://arcalb:arcalb@127.0.0.1:15432/arcalb_test?sslmode=disab
 - v0.20 で管理 RPC（`UpsertLBCluster`、`DeleteLBCluster`、`ListLBClusters`、`UpsertVirtualIP`、`DeleteVirtualIP`、`ListVirtualIPs`）、`arcalbctl`、systemd パッケージを追加しました。[ベアメタル・VM への展開](./bare-metal-vm.ja.md) を参照してください。
 - v0.21 で複数 Kubernetes クラスタの横断管理、Agent のみの Helm 導入、Status 鮮度、削除反映を追加しました。[複数 Kubernetes クラスタの横断管理](./multi-k8s.ja.md) を参照してください。
 - v0.22 で認証付き Controller REST API（`rest.listenAddress`）と Kubernetes 不要の Octavia Controller モードを追加しました。[認証付き Controller REST API と Octavia 直接連携](./controller-rest.ja.md) を参照してください。
-- v0.23 で target 単位認可、Agent 証明書の更新・失効・ノード廃止、古いスナップショット防止付きリストア照合、バージョン/CRD 互換性方針を追加しました。[互換性、バージョンスキュー、アップグレード方針](./compatibility.ja.md)、[バックアップ、リストア、照合](./backup-restore.ja.md)、[Agent 登録、証明書更新、失効、ノード廃止](./agent-certificates.ja.md) を参照してください。
+- v0.23 で target 単位の認可、Agent 証明書更新・失効・廃止、リストア照合と古いスナップショット防止、バージョン/CRD 互換性方針を追加しました。[互換性、バージョンスキュー、アップグレード方針](./compatibility.ja.md)、[バックアップ、リストア、照合](./backup-restore.ja.md)、[Agent 登録、証明書更新、失効、ノード廃止](./agent-certificates.ja.md) を参照してください。
+- v0.24 で任意の Controller Prometheus メトリクスと etcd/PostgreSQL/MySQL の 10 分 Controller 回帰テストを追加しました。[性能・スケーラビリティ検証](./performance.ja.md) と [E2E 検証環境](./e2e-lab.ja.md) を参照してください。
 - 専用 etcd のバックアップ・リストアと証明書ローテーション手順は v0.23 で拡充します。

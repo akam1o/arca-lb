@@ -184,7 +184,7 @@ RUN_BULK=0 RUN_TRAFFIC=1 ./test/e2e/proxmox/performance-tests.sh
 RUN_BULK=1 RUN_TRAFFIC=0 VIP_COUNT=200 BULK_CYCLES=3 ./test/e2e/proxmox/performance-tests.sh
 ./test/e2e/proxmox/restart-recovery-tests.sh
 ./test/e2e/proxmox/set-lb-cores.sh 1
-DURATION_SECONDS=600 ./test/e2e/proxmox/endurance-tests.sh
+DURATION_SECONDS=600 ./test/e2e/proxmox/legacy-kubernetes-endurance-tests.sh
 ```
 
 See [Performance and Scalability Verification](./performance.md) for
@@ -296,6 +296,36 @@ HELM_BIN=/path/to/helm ./test/e2e/proxmox/helm-upgrade-tests.sh
   sequentially upgrades through each release to v0.23.0-rc1, rolling back to the
   previous release at every step while probing traffic and checking CRD/VIP
   retention and routes.
+
+For v0.24.0 Controller 10-minute regression (requires `ENABLE_MULTI_CLUSTER=1`
+lab, packages `VERSION=v0.24.0-rc1`, Docker on `arcalb-cp` with the etcd,
+PostgreSQL and MySQL images, and SSH access to the lab; no Kubernetes or
+`kubectl` dependency):
+
+```bash
+VERSION=v0.24.0-rc1 make packages
+DURATION_SECONDS=600 VIP_COUNT=100 CHANGE_INTERVAL=5 STORAGE_BACKEND=all \
+  RESULTS_DIR=/tmp/arcalb-v024 ./test/e2e/proxmox/endurance-tests.sh
+```
+
+The script starts Controller A as the systemd `arcalb-controller` service on
+`pve01` (`:9443` gRPC, `:9444` REST, metrics `127.0.0.1:19100`) and Controller
+B as a second process (`:9543` gRPC, REST disabled, metrics
+`127.0.0.1:19101`) sharing one external etcd, MySQL or PostgreSQL backend. Two
+systemd Agents on `lb03`/`lb04` point to different Controllers and run real
+VPP/FRR with GRE4 traffic. The representative configuration creates 100 steady
+VIPs (`10.90.0.1`-`10.90.0.100`) plus one toggle VIP (`10.82.0.102`), then
+toggles the toggle VIP between one and two backends every 5 seconds for 600
+seconds while the client VM probes traffic with unique source ports (avoiding
+VPP LB flow-table affinity from previous backends). The driver timestamps the
+REST commit, each Agent's ACK from the authenticated status API, and the
+observed traffic change on one clock; the analyzer fails on missing
+measurements, NACKs, restarts, steady traffic failures, misdeliveries, or
+missing/stale VIPs and routes. It restores `k3s-agent` on `lb03`/`lb04` and
+the original lab workloads on exit unless `KEEP_LAB=1`. The legacy kubectl
+soak test moved to `legacy-kubernetes-endurance-tests.sh`. See
+[Performance and Scalability Verification](./performance.md#v0240-controller-regression)
+for conditions and results.
 
 For v0.12.0 HA Operator failover (leader Lease handoff, VIP traffic continuity,
 and status reconciliation) and Helm chart validation:
@@ -438,6 +468,28 @@ and [Security Hardening](./security.md) for the hardened Agent verification.
     per rollout/rollback with maximum gap 1420–1428 ms; after readiness there
     were no missing or stale routes.
 
+- v0.24.0 Controller regression passed on all three storage backends:
+  - `endurance-tests.sh` ran 600 s per backend with Controller A/B on `pve01`
+    and systemd Agents on `lb03`/`lb04` sharing external etcd v3.5.17,
+    PostgreSQL 16 or MySQL 8.0.32. Each run created 100 steady VIPs plus the
+    `10.82.0.102` toggle VIP and completed 120 backend changes (every 5 s) with
+    5,695 (etcd), 5,979 (PostgreSQL) and 5,996 (MySQL) HTTP probe requests.
+  - Commit avg/p95 was 11.8/15.0 ms (etcd), 10.2/13.3 ms (PostgreSQL) and
+    12.4/15.7 ms (MySQL); each Agent ACK avg/p95 was 5.4/7.6 and 5.0/6.7 ms
+    (etcd), 45.6/47.3 and 103.5/107.0 ms (PostgreSQL), and 78.2/86.0 and
+    73.2/76.4 ms (MySQL); observed traffic change avg/p95 was 606/1088,
+    623/1063 and 613/1053 ms respectively.
+  - Storage commit latency avg/p95 was 4.1/10 ms (etcd), 4.7/10 ms
+    (PostgreSQL) and 6.5/10 ms (MySQL) with zero commit errors, zero NACKs and
+    240 applied ACKs per backend. Controller CPU was <=0.007 cores and peak RSS
+    <=38.8 MB; Agent CPU was <=0.013 cores and peak RSS <=53.6 MB.
+  - All runs had zero unexpected restarts, missing measurements, steady traffic
+    failures, transition failures, misdeliveries, missing routes or stale
+    toggle VIP/route; the original lab k3s cluster and VIPs were restored.
+    Starting two Controllers against fresh MySQL exposed a concurrent
+    migration race, fixed by serializing SQL migrations with an advisory lock
+    and covered by concurrent-start integration tests.
+
 ### Destroy the lab
 
 ```bash
@@ -458,7 +510,10 @@ REMOVE_BRIDGE=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.s
 | `test/e2e/proxmox/chaos-tests.sh` | Local Agent DB corruption, disk exhaustion, Operator outage, and Kubernetes API server outage checks |
 | `test/e2e/proxmox/observability-tests.sh` | v0.10.0 metrics, conditions/events, and diagnostic bundle checks |
 | `test/e2e/proxmox/performance-tests.sh` | v0.11.0 traffic and bulk VIP scalability tests |
-| `test/e2e/proxmox/endurance-tests.sh` | v0.11.0 soak/endurance test |
+| `test/e2e/proxmox/legacy-kubernetes-endurance-tests.sh` | Legacy v0.11.0 kubectl-based soak/endurance test |
+| `test/e2e/proxmox/endurance-tests.sh` | v0.24.0 10-minute Controller regression test (etcd/PostgreSQL/MySQL, no kubectl) |
+| `test/e2e/proxmox/controller_regression_driver.py` | Client-side v0.24.0 REST change and traffic probe driver |
+| `test/e2e/proxmox/analyze_controller_regression.py` | v0.24.0 regression summary validator (fails on missing measurements) |
 | `test/e2e/proxmox/set-lb-cores.sh` | Change LB VM vCPU cores for comparison runs |
 | `test/e2e/proxmox/perf-server/` | Lightweight Go HTTP server for deterministic payload tests |
 | `test/e2e/proxmox/ha-operator-tests.sh` | HA Operator leader failover and status recovery test |

@@ -37,6 +37,9 @@ storage:
 	if cfg.Log.Level != "info" || cfg.Log.Format != "json" {
 		t.Fatalf("log defaults = %+v", cfg.Log)
 	}
+	if cfg.Metrics.Path != "/metrics" || cfg.Metrics.ListenAddress != "" {
+		t.Fatalf("metrics defaults = %+v", cfg.Metrics)
+	}
 
 	badPath := filepath.Join(dir, "bad.yaml")
 	if err := os.WriteFile(badPath, []byte("grpc:\n  listenAddress: \":9444\"\n  certFile: server.crt\n  keyFile: server.key\nstorage:\n  type: etcd\n  etcd:\n    endpoints: [http://127.0.0.1:2379]\n"), 0600); err != nil {
@@ -44,6 +47,13 @@ storage:
 	}
 	if _, err := LoadConfig(badPath); err == nil {
 		t.Fatal("LoadConfig accepted config without clientCAFile")
+	}
+	badMetrics := filepath.Join(dir, "bad-metrics.yaml")
+	if err := os.WriteFile(badMetrics, []byte("grpc:\n  listenAddress: \":9444\"\n  certFile: server.crt\n  keyFile: server.key\n  clientCAFile: ca.crt\nmetrics:\n  path: metrics\nstorage:\n  type: etcd\n  etcd:\n    endpoints: [http://127.0.0.1:2379]\n"), 0600); err != nil {
+		t.Fatalf("write bad metrics config: %v", err)
+	}
+	if _, err := LoadConfig(badMetrics); err == nil {
+		t.Fatal("LoadConfig accepted metrics.path without leading slash")
 	}
 }
 

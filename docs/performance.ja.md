@@ -78,7 +78,7 @@ Agent・VIP の復旧を待ちます。
 
 ```bash
 DURATION_SECONDS=600 SAMPLE_INTERVAL=30 RESULTS_DIR=/tmp/arcalb-endurance RESULT_LABEL=cores2 \
-  ./test/e2e/proxmox/endurance-tests.sh
+  ./test/e2e/proxmox/legacy-kubernetes-endurance-tests.sh
 ```
 
 GRE4 VIP に継続的な `wrk` 通信を流しながら、Agent の CPU、RSS、goroutine、
@@ -200,7 +200,7 @@ DPDK プラグインも未ロードです。そのためラボで有意な NUMA/
 
 ## 長時間連続稼働の結果
 
-`test/e2e/proxmox/endurance-tests.sh` を参照してください（継続 HTTP 通信 600 秒、
+`test/e2e/proxmox/legacy-kubernetes-endurance-tests.sh` を参照してください（継続 HTTP 通信 600 秒、
 生 CSV と `summary-cores2.txt` は `RESULTS_DIR` に出力）。
 
 既存 GRE4 VIP への継続 `wrk` 通信による 600 秒 soak を 21 サンプルで実施し、
@@ -285,6 +285,77 @@ Agent は Ready になる前に起動時の stale クリーンアップで全 re
 - **このラボ構成で公開するサポート範囲:** 2 vCPU/4 GiB LB VM、Agent memory limit
   512 MiB、`kubernetes.qps=50`、`burst=100` で 100 および 200 VIP（それぞれ
   200 / 400 backend）。それ以上の規模は構成別ベンチマーク合格後に公開します。
+
+## v0.24.0 Controller 回帰テスト
+
+v0.24.0 の回帰テストは、2 台の Active-Active Controller と 2 台の systemd Agent で、
+各外部ストレージバックエンド上で Controller 配信経路を 600 秒間動かします。
+Kubernetes や `kubectl` には依存しません。ラボ手順は
+[E2E 検証環境](./e2e-lab.ja.md) を参照してください。
+
+### 条件
+
+| 項目 | 値 |
+| --- | --- |
+| 実施日 | 2026-12-27 |
+| バージョン | 本リポジトリからビルドした `v0.24.0-rc1` パッケージ |
+| Controller | Controller A は `pve01` の systemd `arcalb-controller`（`:9443` gRPC、`:9444` REST、metrics `127.0.0.1:19100`）、Controller B は `pve01` の別プロセス（`:9543` gRPC、REST 無効、metrics `127.0.0.1:19101`） |
+| ストレージ | `arcalb-cp` 上の etcd `v3.5.17`、PostgreSQL `16-alpine`、MySQL `8.0.32` コンテナ。1 実行につき 1 バックエンドを両 Controller で共有 |
+| Agent | `lb03`（Controller A 接続）と `lb04`（Controller B 接続）の systemd `arcalb-agent`。実 VPP `25.10` / FRR `10.x` と GRE4 通信。heartbeat 2 秒、status 鮮度 8 秒、再接続 0.5-3 秒 |
+| 代表構成 | 100 個の固定 GRE4 VIP（`10.90.0.1`-`10.90.0.100`）と 1 個の切替 VIP（`10.82.0.102`）、backend `10.80.0.11`/`10.80.0.12`。切替 VIP の backend を 5 秒ごとに 1 個と 2 個の間で変更（1 実行 120 回） |
+| 通信プローブ | クライアント VM から `10.82.0.102:80` へ毎秒 10 HTTP リクエスト。各リクエストを新しい送信元ポートに bind し、以前の backend への VPP LB 5-tuple フローテーブル親和性を古い設定による誤配送と数えない |
+| 計測 | REST コミット、認証付き `/api/v1/vips/default/reg-toggle/status` から観測した各 Agent ACK、実通信の backend 変化をクライアントの同一単調クロックで計測。Controller メトリクスを 10 秒ごとに取得し、ストレージコミットヒストグラム、エラー、適用結果、CPU、RSS を記録 |
+| 失敗条件 | 測定欠落、NACK、ストレージコミットエラー、予期しない再起動、定常通信失敗、誤配送、VIP/経路の欠落、切替 VIP/経路の残存のいずれかで失敗 |
+
+### 配信・ストレージ書き込みレイテンシ
+
+単位はミリ秒です。コミットはクライアント REST リクエスト時間、ACK はコミット完了から
+Controller status がその Agent の適用済みリビジョンを示すまでの時間、通信変化は新しい
+backend 構成を観測するまでの時間です。DB 書き込みレイテンシは Controller の
+`arca_controller_storage_commit_duration_seconds` ヒストグラム差分で、p95 は
+Prometheus バケット上限です。
+
+| バックエンド | コミット avg / p95 / max | lb03 ACK avg / p95 / max | lb04 ACK avg / p95 / max | 通信変化 avg / p95 / max | DB 書き込み avg / p95 | コミット数 | コミットエラー | NACK | 適用 ACK |
+| --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| etcd | 11.829 / 15.001 / 18.448 | 5.376 / 7.649 / 21.209 | 5.028 / 6.748 / 18.667 | 606.040 / 1087.749 / 2722.830 | 4.128 / 10.0 | 120 | 0 | 0 | 240 |
+| PostgreSQL | 10.159 / 13.266 / 16.271 | 45.569 / 47.256 / 335.903 | 103.498 / 106.959 / 499.306 | 623.020 / 1062.908 / 2065.617 | 4.705 / 10.0 | 121 | 0 | 0 | 240 |
+| MySQL | 12.414 / 15.734 / 32.650 | 78.213 / 86.002 / 88.161 | 73.247 / 76.398 / 367.610 | 612.963 / 1053.271 / 1100.668 | 6.509 / 10.0 | 120 | 0 | 0 | 240 |
+
+### プロセスリソース
+
+CPU は実行時間で平均したプロセス CPU コア数、RSS は開始/終了/最大値（MB）です。
+
+| バックエンド | プロセス | サンプル数 | CPU コア | RSS 開始 / 終了 / 最大 (MB) | 最大 goroutine | 最大 FD |
+| --- | --- | ---: | ---: | --- | ---: | ---: |
+| etcd | controller1 | 51 | 0.0028 | 35.82 / 33.21 / 37.89 | 27 | 13 |
+| etcd | controller2 | 51 | 0.0016 | 26.45 / 29.08 / 29.55 | 25 | 11 |
+| etcd | agent-lb03 | 51 | 0.0121 | 42.75 / 52.06 / 52.06 | 123 | 15 |
+| etcd | agent-lb04 | 51 | 0.0123 | 43.38 / 48.83 / 52.46 | 123 | 14 |
+| PostgreSQL | controller1 | 51 | 0.0066 | 27.87 / 30.20 / 30.31 | 21 | 14 |
+| PostgreSQL | controller2 | 51 | 0.0037 | 26.07 / 29.15 / 29.15 | 17 | 12 |
+| PostgreSQL | agent-lb03 | 51 | 0.0123 | 43.25 / 51.03 / 51.58 | 125 | 14 |
+| PostgreSQL | agent-lb04 | 51 | 0.0119 | 43.00 / 49.83 / 52.21 | 124 | 15 |
+| MySQL | controller1 | 52 | 0.0062 | 27.69 / 29.86 / 29.86 | 21 | 14 |
+| MySQL | controller2 | 52 | 0.0037 | 26.19 / 28.35 / 28.77 | 18 | 12 |
+| MySQL | agent-lb03 | 52 | 0.0115 | 43.50 / 49.46 / 53.02 | 124 | 15 |
+| MySQL | agent-lb04 | 52 | 0.0115 | 43.12 / 50.55 / 53.56 | 124 | 15 |
+
+### 通信・収束・受入結果
+
+全実行で 120 回の変更を約 601 秒で完了し、予期しない再起動、測定欠落、収束失敗、
+NACK はすべて 0 件でした。
+
+| バックエンド | リクエスト | 定常失敗 | 遷移中失敗 | 誤配送 | b1 / b2 応答 | 再起動なし | 経路 / VIP（開始 -> 終了） | 判定 |
+| --- | ---: | ---: | ---: | ---: | --- | --- | --- | --- |
+| etcd | 5695 | 0 | 0 | 0 | 4257 / 1438 | yes | 各 Agent 101 -> 100、固定経路 100 | PASS |
+| PostgreSQL | 5979 | 0 | 0 | 0 | 4482 / 1497 | yes | 各 Agent 101 -> 100、固定経路 100 | PASS |
+| MySQL | 5996 | 0 | 0 | 0 | 4506 / 1490 | yes | 各 Agent 101 -> 100、固定経路 100 | PASS |
+
+実行後、両 Agent から切替 VIP と VPP/FRR 状態が除去され、元のラボ k3s クラスタと
+VIP が復元されました。開発中、新しい MySQL データベースへ 2 台の Controller を同時に
+起動するとスキーママイグレーションが競合する問題が見つかりました。v0.24 では
+dialect ごとの advisory lock で SQL マイグレーションを直列化し、MySQL/PostgreSQL の
+同時起動統合テストを追加しています。
 
 ## 生結果と再現手順の補足
 

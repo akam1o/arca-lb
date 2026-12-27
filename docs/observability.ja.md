@@ -61,6 +61,27 @@ VPP 再起動によるカウンタリセットにも対応します。
 - 任意のユーザーラベルやリクエスト単位ラベルは追加しないでください。VPP CLI 由来の
   メトリクスは固定 4 種の LB カウンタとインターフェース名に限定しています。
 
+## Controller メトリクス (v0.24.0)
+
+v2 Controller は `metrics.listenAddress` と `metrics.path`（既定 `/metrics`）で
+任意の Prometheus エンドポイントを公開します。既定では無効で、loopback または
+管理用アドレスに bind してください。各 Controller プロセスが独立した registry を
+持つため、Active-Active の両レプリカを個別に scrape します。
+
+| メトリクス | ラベル | 種別 | 意味 |
+| --- | --- | --- | --- |
+| `arca_controller_storage_commit_duration_seconds` | — | histogram | `Store.Commit` 呼び出し時間（設定書き込みレイテンシ）。 |
+| `arca_controller_storage_commit_errors_total` | — | counter | 失敗した `Store.Commit` 呼び出し数。 |
+| `arca_controller_apply_results_total` | `status` | counter | 受理した Agent 適用結果（`applied` または `failed`/NACK）。 |
+| `process_cpu_seconds_total`、`process_resident_memory_bytes`、`process_open_fds`、`go_goroutines` | — | process/Go | 標準のプロセス・Go ランタイムメトリクス。 |
+
+コミットヒストグラムの差分と `apply_results_total` の差分を各 Agent の ACK
+レイテンシと併せて見ることで、ストレージ書き込み、Controller 配信、データプレーン
+収束のどこに時間がかかっているかを分けて確認できます。v0.24 のラボ回帰テストは
+これらのメトリクスからバックエンドごとのストレージコミット p95 と NACK 数を
+記録します。[性能・スケーラビリティ検証](./performance.ja.md#v0240-controller-回帰テスト)
+を参照してください。
+
 ## VirtualIP の Conditions と Kubernetes Events
 
 Operator は Agent の観測結果を VirtualIP status に集約します。既存の `Ready`、

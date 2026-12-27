@@ -37,7 +37,8 @@ explicit and auditable.
 - **Scalable**: One Agent per LB node, deployed as a DaemonSet or under systemd
 - **Bare metal and VM support**: systemd packages and a stateless Agent for Linux hosts without Kubernetes
 - **Multi-Kubernetes management**: one central Controller manages Agents installed via Helm in multiple independent Kubernetes clusters
-- **Observable**: OpenTelemetry traces/metrics, Prometheus endpoint, structured logging
+- **Observable**: OpenTelemetry traces/metrics, Prometheus endpoints for Agent and Controller, structured logging
+- **Controller regression tested**: optional Controller metrics and an automated 10-minute two-Controller/two-Agent regression suite across etcd, PostgreSQL and MySQL
 - **OpenStack Octavia**: Provider driver for integration with OpenStack LBaaS API, including direct Controller REST mode without Kubernetes
 - **Authenticated Controller REST API**: mTLS VirtualIP management directly against the central Controller
 - **Security and recovery**: target-level authorization, Agent certificate rotation/revocation, backend backup/restore reconciliation, and version/CRD compatibility policy

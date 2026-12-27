@@ -71,7 +71,7 @@ The CRD remains `arca.io/v1alpha1` (served and storage) in v0.23.0, following
 
 ## Helm values and manifest compatibility
 
-- The Helm chart version is aligned with the release (`0.23.0` / `v0.23.0`).
+- The Helm chart version is aligned with the release (`0.24.0` / `v0.24.0`).
 - Existing v0.12.0–v0.22.0 values remain accepted; new values are additive and
   defaulted. `operator.enabled`, `agent.enabled`, `agent.source`,
   `agent.controller.*` and existing image/resource/security values keep their

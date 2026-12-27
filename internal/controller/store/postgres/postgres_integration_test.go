@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -112,5 +113,51 @@ func TestPostgresStoreReopenPersistsConfigurationAndHistory(t *testing.T) {
 	changes, err := reopened.ListChanges(context.Background(), 0, 10)
 	if err != nil || len(changes) != 1 || changes[0].Revision != 1 {
 		t.Fatalf("history after reopen = %+v err=%v", changes, err)
+	}
+}
+
+func TestPostgresStoreConcurrentMigration(t *testing.T) {
+	probe, err := sql.Open("postgres", postgresDSN())
+	if err != nil {
+		t.Skipf("postgres unavailable: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := probe.PingContext(ctx); err != nil {
+		_ = probe.Close()
+		t.Skipf("postgres unavailable: %v", err)
+	}
+	_ = probe.Close()
+
+	resetPostgres(t)
+	const replicas = 4
+	stores := make(chan store.Store, replicas)
+	errs := make(chan error, replicas)
+	var wg sync.WaitGroup
+	for i := 0; i < replicas; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			st, err := New(context.Background(), Config{DSN: postgresDSN(), WatchPollInterval: 10 * time.Millisecond})
+			if err != nil {
+				errs <- err
+				return
+			}
+			stores <- st
+		}()
+	}
+	wg.Wait()
+	close(stores)
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent New: %v", err)
+	}
+	count := 0
+	for st := range stores {
+		count++
+		defer st.Close()
+	}
+	if count != replicas {
+		t.Fatalf("concurrent stores = %d, want %d", count, replicas)
 	}
 }

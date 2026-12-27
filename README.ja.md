@@ -22,6 +22,7 @@
 - **OpenStack Octavia 連携**: Octavia プロバイダードライバーによる OpenStack LBaaS API 統合（Kubernetes 不要の Controller REST モードを含む）
 - **認証付き Controller REST API**: mTLS で VirtualIP 管理を中央 Controller に直接実行
 - **セキュリティと復旧**: target 単位認可、Agent 証明書の更新・失効、バックエンドのバックアップ/リストア照合、バージョン/CRD 互換性方針
+- **Controller 回帰検証**: 任意の Controller メトリクスと、etcd/PostgreSQL/MySQL で 2 Controller・2 Agent を 10 分間動かす自動回帰テスト
 
 ## アーキテクチャ
 

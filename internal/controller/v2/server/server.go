@@ -12,12 +12,14 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/akam1o/arca-lb/internal/controller/store"
 	"github.com/akam1o/arca-lb/internal/controller/v2/config"
+	controllermetrics "github.com/akam1o/arca-lb/internal/controller/v2/metrics"
 	pb "github.com/akam1o/arca-lb/pkg/controllerapi/v1"
 	"github.com/google/uuid"
 	"google.golang.org/grpc"
@@ -33,6 +35,7 @@ type Server struct {
 
 	cfg                  *config.Config
 	store                store.Store
+	metrics              *controllermetrics.Metrics
 	logger               *slog.Logger
 	grpcServer           *grpc.Server
 	listener             net.Listener
@@ -83,9 +86,11 @@ func New(cfg *config.Config, st store.Store, logger *slog.Logger) (*Server, erro
 			targetPolicies[identity] = allowed
 		}
 	}
+	controllerMetrics := controllermetrics.New()
 	s := &Server{
 		cfg:                  cfg,
-		store:                st,
+		store:                controllerMetrics.WrapStore(st),
+		metrics:              controllerMetrics,
 		logger:               logger.With("component", "controller-v2"),
 		managementIdentities: identities,
 		targetPolicies:       targetPolicies,
@@ -164,6 +169,15 @@ func (s *Server) Stop(ctx context.Context) error {
 
 // GRPCServer exposes the underlying gRPC server for in-process tests.
 func (s *Server) GRPCServer() *grpc.Server { return s.grpcServer }
+
+// MetricsHandler exposes the Controller Prometheus handler for the metrics
+// listener and in-process tests.
+func (s *Server) MetricsHandler() http.Handler {
+	if s == nil || s.metrics == nil {
+		return http.NotFoundHandler()
+	}
+	return s.metrics.Handler()
+}
 
 // --- ManagementService ---
 
@@ -840,6 +854,7 @@ func (s *Server) handleApplyResult(ctx context.Context, stream pb.AgentService_S
 			Revision: result.Revision, Accepted: false, Message: "stale session or revision",
 		}}})
 	}
+	s.metrics.RecordApplyResult(applyStatus)
 	return stream.Send(&pb.ControllerMessage{Payload: &pb.ControllerMessage_ApplyAck{ApplyAck: &pb.ApplyAck{
 		Revision: result.Revision, Accepted: true, Message: "recorded",
 	}}})

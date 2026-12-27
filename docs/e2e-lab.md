@@ -226,6 +226,25 @@ upgrades/rolls back Agent and Controller packages. Test services are stopped
 and `k3s-agent` is restored on exit unless `KEEP_LAB=1`. See
 [Bare Metal and VM Deployments](./bare-metal-vm.md).
 
+For v0.21.0 management across two independent Kubernetes clusters (requires
+`ENABLE_MULTI_CLUSTER=1`, built packages `VERSION=v0.21.0`, Helm and kubectl on
+the workstation, and Docker on `arcalb-cp`):
+
+```bash
+VERSION=v0.21.0 make packages
+HELM_BIN=/path/to/helm ./test/e2e/proxmox/multi-k8s-tests.sh
+```
+
+The script builds the Agent image on `arcalb-cp`, creates an independent k3s
+cluster on `lb03`/`lb04` (Kubernetes node names `arcalb-lb01`/`arcalb-lb02`),
+runs the central Controller package on `pve01` with external etcd on
+`arcalb-cp`, installs only the Agent via Helm in both clusters, and verifies
+multi-LBCluster placement on one target, reused node names on another target,
+status freshness during a management outage, cluster A updates while cluster B
+is isolated, and deletion reconciliation after reconnection. It restores
+cluster A's CRD-source workloads and rejoins `lb03`/`lb04` on exit unless
+`KEEP_LAB=1`. See [Management Across Kubernetes Clusters](./multi-k8s.md).
+
 For v0.12.0 HA Operator failover (leader Lease handoff, VIP traffic continuity,
 and status reconciliation) and Helm chart validation:
 
@@ -298,6 +317,23 @@ and [Security Hardening](./security.md) for the hardened Agent verification.
   - Full OS reboot was intentionally not run on shared Proxmox host `pve01`;
     it ran the physical bare-metal package/systemd/control-plane path while
     full VPP/FRR reboot recovery ran on the dedicated VM LB nodes.
+- v0.21.0 `multi-k8s-tests.sh` passed with two independent k3s clusters
+  (`tokyo-k8s` on `arcalb-cp`/lb01/lb02, `osaka-k8s` on lb03/lb04 with node
+  names `arcalb-lb01`/`arcalb-lb02`), central Controller on `pve01` and
+  external etcd on `arcalb-cp` (Docker):
+  - Agent-only Helm releases (`operator.enabled=false`, source `controller`)
+    auto-resolved three LBClusters from targetRef + node name and applied
+    revision 8 in 0–1 s; per-node VPP/BGP state was isolated across clusters
+    and targets, and GRE4 traffic reached tokyo and osaka VIPs.
+  - Blocking lb03/lb04 -> pve01:9443 set Agent `/status` `connected=false`
+    immediately and `status_fresh=false` in 4–5 s; Controller reports became
+    stale in 0–3 s; cluster B forwarding continued. A cluster A VIP update
+    applied in 1 s and stayed healthy while B was isolated; an osaka VIP
+    deletion stayed pending while the old VIP continued forwarding.
+  - Restoring the link converged both osaka Agents to revision 10 in 0–1 s,
+    reports fresh, VPP/FRR/BGP state removed in 0–1 s, traffic to the deleted
+    VIP failed, `lastSyncUnixNano` advanced, and total reconnection convergence
+    was 5 s.
 
 ### Destroy the lab
 
@@ -326,6 +362,7 @@ REMOVE_BRIDGE=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.s
 | `test/e2e/proxmox/restart-recovery-tests.sh` | v0.14.0 stale route/VPP cleanup timing on Agent restart |
 | `test/e2e/proxmox/multi-cluster-tests.sh` | v0.15.0 multi-LB-cluster placement, isolation, migration and failure recovery |
 | `test/e2e/proxmox/baremetal-vm-tests.sh` | v0.20.0 bare-metal/VM systemd packages, CRUD, authorization, reboot, upgrade and rollback |
+| `test/e2e/proxmox/multi-k8s-tests.sh` | v0.21.0 two Kubernetes clusters, Agent-only Helm, status freshness and outage reconciliation |
 | `test/helm/chart-test.sh` | Helm chart lint/render/HA/security validation |
 | `test/e2e/proxmox/conn_probe.py` | Keep-alive connection probe used by failure tests |
 | `test/e2e/proxmox/destroy-lab.sh` | Destroy lab VMs |

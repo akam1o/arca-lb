@@ -1117,3 +1117,134 @@ func TestNodeAuthorizationRejectsCrossClusterReadsAndStatusWrites(t *testing.T) 
 		t.Fatalf("node1 heartbeat after edge-b update = %+v, want heartbeat ack without edge-b delta", hb)
 	}
 }
+
+func TestMultiClusterTargetsAutoResolveClusterAndIsolate(t *testing.T) {
+	pki := newTestPKI(t)
+	st := memory.New()
+	tc := startTestController(t, pki, st)
+	mgmt := pb.NewManagementServiceClient(tc.dial(t, "operator"))
+	ctx := context.Background()
+	for _, target := range []*pb.DeploymentTarget{
+		{Name: "tokyo-k8s", Type: pb.DeploymentTargetType_DEPLOYMENT_TARGET_TYPE_KUBERNETES, Region: "tokyo"},
+		{Name: "osaka-k8s", Type: pb.DeploymentTargetType_DEPLOYMENT_TARGET_TYPE_KUBERNETES, Region: "osaka"},
+	} {
+		if _, err := mgmt.UpsertDeploymentTarget(ctx, &pb.UpsertDeploymentTargetRequest{Target: target}); err != nil {
+			t.Fatalf("UpsertDeploymentTarget %s: %v", target.Name, err)
+		}
+	}
+	for _, cluster := range []*pb.LBClusterConfig{
+		{Name: "tokyo-public", TargetRef: "tokyo-k8s", Nodes: []string{"lb01", "lb02"}, AllowedNamespaces: []string{"default"}, VipRanges: []string{"10.80.0.0/24"}},
+		{Name: "tokyo-internal", TargetRef: "tokyo-k8s", Nodes: []string{"lb03", "lb04"}, AllowedNamespaces: []string{"default"}, VipRanges: []string{"10.82.0.0/24"}},
+		// Reuse node names from tokyo on a different target.
+		{Name: "osaka-public", TargetRef: "osaka-k8s", Nodes: []string{"lb01", "lb02"}, AllowedNamespaces: []string{"default"}, VipRanges: []string{"10.90.0.0/24"}},
+	} {
+		if _, err := mgmt.UpsertLBCluster(ctx, &pb.UpsertLBClusterRequest{Cluster: cluster}); err != nil {
+			t.Fatalf("UpsertLBCluster %s: %v", cluster.Name, err)
+		}
+	}
+	// The same node on the same target must still be rejected.
+	if _, err := mgmt.UpsertLBCluster(ctx, &pb.UpsertLBClusterRequest{Cluster: &pb.LBClusterConfig{
+		Name: "tokyo-conflict", TargetRef: "tokyo-k8s", Nodes: []string{"lb01"}, AllowedNamespaces: []string{"default"}, VipRanges: []string{"10.81.0.0/24"},
+	}}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("same-target node overlap error = %v, want InvalidArgument", err)
+	}
+	for _, vip := range []*pb.VirtualIPConfig{
+		testVIP("default", "tokyo-web", "tokyo-public", "10.80.0.10"),
+		testVIP("default", "tokyo-db", "tokyo-internal", "10.82.0.10"),
+		testVIP("default", "osaka-web", "osaka-public", "10.90.0.10"),
+	} {
+		if _, err := mgmt.UpsertVirtualIP(ctx, &pb.UpsertVirtualIPRequest{Vip: vip}); err != nil {
+			t.Fatalf("UpsertVirtualIP %s: %v", vip.Name, err)
+		}
+	}
+
+	enrollAuto := func(identity, target, node string) (*pb.EnrollAgentResponse, *grpc.ClientConn) {
+		t.Helper()
+		conn := tc.dial(t, identity)
+		resp, err := pb.NewAgentServiceClient(conn).Enroll(ctx, &pb.EnrollAgentRequest{TargetRef: target, NodeName: node, Version: "0.21.0"})
+		if err != nil {
+			t.Fatalf("auto enroll %s/%s: %v", target, node, err)
+		}
+		return resp, conn
+	}
+	tokyoPublic, tokyoPublicConn := enrollAuto("spiffe://tokyo/lb01", "tokyo-k8s", "lb01")
+	tokyoInternal, tokyoInternalConn := enrollAuto("spiffe://tokyo/lb03", "tokyo-k8s", "lb03")
+	osakaPublic, osakaPublicConn := enrollAuto("spiffe://osaka/lb01", "osaka-k8s", "lb01")
+	if tokyoPublic.GetClusterRef() != "tokyo-public" || tokyoInternal.GetClusterRef() != "tokyo-internal" || osakaPublic.GetClusterRef() != "osaka-public" {
+		t.Fatalf("auto-resolved clusters = %q, %q, %q", tokyoPublic.GetClusterRef(), tokyoInternal.GetClusterRef(), osakaPublic.GetClusterRef())
+	}
+	if tokyoPublic.GetAgentUuid() == osakaPublic.GetAgentUuid() {
+		t.Fatal("same node name on different targets shared an Agent UUID")
+	}
+	// Explicit enrollment into a cluster that does not contain the node is rejected.
+	if _, err := pb.NewAgentServiceClient(tokyoPublicConn).Enroll(ctx, &pb.EnrollAgentRequest{
+		TargetRef: "tokyo-k8s", ClusterRef: "tokyo-internal", NodeName: "lb01",
+	}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("wrong cluster enrollment code = %v, want PermissionDenied", err)
+	}
+
+	open := func(conn *grpc.ClientConn, uuid string) *pb.ConfigSnapshot {
+		t.Helper()
+		stream := openStream(t, conn, uuid, 0)
+		return recvMessage(t, stream).GetSnapshot()
+	}
+	snapPublic := open(tokyoPublicConn, tokyoPublic.GetAgentUuid())
+	snapInternal := open(tokyoInternalConn, tokyoInternal.GetAgentUuid())
+	snapOsaka := open(osakaPublicConn, osakaPublic.GetAgentUuid())
+	if snapPublic.GetCluster().GetName() != "tokyo-public" || len(snapPublic.GetVips()) != 1 || snapPublic.GetVips()[0].GetName() != "tokyo-web" {
+		t.Fatalf("tokyo-public snapshot = %+v", snapPublic)
+	}
+	if snapInternal.GetCluster().GetName() != "tokyo-internal" || len(snapInternal.GetVips()) != 1 || snapInternal.GetVips()[0].GetName() != "tokyo-db" {
+		t.Fatalf("tokyo-internal snapshot = %+v", snapInternal)
+	}
+	if snapOsaka.GetCluster().GetName() != "osaka-public" || len(snapOsaka.GetVips()) != 1 || snapOsaka.GetVips()[0].GetName() != "osaka-web" {
+		t.Fatalf("osaka-public snapshot = %+v", snapOsaka)
+	}
+}
+
+func TestAgentReportFreshnessAndLastSync(t *testing.T) {
+	pki := newTestPKI(t)
+	st := memory.New()
+	tc := startTestController(t, pki, st)
+	mgmt := pb.NewManagementServiceClient(tc.dial(t, "operator"))
+	importInitial(t, mgmt, testVIP("default", "web", "public", "10.80.0.100"))
+	agentConn := tc.dial(t, "spiffe://arca/agent/lb1")
+	agent := enrollAgent(t, agentConn, "k8s-a", "public", "lb1")
+	stream := openStream(t, agentConn, agent.AgentUuid, 0)
+	snapshot := recvMessage(t, stream).GetSnapshot()
+	if snapshot == nil {
+		t.Fatal("missing initial snapshot")
+	}
+	if err := stream.Send(&pb.AgentMessage{Payload: &pb.AgentMessage_ApplyResult{ApplyResult: &pb.ApplyResult{
+		Revision: snapshot.GetRevision(), Status: pb.ApplyStatus_APPLY_STATUS_APPLIED,
+	}}}); err != nil {
+		t.Fatalf("send ACK: %v", err)
+	}
+	_ = recvMessage(t, stream)
+
+	report, err := mgmt.GetAgentReport(context.Background(), &pb.GetAgentReportRequest{AgentUuid: agent.AgentUuid})
+	if err != nil || !report.GetFound() {
+		t.Fatalf("GetAgentReport = %+v err=%v", report, err)
+	}
+	if !report.GetReport().GetFresh() || report.GetReport().GetLastSyncUnixNano() == 0 || report.GetReport().GetStatusAgeSeconds() > 2 {
+		t.Fatalf("fresh report = %+v, want fresh with lastSync and small age", report.GetReport())
+	}
+
+	// Age the stored heartbeat past the default 30s freshness threshold while
+	// preserving the successful sync timestamp.
+	stored, err := st.GetAgentReport(context.Background(), agent.AgentUuid)
+	if err != nil {
+		t.Fatalf("GetAgentReport store: %v", err)
+	}
+	stored.LastHeartbeat = time.Now().UTC().Add(-2 * time.Minute)
+	if accepted, err := st.RecordAgentReport(context.Background(), *stored); err != nil || !accepted {
+		t.Fatalf("RecordAgentReport stale = %v err=%v", accepted, err)
+	}
+	report, err = mgmt.GetAgentReport(context.Background(), &pb.GetAgentReportRequest{AgentUuid: agent.AgentUuid})
+	if err != nil || !report.GetFound() {
+		t.Fatalf("GetAgentReport stale = %+v err=%v", report, err)
+	}
+	if report.GetReport().GetFresh() || report.GetReport().GetStatusAgeSeconds() < 119 || report.GetReport().GetLastSyncUnixNano() == 0 {
+		t.Fatalf("stale report = %+v, want fresh=false age>=119 and lastSync preserved", report.GetReport())
+	}
+}

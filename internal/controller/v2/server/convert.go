@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/akam1o/arca-lb/internal/controller/store"
 	"github.com/akam1o/arca-lb/internal/lbcluster"
@@ -248,7 +249,7 @@ func agentFromProto(agent *pb.AgentRegistration) (store.AgentRegistration, error
 	}, nil
 }
 
-func reportToProto(report store.AgentReport) *pb.AgentReport {
+func (s *Server) reportToProto(report store.AgentReport) *pb.AgentReport {
 	status := pb.ApplyStatus_APPLY_STATUS_UNSPECIFIED
 	switch report.Status {
 	case store.ApplyStatusApplied:
@@ -256,12 +257,30 @@ func reportToProto(report store.AgentReport) *pb.AgentReport {
 	case store.ApplyStatusFailed:
 		status = pb.ApplyStatus_APPLY_STATUS_FAILED
 	}
+	now := time.Now().UTC()
+	ageSeconds := int64(0)
+	fresh := false
+	if !report.LastHeartbeat.IsZero() {
+		age := now.Sub(report.LastHeartbeat)
+		if age < 0 {
+			age = 0
+		}
+		ageSeconds = int64(age / time.Second)
+		fresh = age <= s.statusFreshness
+	}
+	lastSyncNano := int64(0)
+	if !report.LastSync.IsZero() {
+		lastSyncNano = report.LastSync.UnixNano()
+	}
 	return &pb.AgentReport{
 		AgentUuid:             report.AgentUUID,
 		Revision:              report.Revision,
 		Status:                status,
 		Error:                 report.Error,
 		LastHeartbeatUnixNano: report.LastHeartbeat.UnixNano(),
+		LastSyncUnixNano:      lastSyncNano,
+		Fresh:                 fresh,
+		StatusAgeSeconds:      ageSeconds,
 	}
 }
 

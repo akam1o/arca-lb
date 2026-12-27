@@ -876,8 +876,8 @@ routing:
 	if cfg.Agent.Source != "controller" || cfg.Controller.Endpoint != "controller.example.test:9443" {
 		t.Fatalf("controller config = source=%q endpoint=%q", cfg.Agent.Source, cfg.Controller.Endpoint)
 	}
-	if cfg.Controller.Version != "0.18.0" || cfg.Controller.HeartbeatInterval != 10*time.Second {
-		t.Fatalf("controller defaults = version=%q heartbeat=%s", cfg.Controller.Version, cfg.Controller.HeartbeatInterval)
+	if cfg.Controller.Version != "0.18.0" || cfg.Controller.HeartbeatInterval != 10*time.Second || cfg.Controller.StatusFreshness != 30*time.Second {
+		t.Fatalf("controller defaults = version=%q heartbeat=%s freshness=%s", cfg.Controller.Version, cfg.Controller.HeartbeatInterval, cfg.Controller.StatusFreshness)
 	}
 	if len(cfg.Controller.Capabilities) == 0 {
 		t.Fatal("controller capabilities default not applied")
@@ -914,5 +914,34 @@ func TestLoadV2ConfigBareMetalControllerExample(t *testing.T) {
 	}
 	if cfg.DataPlane.Type != "vpp" || cfg.Routing.Type != "frr" {
 		t.Fatalf("example dataplane/routing = %s/%s", cfg.DataPlane.Type, cfg.Routing.Type)
+	}
+}
+
+func TestLoadV2ConfigControllerSourceAllowsAutoClusterRef(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auto-cluster-agent.yaml")
+	data := []byte(`agent:
+  id: lb01
+  source: controller
+controller:
+  endpoint: controller.example.test:9443
+  certFile: client.crt
+  keyFile: client.key
+  caFile: ca.crt
+  targetRef: tokyo-k8s
+  statusFreshness: 45s
+dataplane:
+  type: noop
+routing:
+  type: noop
+`)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	cfg, err := LoadV2Config(path)
+	if err != nil {
+		t.Fatalf("LoadV2Config: %v", err)
+	}
+	if cfg.Controller.ClusterRef != "" || cfg.Controller.NodeName != "lb01" || cfg.Controller.StatusFreshness != 45*time.Second {
+		t.Fatalf("auto cluster config = %+v", cfg.Controller)
 	}
 }

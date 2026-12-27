@@ -1,4 +1,4 @@
-{{- if .Values.operator.podDisruptionBudget.enabled }}
+{{- if and .Values.operator.enabled .Values.operator.podDisruptionBudget.enabled }}
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:

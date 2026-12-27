@@ -99,17 +99,24 @@ func ValidateSpec(spec *v1alpha1.LBClusterSpec) error {
 }
 
 // OverlappingClusters returns cluster names involved in duplicate node
-// membership. A node may belong to at most one LBCluster.
+// membership. A node may belong to at most one LBCluster per DeploymentTarget;
+// different targets may reuse the same node names (for example lb01 in two
+// independent Kubernetes clusters).
 func OverlappingClusters(clusters []v1alpha1.LBCluster) map[string]string {
-	nodes := make(map[string][]string)
+	type nodeKey struct {
+		target string
+		node   string
+	}
+	nodes := make(map[nodeKey][]string)
 	for i := range clusters {
 		cluster := &clusters[i]
 		for _, node := range cluster.Spec.Nodes {
-			nodes[node] = append(nodes[node], cluster.Name)
+			key := nodeKey{target: cluster.Spec.TargetRef, node: node}
+			nodes[key] = append(nodes[key], cluster.Name)
 		}
 	}
 	conflicts := make(map[string]map[string]struct{})
-	for node, owners := range nodes {
+	for key, owners := range nodes {
 		if len(owners) < 2 {
 			continue
 		}
@@ -124,7 +131,7 @@ func OverlappingClusters(clusters []v1alpha1.LBCluster) map[string]string {
 					conflicts[owner][peer] = struct{}{}
 				}
 			}
-			_ = node
+			_ = key
 		}
 	}
 	out := make(map[string]string, len(conflicts))

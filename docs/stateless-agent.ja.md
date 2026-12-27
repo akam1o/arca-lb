@@ -29,7 +29,9 @@ controller:
   reconnectMax: 30s
 ```
 
-Agent 証明書の識別子（URI SAN 優先、次に DNS SAN、CN）を不変の Agent UUID に結び付けます。`controller.agentUUID` は任意で、空の場合は証明書識別子と配置による冪等登録を行い、Controller が既存 UUID を再利用します。異なる target 上の同名ノードは別 UUID・別スナップショット・別 status レポートになります。
+Agent 証明書の識別子（URI SAN 優先、次に DNS SAN、CN）を不変の Agent UUID に結び付けます。`controller.agentUUID` は任意で、空の場合は証明書識別子と配置による冪等登録を行い、Controller が既存 UUID を再利用します。異なる target 上の同名ノードは別 UUID・別スナップショット・別 status レポートになります。`controller.clusterRef` を空にすると、`controller.targetRef` 上の `LBCluster` のうち `controller.nodeName` を含む一意なクラスタを Controller が解決します。これは複数 Kubernetes クラスタへの Agent のみの Helm 導入で使用します。詳細は [複数 Kubernetes クラスタの横断管理](./multi-k8s.ja.md) を参照してください。
+
+`GET /status` は `connected`、`status_fresh`、`last_sync_time`、`last_controller_contact_time`、`applied_revision` を返します。Agent 設定の `statusFreshness`（既定 `30s`）が鮮度を制御し、`/readyz` は管理回線停止中も転送を継続するため ready のままです。
 
 ## スナップショット適用、ACK/NACK、ロールバック
 

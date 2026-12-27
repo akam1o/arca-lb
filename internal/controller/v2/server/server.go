@@ -37,6 +37,7 @@ type Server struct {
 	grpcServer           *grpc.Server
 	listener             net.Listener
 	managementIdentities map[string]struct{}
+	statusFreshness      time.Duration
 }
 
 // New creates a Controller gRPC server with mutual TLS.
@@ -60,11 +61,16 @@ func New(cfg *config.Config, st store.Store, logger *slog.Logger) (*Server, erro
 			identities[identity] = struct{}{}
 		}
 	}
+	freshness := cfg.StatusFreshness
+	if freshness <= 0 {
+		freshness = 30 * time.Second
+	}
 	s := &Server{
 		cfg:                  cfg,
 		store:                st,
 		logger:               logger.With("component", "controller-v2"),
 		managementIdentities: identities,
+		statusFreshness:      freshness,
 	}
 	s.grpcServer = grpc.NewServer(grpc.Creds(credentials.NewTLS(tlsConfig)))
 	pb.RegisterManagementServiceServer(s.grpcServer, s)
@@ -252,7 +258,7 @@ func (s *Server) GetAgentReport(ctx context.Context, req *pb.GetAgentReportReque
 	if err != nil {
 		return nil, mapStoreError(err)
 	}
-	return &pb.GetAgentReportResponse{Report: reportToProto(*report), Found: true}, nil
+	return &pb.GetAgentReportResponse{Report: s.reportToProto(*report), Found: true}, nil
 }
 
 func (s *Server) GetSnapshot(ctx context.Context, req *pb.GetSnapshotRequest) (*pb.GetSnapshotResponse, error) {
@@ -304,8 +310,8 @@ func (s *Server) Enroll(ctx context.Context, req *pb.EnrollAgentRequest) (*pb.En
 	if err != nil {
 		return nil, err
 	}
-	if req.GetTargetRef() == "" || req.GetClusterRef() == "" || req.GetNodeName() == "" {
-		return nil, invalidArgument("targetRef, clusterRef and nodeName are required")
+	if req.GetTargetRef() == "" || req.GetNodeName() == "" {
+		return nil, invalidArgument("targetRef and nodeName are required")
 	}
 	if req.GetAgentUuid() != "" {
 		if _, err := uuid.Parse(req.GetAgentUuid()); err != nil {
@@ -320,6 +326,9 @@ func (s *Server) Enroll(ctx context.Context, req *pb.EnrollAgentRequest) (*pb.En
 		AuthIdentity: identity,
 		Version:      req.GetVersion(),
 		Capabilities: append([]string(nil), req.GetCapabilities()...),
+	}
+	if err := s.resolveRegistrationClusterRef(ctx, &candidate); err != nil {
+		return nil, err
 	}
 	if err := s.validateRegistrationPlacement(ctx, &candidate); err != nil {
 		return nil, err
@@ -370,7 +379,32 @@ func (s *Server) Enroll(ctx context.Context, req *pb.EnrollAgentRequest) (*pb.En
 		return nil, mapStoreError(err)
 	}
 	s.logger.Info("agent enrolled", "agent_uuid", agentUUID, "target", candidate.TargetRef, "cluster", candidate.ClusterRef, "node", candidate.NodeName, "identity", identity)
-	return &pb.EnrollAgentResponse{AgentUuid: agentUUID, AuthIdentity: identity, Revision: result.Revision}, nil
+	return &pb.EnrollAgentResponse{AgentUuid: agentUUID, AuthIdentity: identity, Revision: result.Revision, ClusterRef: candidate.ClusterRef}, nil
+}
+
+func (s *Server) resolveRegistrationClusterRef(ctx context.Context, agent *store.AgentRegistration) error {
+	if agent.ClusterRef != "" {
+		return nil
+	}
+	clusters, err := s.store.ListClusters(ctx)
+	if err != nil {
+		return mapStoreError(err)
+	}
+	matches := make([]string, 0, 1)
+	for _, cluster := range clusters {
+		if cluster.TargetRef == agent.TargetRef && containsString(cluster.Nodes, agent.NodeName) {
+			matches = append(matches, cluster.Name)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return permissionDenied("node %q is not a member of any LBCluster on target %q", agent.NodeName, agent.TargetRef)
+	case 1:
+		agent.ClusterRef = matches[0]
+		return nil
+	default:
+		return permissionDenied("node %q belongs to multiple LBClusters on target %q: %s", agent.NodeName, agent.TargetRef, strings.Join(matches, ", "))
+	}
 }
 
 func (s *Server) validateRegistrationPlacement(ctx context.Context, agent *store.AgentRegistration) error {
@@ -620,13 +654,20 @@ func (s *Server) handleApplyResult(ctx context.Context, stream pb.AgentService_S
 			Revision: result.Revision, Accepted: false, Message: "status must be APPLIED or FAILED",
 		}}})
 	}
+	now := time.Now().UTC()
 	report := store.AgentReport{
 		AgentUUID:     reg.AgentUUID,
 		Revision:      result.Revision,
 		Status:        applyStatus,
 		Error:         result.Error,
-		LastHeartbeat: time.Now().UTC(),
+		LastHeartbeat: now,
 		SessionEpoch:  sessionEpoch,
+	}
+	if applyStatus == store.ApplyStatusApplied {
+		report.LastSync = now
+	} else if existing, err := s.store.GetAgentReport(ctx, reg.AgentUUID); err == nil && existing.SessionEpoch <= sessionEpoch {
+		// A failed revision does not advance the last successful sync time.
+		report.LastSync = existing.LastSync
 	}
 	accepted, err := s.store.RecordAgentReport(ctx, report)
 	if err != nil {

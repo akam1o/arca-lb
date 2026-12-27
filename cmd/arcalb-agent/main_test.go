@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"io"
@@ -22,6 +23,7 @@ import (
 	"github.com/akam1o/arca-lb/internal/agent/healthcheck"
 	"github.com/akam1o/arca-lb/internal/agent/reconciler"
 	"github.com/akam1o/arca-lb/internal/agent/routing"
+	"github.com/akam1o/arca-lb/internal/agent/stateless"
 	agentstatus "github.com/akam1o/arca-lb/internal/agent/status"
 	"github.com/akam1o/arca-lb/internal/agent/store"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -1056,4 +1058,34 @@ func waitForCondition(t *testing.T, condition func() bool, description string) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for %s", description)
+}
+
+func TestAgentHTTPStatusReportsSyncFreshness(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	now := time.Now().UTC()
+	health := newAgentHTTPHealthState()
+	health.SetReady(true)
+	health.SetStatusProvider(func() stateless.SyncStatus {
+		return stateless.SyncStatus{
+			Connected:       true,
+			Fresh:           false,
+			LastSync:        now.Add(-time.Minute),
+			LastContact:     now.Add(-2 * time.Minute),
+			AppliedRevision: 7,
+		}
+	})
+	handler := newAgentHTTPMux(agentconfig.MetricsSettings{Enabled: false, Path: "/metrics"}, logger, health)
+	resp := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/status", nil)
+	handler.ServeHTTP(resp, req)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("/status code = %d, want 200", resp.Code)
+	}
+	var body agentHTTPStatusResponse
+	if err := json.Unmarshal(resp.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode /status: %v (%s)", err, resp.Body.String())
+	}
+	if !body.Ready || !body.Connected || body.StatusFresh || body.AppliedRevision != 7 || body.LastSyncUnixNano == 0 || body.LastControllerContactUnixNano == 0 || body.LastSyncTime == "" {
+		t.Fatalf("/status body = %+v", body)
+	}
 }

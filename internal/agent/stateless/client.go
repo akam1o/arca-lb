@@ -29,6 +29,7 @@ type ClientConfig struct {
 	Version           string
 	Capabilities      []string
 	HeartbeatInterval time.Duration
+	StatusFreshness   time.Duration
 	ReconnectMin      time.Duration
 	ReconnectMax      time.Duration
 }
@@ -43,7 +44,48 @@ type Client struct {
 	agentClient pb.AgentServiceClient
 	agentUUID   string
 	lastApplied atomic.Int64
+	lastSync    atomic.Int64
+	lastContact atomic.Int64
+	connected   atomic.Bool
 	hadSnapshot bool
+}
+
+// SyncStatus reports the Agent's last successful synchronization and whether
+// Controller contact is still fresh. A stale status does not stop forwarding.
+type SyncStatus struct {
+	Connected       bool
+	Fresh           bool
+	LastSync        time.Time
+	LastContact     time.Time
+	AppliedRevision int64
+}
+
+// Status returns a snapshot of synchronization/status freshness at now.
+func (c *Client) Status(now time.Time) SyncStatus {
+	lastSync := timeFromUnixNano(c.lastSync.Load())
+	lastContact := timeFromUnixNano(c.lastContact.Load())
+	fresh := false
+	if !lastContact.IsZero() {
+		age := now.Sub(lastContact)
+		if age < 0 {
+			age = 0
+		}
+		fresh = age <= c.cfg.StatusFreshness
+	}
+	return SyncStatus{
+		Connected:       c.connected.Load(),
+		Fresh:           fresh,
+		LastSync:        lastSync,
+		LastContact:     lastContact,
+		AppliedRevision: c.lastApplied.Load(),
+	}
+}
+
+func timeFromUnixNano(nano int64) time.Time {
+	if nano <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(0, nano).UTC()
 }
 
 // NewClient validates mTLS configuration and creates the Controller client.
@@ -54,14 +96,17 @@ func NewClient(cfg ClientConfig, applier *Applier, logger *slog.Logger) (*Client
 	if cfg.CertFile == "" || cfg.KeyFile == "" || cfg.CAFile == "" {
 		return nil, fmt.Errorf("controller certFile, keyFile and caFile are required")
 	}
-	if cfg.TargetRef == "" || cfg.ClusterRef == "" || cfg.NodeName == "" {
-		return nil, fmt.Errorf("controller targetRef, clusterRef and nodeName are required")
+	if cfg.TargetRef == "" || cfg.NodeName == "" {
+		return nil, fmt.Errorf("controller targetRef and nodeName are required")
 	}
 	if cfg.Version == "" {
 		cfg.Version = "0.18.0"
 	}
 	if cfg.HeartbeatInterval <= 0 {
 		cfg.HeartbeatInterval = 10 * time.Second
+	}
+	if cfg.StatusFreshness <= 0 {
+		cfg.StatusFreshness = 3 * cfg.HeartbeatInterval
 	}
 	if cfg.ReconnectMin <= 0 {
 		cfg.ReconnectMin = time.Second
@@ -148,6 +193,7 @@ func (c *Client) Run(ctx context.Context, onSynced func()) error {
 }
 
 func (c *Client) runSession(ctx context.Context, onSynced func()) error {
+	defer c.connected.Store(false)
 	enrollCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	resp, err := c.agentClient.Enroll(enrollCtx, &pb.EnrollAgentRequest{
 		AgentUuid:    c.agentUUID,
@@ -165,6 +211,13 @@ func (c *Client) runSession(ctx context.Context, onSynced func()) error {
 		return fmt.Errorf("controller returned empty agent UUID")
 	}
 	c.agentUUID = resp.GetAgentUuid()
+	if resp.GetClusterRef() != "" {
+		c.cfg.ClusterRef = resp.GetClusterRef()
+	}
+	if c.cfg.ClusterRef == "" {
+		return fmt.Errorf("controller returned empty clusterRef")
+	}
+	c.lastContact.Store(time.Now().UnixNano())
 
 	streamCtx, streamCancel := context.WithCancel(ctx)
 	defer streamCancel()
@@ -197,6 +250,7 @@ func (c *Client) runSession(ctx context.Context, onSynced func()) error {
 	}}}); err != nil {
 		return fmt.Errorf("failed to send hello: %w", err)
 	}
+	c.connected.Store(true)
 	c.logger.Info("agent stream connected", "agent_uuid", c.agentUUID, "target", c.cfg.TargetRef, "cluster", c.cfg.ClusterRef, "node", c.cfg.NodeName)
 
 	heartbeatDone := make(chan struct{})
@@ -229,6 +283,7 @@ func (c *Client) runSession(ctx context.Context, onSynced func()) error {
 		if err != nil {
 			return err
 		}
+		c.lastContact.Store(time.Now().UnixNano())
 		switch payload := msg.Payload.(type) {
 		case *pb.ControllerMessage_Snapshot:
 			snapshot := payload.Snapshot
@@ -253,6 +308,7 @@ func (c *Client) runSession(ctx context.Context, onSynced func()) error {
 				continue
 			}
 			c.lastApplied.Store(snapshot.GetRevision())
+			c.lastSync.Store(time.Now().UnixNano())
 			c.hadSnapshot = true
 			c.logger.Info("applied configuration snapshot", "revision", snapshot.GetRevision(), "vips", len(vips))
 			if onSynced != nil {
@@ -287,6 +343,7 @@ func (c *Client) runSession(ctx context.Context, onSynced func()) error {
 				continue
 			}
 			c.lastApplied.Store(delta.GetRevision())
+			c.lastSync.Store(time.Now().UnixNano())
 			c.hadSnapshot = true
 			c.logger.Info("applied configuration delta", "base_revision", delta.GetBaseRevision(), "revision", delta.GetRevision(), "upserts", len(upserts), "deletes", len(deletes))
 			if onSynced != nil {

@@ -4,7 +4,9 @@ English | [日本語](ROADMAP.ja.md)
 
 arca-lb aims to provide high-performance Layer 4 load balancing for bare-metal and private cloud environments. Its core components are VPP for packet processing, BGP and ECMP for horizontal scaling, Kubernetes CRDs for configuration, and OpenStack Octavia integration.
 
-**Implementation is complete through v0.23.0. Through v1.5, run 10-minute (600-second) load tests per configuration. Measure operating limits and endurance after the v1.5 features are complete.**
+**Implementation is complete through v0.25.0. For v1.0.0, users should be able to install, diagnose, upgrade and roll back using only published documentation and release artifacts.**
+
+Through v1.5, run 10-minute (600-second) load tests per configuration. Measure operating limits and endurance after the v1.5 features are complete.
 
 Dates are open and numerical targets are proposed acceptance criteria. Required tests use IPv4 GRE4, VPP, FRR and two nodes per LB cluster.
 
@@ -78,17 +80,41 @@ sequenceDiagram
 
 | Version | Priority | Goal |
 | --- | --- | --- |
-| v1.0.0-rc.1 | P0 | Run 10-minute load tests, upgrades and rollbacks with release artifacts |
+| v0.26.0 | P1 | Improve CLI diagnostics and configuration validation and measure planned shutdown impact |
+| v0.27.0 | P0 | Finalize compatibility and security policies, artifacts and installation guides |
+| v1.0.0-rc.1 | P0 | Freeze features and test installation, upgrade, rollback and 10-minute loads with release artifacts |
+| v1.0.0-rc.2 (if needed) | P0 | Fix release blockers and retest the corrected artifacts |
 | v1.0.0 | P0 | Meet the production release criteria |
 | v1.x and beyond | P2 | Extend functionality based on user demand and validation results |
 
 P0 covers top priorities and mandatory release criteria. P1 covers production readiness work. P2 covers future candidates.
 
-## v1.0.0-rc.1: Release artifact validation
+## v0.26.0: CLI, configuration validation and planned shutdowns
+
+- [ ] **First issue:** Add `config validate` to [arcalbctl](cmd/arcalbctl/main.go). Use the Controller and Agent configuration loaders to detect unknown keys, missing required fields and invalid values before startup. Identify affected fields, redact secrets and exit nonzero on errors.
+- [ ] Build on `agent list`, `report` and `vip list`. Add `doctor` checks for Controller connectivity, certificates and Agent synchronization. Expose desired and applied revisions and NACK reasons per VIP. Extend [diagnostic collection](scripts/collect-diagnostics.sh) to systemd deployments.
+- [ ] Test graceful Controller and Agent shutdowns, Kubernetes node drains, systemd restarts and OS shutdowns. Include certificate rotation and planned database maintenance. Document when routes stay advertised or are withdrawn, the impact on existing and new connections and the recovery order.
+- [ ] **Acceptance:** On Kubernetes and systemd, operators can follow the runbook to distinguish configuration errors from synchronization failures and verify routes and connectivity after planned downtime.
+
+## v0.27.0: Compatibility, security and release preparation
+
+- [ ] Document compatibility guarantees and deprecation notice for REST, gRPC, CRDs, configuration and Helm values in the [compatibility policy](docs/compatibility.md). Specify upgrade paths and supported version skew from v0.25.x to v1.0.0. Clarify distribution and support for [legacy components](docs/legacy-components.md), including the old Controller.
+- [ ] Evaluate migration to `v1beta1` while preserving existing `v1alpha1` resources. Recommend Controller mode for new installations. Decide whether to change Helm defaults after testing upgrades and rollback on existing Kubernetes Direct deployments. Neither change is required for v1.0.0.
+- [ ] Update supported versions in [SECURITY.md](SECURITY.md) and publish security maintenance windows, backport rules, EOL and reporting contacts. Recheck dependencies and images for vulnerabilities, RBAC, socket permissions, certificate rotation and revocation.
+- [ ] Verify signatures and SBOMs for Operator, Controller and Agent images and signatures and checksums for binaries (including `arcalbctl`) and systemd packages. Publish the Helm chart via OCI and provide a versioned Octavia Python package.
+- [ ] Verify ordering from tag creation through artifact attachment, retries after failure and RC prerelease handling. Block stable publication if required artifacts are missing.
+- [ ] Index installation, operations, API and development guides in both READMEs. Preserve existing links and provide Kubernetes and systemd quick starts covering first VIP creation, traffic checks and deletion.
+- [ ] **Acceptance:** A first-time user can reproduce every step from signature verification to VIP deletion with only the published instructions and candidate artifacts.
+
+## v1.0.0-rc.1: Feature freeze and release artifact validation
 
 - [ ] Verify signatures and SBOMs. Test clean installation, staged upgrade from the previous version and rollback. Check VIPs, ownership, routes and traffic in mixed Helm and systemd deployments.
 - [ ] Repeat the v0.24.0 10-minute load test with release artifacts. Require zero unexpected restarts or convergence failures.
 - [ ] Repeat v0.25.0 failure tests plus VPP restart, total backend failure and Operator failover. Link each release criterion below to artifact versions, environment and results. Fix mandatory failures and retest in the next RC.
+
+### v1.0.0-rc.2 (if needed)
+
+Limit changes to release blockers. Rerun failed tests, regression tests covering affected components and the 10-minute load test with corrected artifacts. Skip further candidates when all mandatory criteria pass.
 
 ## Parallel validation (P1)
 
@@ -283,6 +309,7 @@ For example, one Operator manages `public` and `internal` LB clusters with expli
 
 ## v1.0.0: Release criteria
 
+- [ ] Supply all required artifacts and publish signature, checksum and SBOM verification instructions, English and Japanese quick starts and the security support window.
 - [ ] Pass shared conformance and restore tests on all three backends. Verify management without Kubernetes and test disconnects, restarts and full synchronization with no Agent database.
 - [ ] Test identically named nodes on different targets. Demonstrate configuration and status isolation both within a target hosting multiple LB clusters and across targets, and verify WAN partition recovery.
 - [ ] Test Controller failover, total outage and recovery. Verify that Agents maintain forwarding and routing without direct Kubernetes API access and converge to current configuration after recovery.

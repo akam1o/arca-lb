@@ -4,7 +4,7 @@
 
 arca-lb は、ベアメタルやプライベートクラウドで運用できる高性能な L4 ロードバランサーを目指します。VPP によるパケット処理、BGP / ECMP による水平分散、Kubernetes CRD による設定管理、OpenStack Octavia 連携を開発の柱とします。
 
-**v0.25.0 まで実装済みです。v1.0.0 に向けて、利用者が公開資料と配布物だけで導入・診断・更新・切り戻しを完了できるようにします。**
+**v0.26.0 まで実装済みです。v1.0.0 に向けて、利用者が公開資料と配布物だけで導入・診断・更新・切り戻しを完了できるようにします。**
 
 v1.5 までは各構成で 10 分（600 秒）の負荷試験を行い、長時間の耐久試験と運用上限の測定は v1.5 の機能実装後にまとめて行います。
 
@@ -80,7 +80,6 @@ sequenceDiagram
 
 | バージョン | 優先度 | 目標 |
 | --- | --- | --- |
-| v0.26.0 | P1 | CLI と設定検証を整備し、計画停止時の通信影響を確認する |
 | v0.27.0 | P0 | 互換性とセキュリティ方針を確定し、配布物と導入手順を整える |
 | v1.0.0-rc.1 | P0 | 機能を凍結し、配布物で導入・更新・切り戻しと 10 分間の負荷試験を行う |
 | v1.0.0-rc.2（必要時） | P0 | リリースを妨げる不具合を修正し、修正版で再検証する |
@@ -88,13 +87,6 @@ sequenceDiagram
 | v1.x 以降 | P2 | 利用者の需要と検証結果に応じて機能を拡張する |
 
 P0 は最優先の作業とリリースの必須条件、P1 は本番運用に向けて進める作業、P2 は将来の候補です。
-
-## v0.26.0：CLI・設定検証・計画停止
-
-- [ ] **最初の Issue：** [arcalbctl](cmd/arcalbctl/main.go) に `config validate` を追加する。Controller・Agent と同じ設定読み込み処理を使い、未知のキー、必須項目の欠落、不正値を起動前に検出する。エラー時は対象項目を示し、秘密情報を出力せず非ゼロで終了する。
-- [ ] 既存の `agent list`、`report`、`vip list` を活用し、`doctor` で Controller 接続、証明書、Agent の同期状況を診断する。VIP ごとの期待・適用 Revision、NACK 理由を追跡できるようにし、[診断情報収集](scripts/collect-diagnostics.sh) を systemd 環境にも広げる。
-- [ ] Controller・Agent の正常停止、Kubernetes のノード退避、systemd 再起動、OS 停止を試す。証明書更新と DB の計画保守も含め、経路を維持・撤回する条件、既存接続と新規接続への影響、復旧順を記録する。
-- [ ] **完了条件：** Kubernetes と systemd の両方で、運用者が手順書に沿って設定不備と同期障害を識別し、計画停止からの復旧後に経路と通信を確認できる。
 
 ## v0.27.0：互換性・セキュリティ・配布準備
 
@@ -123,7 +115,14 @@ v0.23.0 からの保留項目です。専用ラボで合格するまで該当構
 - [ ] 実 OpenStack で [Octavia](docs/octavia-compatibility.ja.md) の Tempest を実行し、作成・更新・削除と状態再同期を検証する。
 - [ ] [IPv6 / Dual Stack](docs/ipv6-dual-stack.ja.md) の疎通、経路撤回・再広報をアドレスファミリー別に検証する。
 
-## 実装履歴（v0.16.0〜v0.25.0）
+## 実装履歴（v0.16.0〜v0.26.0）
+
+## v0.26.0：CLI・設定検証・計画停止
+
+- [x] **最初の Issue：** [arcalbctl](cmd/arcalbctl/main.go) に `config validate` を追加する。Controller・Agent と同じ設定読み込み処理を使い、未知のキー、必須項目の欠落、不正値を起動前に検出する。エラー時は対象項目を示し、秘密情報を出力せず非ゼロで終了する。strict ローダーを使う `arcalbctl config validate --controller-config/--agent-config` を追加し、フィールドパス（`agent.unknownField`、`storage.type` 等）、`[REDACTED]` マスク、エラー時非ゼロを単体・ラボ試験で確認しました。
+- [x] 既存の `agent list`、`report`、`vip list` を活用し、`doctor` で Controller 接続、証明書、Agent の同期状況を診断する。VIP ごとの期待・適用 Revision、NACK 理由を追跡できるようにし、[診断情報収集](scripts/collect-diagnostics.sh) を systemd 環境にも広げる。`arcalbctl doctor`（証明書・接続・agent-sync・virtual-ips）、`arcalbctl vip list --status`（desired/applied revision、inSync、NACK 理由、Agent 別状態）、Kubernetes/systemd/混在の診断収集（マスク設定、unit、journal、status、metrics、VPP/FRR、config validate、doctor）を追加しました。
+- [x] Controller・Agent の正常停止、Kubernetes のノード退避、systemd 再起動、OS 停止を試す。証明書更新と DB の計画保守も含め、経路を維持・撤回する条件、既存接続と新規接続への影響、復旧順を記録する。Controller 正常停止で Agent ストリームを即終了するよう改善（0〜1 秒）。`v026-planned-shutdown-tests.sh` は config validate/doctor/vip status、Controller/Agent 正常停止・再起動、systemd 再起動、証明書更新、etcd 計画保守、lb04 OS 再起動、systemd 診断バンドルを既存/新規接続失敗 0 件で PASS。`v026-kubernetes-drain-tests.sh` はノード drain（DaemonSet 保持、失敗 0）、Agent Pod 正常再起動（6 秒、失敗 0）、Kubernetes 診断バンドルを PASS。[CLI 診断・設定検証・計画停止](docs/planned-shutdown.ja.md) に記載。
+- [x] **完了条件：** Kubernetes と systemd の両方で、運用者が手順書に沿って設定不備と同期障害を識別し、計画停止からの復旧後に経路と通信を確認できる。設定検証エラー、doctor チェック名、status revision/NACK、診断バンドル、停止時動作、復旧順を文書化し、両展開方式で検証しました。
 
 ## v0.25.0：負荷中の復旧とサポート範囲
 

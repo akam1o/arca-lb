@@ -415,15 +415,25 @@ configuration.
 
 ## Diagnostic collection
 
-Use the bundled script to collect a kubectl-only diagnostic bundle:
+Use the bundled script to collect a Kubernetes and/or systemd diagnostic
+bundle (use `arcalbctl doctor` and `arcalbctl vip list --status` for
+synchronization and NACK diagnosis):
 
 ```bash
 ./scripts/collect-diagnostics.sh /tmp/arcalb-diagnostics.tar.gz
+./scripts/collect-diagnostics.sh --mode systemd \
+  --systemd-host root@controller.example.test \
+  --systemd-host ubuntu@lb01.example.test \
+  --controller-endpoint controller.example.test:9443 \
+  --controller-cert /path/client.crt --controller-key /path/client.key \
+  --controller-ca /path/ca.crt /tmp/arcalb-systemd.tar.gz
 ```
 
-The bundle contains:
-
-- node and Pod status, Operator/Agent workload specs;
+The Kubernetes bundle contains node and Pod status, Operator/Agent workload
+specs; the systemd bundle contains unit states, journal logs, redacted configs,
+Agent `/status` and metrics, Controller metrics, VPP/FRR state, config
+validation, doctor and VIP status output. See
+[CLI Diagnostics, Configuration Validation and Planned Shutdowns](./planned-shutdown.md).
 - all VirtualIP specs/status and `kubectl describe` output (conditions/events);
 - Kubernetes Events for VirtualIPs and all namespaces;
 - Operator and Agent logs (current and previous containers);

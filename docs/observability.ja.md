@@ -372,15 +372,23 @@ Prometheus の設定に合わせて正規表現を調整してください。
 
 ## 診断情報収集
 
-同梱スクリプトで kubectl のみを使った診断バンドルを収集できます。
+同梱スクリプトで Kubernetes および systemd の診断バンドルを収集できます
+（同期・NACK の切り分けには `arcalbctl doctor` と `arcalbctl vip list --status` を使用）:
 
 ```bash
 ./scripts/collect-diagnostics.sh /tmp/arcalb-diagnostics.tar.gz
+./scripts/collect-diagnostics.sh --mode systemd \
+  --systemd-host root@controller.example.test \
+  --systemd-host ubuntu@lb01.example.test \
+  --controller-endpoint controller.example.test:9443 \
+  --controller-cert /path/client.crt --controller-key /path/client.key \
+  --controller-ca /path/ca.crt /tmp/arcalb-systemd.tar.gz
 ```
 
-バンドル内容:
-
-- ノード/Pod 状態、Operator/Agent workload 定義;
+Kubernetes バンドルはノード/Pod 状態、Operator/Agent workload 定義を含みます。
+systemd バンドルはユニット状態、journal、マスクした設定、Agent `/status`・メトリクス、
+Controller メトリクス、VPP/FRR 状態、config validate、doctor、VIP status を収集します。
+詳細は [CLI 診断・設定検証・計画停止](./planned-shutdown.ja.md) を参照してください。
 - 全 VirtualIP の spec/status と `kubectl describe` 出力（Conditions/Events）;
 - VirtualIP および全 namespace の Kubernetes Events;
 - Operator/Agent のログ（current/previous）;

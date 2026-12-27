@@ -57,3 +57,13 @@ v0.23.0 operational commands:
   environment, and run `arcalbctl restore reconcile` before resuming
   distribution. See `docs/backup-restore.md`, `docs/agent-certificates.md` and
   `docs/compatibility.md`.
+
+v0.26.0 diagnostic commands:
+
+- Validate configuration before startup with
+  `arcalbctl config validate --controller-config /etc/arca-lb/controller.yaml`
+  or `--agent-config /etc/arca-lb/agent.yaml`; errors identify the field and
+  redact secrets.
+- Check Controller connectivity, certificates, Agent sync and VIP revisions
+  with `arcalbctl doctor` and `arcalbctl vip list --status`.
+- Collect systemd diagnostics with `scripts/collect-diagnostics.sh --mode systemd`.

@@ -339,6 +339,26 @@ Agent が同期前に VIP/経路を広報しないこと、復旧後に削除 VI
 [互換性、バージョンスキュー、サポート対応表](./compatibility.ja.md#サポート対応表と検証結果)
 を参照してください。
 
+v0.26.0 の CLI 診断・計画停止受け入れ試験（systemd と Kubernetes。
+`VERSION=v0.26.0-rc1` パッケージ、ローカル `make build` による `bin/arcalbctl`、
+Kubernetes 段階では既存クラスタ A が必要）:
+
+```bash
+VERSION=v0.26.0-rc1 make packages
+make build
+RESULTS_DIR=/tmp/arcalb-v026-planned ./test/e2e/proxmox/v026-planned-shutdown-tests.sh
+RESULTS_DIR=/tmp/arcalb-v026-k8s ./test/e2e/proxmox/v026-kubernetes-drain-tests.sh
+```
+
+- `v026-planned-shutdown-tests.sh` は実際の設定と不正な Controller/Agent 設定の
+  検証（フィールド特定・秘密値マスク）、`vip list --status`・`doctor`、Controller/
+  Agent 正常停止・再起動、systemd 再起動、証明書更新、etcd 計画保守、通信を lb03
+  に固定した lb04 OS 再起動、systemd 診断バンドルを既存/新規接続プローブ付きで
+  検証します。
+- `v026-kubernetes-drain-tests.sh` は `arcalb-lb01` を drain し、DaemonSet Agent が
+  VPP/FRR と通信を維持すること、Agent Pod の正常再起動、Kubernetes 診断バンドルを
+  検証します。[CLI 診断・設定検証・計画停止](./planned-shutdown.ja.md) を参照してください。
+
 v0.12.0 の HA Operator フェイルオーバー（leader Lease の切替、VIP 通信継続、
 status reconcile）と Helm chart 検証は次で実行します。
 
@@ -473,6 +493,20 @@ Helm の導入/アップグレード/ロールバックは [インストール�
     [性能とスケーラビリティの検証](./performance.ja.md#v0250-負荷中の復旧監視リストア再起動)
     を参照してください。
 
+- v0.26.0 の CLI 診断・計画停止試験が PASS:
+  - `v026-planned-shutdown-tests.sh` は `config validate`（フィールド特定、秘密値
+    マスク、エラー時非ゼロ）、`vip list --status`（101 VIP が desired=applied で
+    inSync）、`doctor`（healthy/異常ノード特定）、Controller 正常停止/再起動
+    （停止 0〜1 秒、既存/新規プローブ失敗 0、復旧 3〜4 秒）、Agent 正常停止/再起動
+    （失敗 0、復旧 2 秒）、systemd 再起動（失敗 0、復旧 2 秒）、Agent 証明書更新
+    （UUID 保持、fingerprint 変更、失敗 0）、etcd 計画保守（失敗 0、復旧 17 秒）、
+    lb04 OS 再起動（boot 19 秒、service/Agent 6 秒、復旧 26 秒、失敗 0）、systemd
+    診断バンドルを PASS しました。
+  - `v026-kubernetes-drain-tests.sh` は `arcalb-lb01` を 14 秒で drain し
+    DaemonSet Agent を保持、既存/新規プローブ失敗 0。Agent Pod 正常再起動は 6 秒で
+    復旧し失敗 0。Kubernetes 診断バンドルの内容も確認しました。詳細は
+    [CLI 診断・設定検証・計画停止](./planned-shutdown.ja.md) を参照してください。
+
 ### ラボ削除
 
 ```bash
@@ -500,6 +534,8 @@ REMOVE_BRIDGE=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.s
 | `test/e2e/proxmox/v025-recovery-tests.sh` | v0.25.0 Controller/DB/WAN 障害、監視、リストア/再起動復旧試験 |
 | `test/e2e/proxmox/recovery_traffic_probe.py` | v0.25.0 既存接続・新規接続の通信プローブ |
 | `test/e2e/proxmox/controller_alert_eval.py` | v0.25.0 影響 Controller/Agent ノードを特定するアラート条件評価 |
+| `test/e2e/proxmox/v026-planned-shutdown-tests.sh` | v0.26.0 config validate、doctor、systemd 計画停止/再起動、証明書更新、DB 保守、OS 再起動検証 |
+| `test/e2e/proxmox/v026-kubernetes-drain-tests.sh` | v0.26.0 Kubernetes ノード drain、Agent Pod 正常再起動、診断バンドル検証 |
 | `test/e2e/proxmox/set-lb-cores.sh` | LB VM の vCPU コア数変更用スクリプト |
 | `test/e2e/proxmox/perf-server/` | 固定長応答用の軽量 Go HTTP サーバー |
 | `test/e2e/proxmox/ha-operator-tests.sh` | HA Operator leader フェイルオーバーと status 復旧テスト |

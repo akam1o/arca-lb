@@ -8,12 +8,12 @@ them from the current v2 Operator + Agent CRD path, and defines a concrete
 compatibility and removal plan. It is documentation-only; no code is changed by
 this review.
 
-## v0.27.0 distribution and support status
+## v0.27.0 and v1.0.0 distribution and support status
 
 - The legacy v1 Controller (`cmd/arcalb-controller`), REST API v1, gRPC
   `ConfigSync` and legacy v1 Agent packages are **not shipped** in v0.27.0
   release packages or container images and are **not supported** for new or
-  upgraded production deployments.
+  upgraded production deployments, including v1.0.0.
 - Release packages ship `arcalb-controller-v2` + `arcalbctl` (Controller
   package) and the v2 `arcalb-agent` (Agent package). Images are built for
   Operator, Controller v2 and Agent v2 only.

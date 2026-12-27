@@ -1,4 +1,4 @@
-# Kubernetes Quick Start (v0.27.0)
+# Kubernetes Quick Start (v1.0.0)
 
 [English](./quickstart-kubernetes.md) | [日本語](./quickstart-kubernetes.ja.md)
 
@@ -18,17 +18,17 @@ below and [Multiple LB Clusters](./multi-cluster.md).
 
 ## 1. Verify release artifacts
 
-Set the release tag and download the checksum manifest, signature and
-certificate:
+Set the release tag (`v1.0.0`, or `v1.0.0-rc.1` for a release candidate) and
+download the checksum manifest, signature and certificate:
 
 ```bash
-VERSION=v0.27.0
+VERSION=v1.0.0
 mkdir -p arcalb-release && cd arcalb-release
 gh release download "$VERSION" \
   --pattern "arcalb-${VERSION}-checksums.txt*" \
   --pattern "arca-lb-*.cdx.json" \
   --pattern "arca-lb-${VERSION#v}.tgz*" \
-  --pattern "octavia_arca_driver-${VERSION#v}*"
+  --pattern "octavia_arca_driver-*"
 cosign verify-blob \
   --certificate "arcalb-${VERSION}-checksums.txt.pem" \
   --signature "arcalb-${VERSION}-checksums.txt.sig" \
@@ -60,7 +60,7 @@ trivy sbom "arca-lb-operator-${VERSION}.cdx.json"
 ## 2. Install the chart
 
 The chart is published to GHCR OCI and is also attached to the release. Use the
-OCI chart:
+OCI chart (RC tags use the full Helm version, for example `1.0.0-rc.1`):
 
 ```bash
 helm install arca-lb "oci://ghcr.io/akam1o/charts/arca-lb" \

@@ -97,7 +97,7 @@ Agent は各 LB ノードの VPP API/CLI ソケットと FRR vty ソケットへ
 変更してください。Helm chart では `networkPolicy.enabled=true` で Operator 用
 ポリシーを描画できます。
 
-## SBOM・署名済みイメージ・署名済みリリース成果物（v0.27.0）
+## SBOM・署名済みイメージ・署名済みリリース成果物（v1.0.0）
 
 リリースビルド（`.github/workflows/build.yml`）は以下を生成・添付します。
 
@@ -130,7 +130,7 @@ OCI Helm chart を検証してからリリースを公開します。`-` を含�
 cosign verify \
   --certificate-identity-regexp 'https://github.com/akam1o/arca-lb/.github/workflows/build.yml@refs/tags/v.*' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  ghcr.io/akam1o/arca-lb-agent:v0.27.0
+  ghcr.io/akam1o/arca-lb-agent:v1.0.0
 # arca-lb-operator と arca-lb-controller も同様
 ```
 
@@ -138,28 +138,28 @@ cosign verify \
 
 ```bash
 cosign verify-blob \
-  --certificate arcalb-v0.27.0-checksums.txt.pem \
-  --signature arcalb-v0.27.0-checksums.txt.sig \
+  --certificate arcalb-v1.0.0-checksums.txt.pem \
+  --signature arcalb-v1.0.0-checksums.txt.sig \
   --certificate-identity-regexp 'https://github.com/akam1o/arca-lb/.github/workflows/build.yml@refs/tags/v.*' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  arcalb-v0.27.0-checksums.txt
-sha256sum -c arcalb-v0.27.0-checksums.txt
+  arcalb-v1.0.0-checksums.txt
+sha256sum -c arcalb-v1.0.0-checksums.txt
 ```
 
 SBOM の確認:
 
 ```bash
-trivy sbom arca-lb-agent-v0.27.0.cdx.json
+trivy sbom arca-lb-agent-v1.0.0.cdx.json
 ```
 
 バージョン付き Octavia パッケージと OCI Helm chart の導入:
 
 ```bash
-pip install octavia_arca_driver-0.27.0-py3-none-any.whl
-helm pull oci://ghcr.io/akam1o/charts/arca-lb --version 0.27.0
+pip install octavia_arca_driver-1.0.0-py3-none-any.whl
+helm pull oci://ghcr.io/akam1o/charts/arca-lb --version 1.0.0
 ```
 
-### v0.27.0 セキュリティ再確認
+### v1.0.0 セキュリティ再確認
 
 - `go run golang.org/x/vuln/cmd/govulncheck@v1.3.0 ./...` と CI Trivy スキャンが
   PASS（Operator・Controller・Agent イメージに修正可能な CRITICAL/HIGH なし）。
@@ -167,10 +167,12 @@ helm pull oci://ghcr.io/akam1o/charts/arca-lb --version 0.27.0
   Operator/Agent の最小権限を確認。Controller v2 は Kubernetes API RBAC を持ちません。
 - VPP/FRR ソケット権限と hostPath は `/run/vpp`、`/run/frr`、`/var/lib/arca-lb`
   に限定し、Agent capability は `DAC_OVERRIDE` と `NET_RAW` のみを維持。
-- 証明書更新・失効と target 認可を v0.23 セキュリティ受け入れ試験で再確認。
-  v0.26 計画停止試験でも証明書更新時の既存/新規接続失敗 0 件を確認。
-- リリース成果物の順序、draft 公開、チェックサム/署名マニフェスト、Helm OCI push、
-  Octavia パッケージを v0.27.0 の RC/正式リリースワークフローで検証。
+- 証明書更新・失効、target 認可、証明書更新時の既存/新規接続失敗 0 件を
+  v1.0.0-rc.1 で v0.23 セキュリティ試験・v0.26 計画停止試験により再確認。
+- リリース成果物の順序、プレリリース/正式公開、チェックサム/署名マニフェスト、
+  Helm OCI push、Controller イメージ署名/SBOM、バージョン付き Octavia パッケージを
+  v1.0.0-rc.1 と v1.0.0 のリリースワークフローで検証。対象バージョン・バックポート・
+  EOL 方針は [SECURITY.md](../SECURITY.md) を参照。
 
 ## 脆弱性報告と対応
 

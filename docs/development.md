@@ -305,14 +305,21 @@ make clean         # Remove build artifacts
 
 ### Version tags
 
-Pushing a `v*` tag triggers `.github/workflows/release.yml` to create the GitHub
-Release with generated release notes. The same tag push also runs
-`.github/workflows/build.yml`, which tests, scans, builds/pushes the Operator and
-Agent images, and attaches binary/image archives to the release.
+Pushing a `v*` tag triggers `.github/workflows/release.yml` to create a **draft**
+GitHub Release with generated release notes (tags containing `-`, such as
+`v1.0.0-rc.1`, are prereleases). The same tag push runs
+`.github/workflows/build.yml`, which tests, scans, builds/pushes the Operator,
+Controller and Agent images with SBOMs/signatures, attaches binaries, systemd
+packages, image archives, the Helm chart (also pushed to
+`oci://ghcr.io/akam1o/charts`) and versioned Octavia wheel/sdist, then runs
+`release-verify` to generate and sign the checksum manifest, verify all required
+assets and only then publish the release. See
+[Security Hardening](./security.md) and
+[Release Notes v1.0.0](./release-notes-v1.0.0.md).
 
 ```bash
-git tag -a v0.8.0 -m "Release v0.8.0"
-git push origin v0.8.0
+git tag -a v1.0.0 -m "Release v1.0.0"
+git push origin v1.0.0
 ```
 
 ### Build Docker images

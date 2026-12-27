@@ -1,4 +1,4 @@
-# Kubernetes クイックスタート（v0.27.0）
+# Kubernetes クイックスタート（v1.0.0）
 
 [English](./quickstart-kubernetes.md) | [日本語](./quickstart-kubernetes.ja.md)
 
@@ -17,16 +17,17 @@
 
 ## 1. リリース成果物の検証
 
-リリースタグを設定し、チェックサムマニフェスト・署名・証明書をダウンロードします。
+リリースタグ（正式版は `v1.0.0`、リリース候補は `v1.0.0-rc.1`）を設定し、
+チェックサムマニフェスト・署名・証明書をダウンロードします。
 
 ```bash
-VERSION=v0.27.0
+VERSION=v1.0.0
 mkdir -p arcalb-release && cd arcalb-release
 gh release download "$VERSION" \
   --pattern "arcalb-${VERSION}-checksums.txt*" \
   --pattern "arca-lb-*.cdx.json" \
   --pattern "arca-lb-${VERSION#v}.tgz*" \
-  --pattern "octavia_arca_driver-${VERSION#v}*"
+  --pattern "octavia_arca_driver-*"
 cosign verify-blob \
   --certificate "arcalb-${VERSION}-checksums.txt.pem" \
   --signature "arcalb-${VERSION}-checksums.txt.sig" \
@@ -57,7 +58,8 @@ trivy sbom "arca-lb-operator-${VERSION}.cdx.json"
 
 ## 2. Chart のインストール
 
-Chart は GHCR OCI で公開され、リリースにも添付されます。OCI chart を使用します。
+Chart は GHCR OCI で公開され、リリースにも添付されます。OCI chart を使用します
+（RC タグは `1.0.0-rc.1` のような完全な Helm バージョンを使用します）。
 
 ```bash
 helm install arca-lb "oci://ghcr.io/akam1o/charts/arca-lb" \

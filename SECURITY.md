@@ -22,20 +22,26 @@ complexity; we will keep the reporter updated through the advisory.
 
 ## Supported Versions and Maintenance Window
 
-Security fixes are provided for the latest released minor version and the
-previous minor version during a **90-day maintenance window** after the newer
-minor is released. Older minor versions are EOL and best-effort only until the
-v1.0.0 long-term support policy is published.
+Security fixes are provided for the supported release lines listed below. The
+v1.0.x line is the long-term security line with a **12-month maintenance window**
+from the v1.0.0 release date (2026-12-27, through **2027-12-27**). v0.27.x is a
+transition line covered for **90 days** from the v1.0.0 release date (through
+**2027-03-27**). Previously published maintenance deadlines remain in effect;
+older minor versions are EOL and best-effort only.
 
 | Version | Security support | Window / notes |
 | --- | --- | --- |
-| v0.27.x | Active (latest) | Current release line |
-| v0.26.x | Maintenance | Security fixes through 2027-03-27 (90 days after v0.27.0) |
+| v1.0.x | Active (latest, long-term line) | Security and regression fixes through 2027-12-27 (12 months from v1.0.0) |
+| v0.27.x | Transition maintenance | Critical/high security and upgrade-blocker fixes through 2027-03-27 (90 days from v1.0.0) |
+| v0.26.x | Previously published maintenance | Security fixes through 2027-03-27 (90 days after v0.27.0); no extension beyond that date |
 | v0.25.x and older | EOL | Best effort only; no new security releases |
+| Release candidates (`v1.0.0-rc.N`) | Prerelease | Same compatibility rules; superseded by the next RC or stable release |
 | Unreleased `main` / feature branches | Development only | Not a supported release |
 
-The v1.0.0 release will publish its long-term maintenance window and EOL dates;
-until then the 90-day N-1 rule above applies.
+v1.0.x maintenance includes security fixes and backward-compatible regression
+fixes. The next major release will publish its own maintenance and EOL dates;
+v1.0.x EOL is not implied by a future minor release unless announced in an
+advisory.
 
 ### Backport rules
 
@@ -46,11 +52,14 @@ A fix is backported to a supported maintenance line when it addresses:
   upgrade/rollback path;
 - a defect that blocks a documented supported deployment or recovery procedure.
 
-Backports contain only the minimal fix and regression test, must pass the
-relevant unit/integration/lab checks for that line, and are listed in the
-release notes. New features and non-security refactors are not backported.
-Security releases are published as patch releases with signed images, SBOMs,
-checksums/signatures and advisories coordinated with the reporter.
+Backports to v1.0.x are limited to backward-compatible fixes and regression
+tests; v0.27.x receives only critical/high security fixes and upgrade blockers
+during its transition window. Backports contain only the minimal fix and
+regression test, must pass the relevant unit/integration/lab checks for that
+line, and are listed in the release notes. New features and non-security
+refactors are not backported. Security releases are published as patch releases
+with signed images, SBOMs, checksums/signatures and advisories coordinated with
+the reporter.
 
 ## Security Measures
 
@@ -66,7 +75,7 @@ checksums/signatures and advisories coordinated with the reporter.
   [Security Hardening](./docs/security.md).
 - **Vulnerability scanning**: CI runs `govulncheck` and Trivy scans (fail on
   fixable CRITICAL/HIGH) for the Operator, Controller and Agent images; the
-  v0.27.0 release recheck passed.
+  v1.0.0 release recheck passed.
 - **SBOMs**: Release builds generate CycloneDX SBOMs with Trivy for Operator,
   Controller and Agent images and attach them to GitHub Releases.
 - **Signed images**: Release images pushed to GHCR are signed keyless with
@@ -110,4 +119,4 @@ checksums/signatures and advisories coordinated with the reporter.
 - Lab/test infrastructure credentials or intentionally permissive examples
   (for example placeholder NetworkPolicy CIDRs) left unchanged in production.
 - Legacy v1 Controller / REST v1 / gRPC ConfigSync / legacy v1 Agent packages,
-  which are not distributed or supported in v0.27.0.
+  which are not distributed or supported in v1.0.0.

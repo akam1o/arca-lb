@@ -1247,7 +1247,7 @@ wheels = [
 
 [[package]]
 name = "octavia-arca-driver"
-version = "0.27.0"
+version = "1.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "kubernetes", version = "35.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },

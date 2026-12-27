@@ -219,7 +219,7 @@ jobs:
         env:
           IMAGE_PLATFORM: linux/amd64
           KIND_CLUSTER: arcalb-quickstart-ci
-          VERSION: v0.27.0-ci
+          VERSION: v1.0.0-ci
 
   container-scan:
     name: Container Vulnerability Scan

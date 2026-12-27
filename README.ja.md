@@ -23,6 +23,7 @@
 - **認証付き Controller REST API**: mTLS で VirtualIP 管理を中央 Controller に直接実行
 - **セキュリティと復旧**: target 単位認可、Agent 証明書の更新・失効、バックエンドのバックアップ/リストア照合、バージョン/CRD 互換性方針
 - **検証可能なリリース**: Operator/Controller/Agent イメージの署名と SBOM、バイナリ/systemd パッケージの署名済みチェックサムマニフェスト、Helm OCI chart、バージョン付き Octavia パッケージ、ドラフト検証後のリリース公開
+- **v1.0.0**: 機能凍結した安定互換ライン、12 か月のセキュリティ保守、公開リリースノートと再現可能なクイックスタート
 - **Controller 回帰・障害復旧検証**: Controller/Agent 同期メトリクス、etcd/PostgreSQL/MySQL での 10 分回帰テスト、Controller/DB/WAN 障害・リストア/再起動復旧試験とアラート/手順検証
 - **運用診断・計画保守**: `arcalbctl config validate`、`doctor`、`vip list --status`、Kubernetes/systemd 診断バンドル、検証済みの正常停止・drain・再起動・証明書更新・OS 再起動動作
 
@@ -194,7 +195,8 @@ make clean         # ビルド成果物を削除
 - [可観測性と運用手順](docs/observability.ja.md) - メトリクス、アラート、ダッシュボード、復旧手順、診断
 - [バックアップ、リストア、照合](docs/backup-restore.ja.md) - バックエンドのバックアップ/リストア、古いスナップショット防止、照合手順
 - [Agent 登録、証明書更新、失効、ノード廃止](docs/agent-certificates.ja.md) - 証明書更新/失効、target 認可
-- [互換性、バージョンスキュー、サポート対応表](docs/compatibility.ja.md) - v0.27 対応範囲、更新経路、v1beta1 判断、廃止予告方針
+- [互換性、バージョンスキュー、サポート対応表](docs/compatibility.ja.md) - v1.0 対応範囲、SemVer、更新経路、v1beta1 判断、廃止予告方針
+- [v1.0.0 リリースノートと検証記録](docs/release-notes-v1.0.0.ja.md) - リリース概要、互換性、既知の制約、紐付いた試験記録
 - [セキュリティ強化](docs/security.ja.md) - RBAC、コンテナ強化、NetworkPolicy、SBOM、署名済みイメージ、成果物検証
 - [トラブルシューティング](docs/troubleshooting.ja.md) - よくある問題と解決方法
 - [OpenStack Octavia 連携](docs/octavia.ja.md) - Octavia プロバイダードライバーのセットアップ

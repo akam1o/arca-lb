@@ -7,11 +7,11 @@ gRPC 設定同期、旧 VPP Syncer のコードを棚卸しし、現在の v2 Op
 CRD 経路と区別したうえで、互換性の維持範囲と削除手順を具体的に定義します。
 このレビューはドキュメントのみで、コードは変更しません。
 
-## v0.27.0 の配布・サポート範囲
+## v0.27.0 / v1.0.0 の配布・サポート範囲
 
 - 旧 v1 Controller（`cmd/arcalb-controller`）、REST API v1、gRPC `ConfigSync`、
-  旧 v1 Agent パッケージは v0.27.0 のリリースパッケージ/コンテナイメージに
-  **同梱せず**、新規・更新後の本番環境では**サポートしません**。
+  旧 v1 Agent パッケージは v0.27.0 / v1.0.0 のリリースパッケージ/コンテナイメージに
+  **同梱せず**、新規・更新後の本番環境（v1.0.0 を含む）では**サポートしません**。
 - リリースパッケージは `arcalb-controller-v2` + `arcalbctl`（Controller
   パッケージ）と v2 `arcalb-agent`（Agent パッケージ）を同梱します。イメージは
   Operator、Controller v2、Agent v2 のみです。

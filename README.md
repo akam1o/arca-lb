@@ -44,6 +44,7 @@ explicit and auditable.
 - **Authenticated Controller REST API**: mTLS VirtualIP management directly against the central Controller
 - **Security and recovery**: target-level authorization, Agent certificate rotation/revocation, backend backup/restore reconciliation, and version/CRD compatibility policy
 - **Verifiable releases**: signed Operator/Controller/Agent images with SBOMs, signed checksum manifest for binaries and systemd packages, Helm OCI chart, versioned Octavia package and gated draft-to-published releases
+- **v1.0.0**: feature-frozen stable compatibility line with 12-month security maintenance, published release notes and reproducible quick starts
 
 ## Architecture
 
@@ -213,7 +214,8 @@ For detailed documentation, see the `docs/` directory.
 - [Observability and Operations](docs/observability.md) - metrics, alerts, dashboards, runbooks, and diagnostics
 - [Backup, Restore and Reconciliation](docs/backup-restore.md) - backend backup/restore, stale-snapshot protection and reconcile procedure
 - [Agent Enrollment, Certificate Rotation, Revocation and Retirement](docs/agent-certificates.md) - certificate rotation/revocation and target authorization
-- [Compatibility, Version Skew and Support Matrix](docs/compatibility.md) - v0.27 support matrix, upgrade paths, v1beta1 decision and deprecation policy
+- [Compatibility, Version Skew and Support Matrix](docs/compatibility.md) - v1.0 support matrix, SemVer, upgrade paths, v1beta1 decision and deprecation policy
+- [v1.0.0 Release Notes and Verification Evidence](docs/release-notes-v1.0.0.md) - release highlights, compatibility, known limitations and linked test records
 - [Security Hardening](docs/security.md) - RBAC, container hardening, NetworkPolicy, SBOMs, signed images and release artifact verification
 - [Troubleshooting](docs/troubleshooting.md) - Common issues and fixes
 - [OpenStack Octavia Integration](docs/octavia.md) - Octavia provider driver setup

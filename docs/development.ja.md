@@ -304,14 +304,19 @@ make clean         # ビルド成果物を削除
 
 ### バージョンタグ
 
-`v*` タグを push すると `.github/workflows/release.yml` が GitHub Release を
-リリースノート付きで自動作成します。同じタグ push で
-`.github/workflows/build.yml` も実行され、テスト・スキャン・Operator/Agent
-イメージのビルドと push、バイナリ/イメージアーカイブのリリース添付を行います。
+`v*` タグを push すると `.github/workflows/release.yml` が **draft** の GitHub
+Release をリリースノート付きで自動作成します（`v1.0.0-rc.1` のように `-` を
+含むタグはプレリリース）。同じタグ push で `.github/workflows/build.yml` も実行され、
+テスト・スキャン・Operator/Controller/Agent イメージのビルド/push と SBOM/署名、
+バイナリ・systemd パッケージ・イメージアーカイブ・Helm chart（`oci://ghcr.io/akam1o/charts`
+にも push）・バージョン付き Octavia wheel/sdist の添付を行い、最後に
+`release-verify` がチェックサムマニフェストの生成/署名、必須成果物検証を行って
+からリリースを公開します。[セキュリティ強化](./security.ja.md) と
+[v1.0.0 リリースノート](./release-notes-v1.0.0.ja.md) を参照してください。
 
 ```bash
-git tag -a v0.8.0 -m "Release v0.8.0"
-git push origin v0.8.0
+git tag -a v1.0.0 -m "Release v1.0.0"
+git push origin v1.0.0
 ```
 
 ### Docker イメージのビルド

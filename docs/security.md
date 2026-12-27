@@ -103,7 +103,7 @@ security groups, and dedicated LB node networks. Adjust example CIDRs
 The Helm chart can render the Operator policy with `networkPolicy.enabled=true`
 and configurable CIDRs.
 
-## SBOMs, signed images and signed release artifacts (v0.27.0)
+## SBOMs, signed images and signed release artifacts (v1.0.0)
 
 Release builds (`.github/workflows/build.yml`) produce and attach:
 
@@ -136,7 +136,7 @@ Verify a release image signature:
 cosign verify \
   --certificate-identity-regexp 'https://github.com/akam1o/arca-lb/.github/workflows/build.yml@refs/tags/v.*' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  ghcr.io/akam1o/arca-lb-agent:v0.27.0
+  ghcr.io/akam1o/arca-lb-agent:v1.0.0
 # repeat for arca-lb-operator and arca-lb-controller
 ```
 
@@ -144,28 +144,28 @@ Verify the checksum manifest and downloaded artifacts:
 
 ```bash
 cosign verify-blob \
-  --certificate arcalb-v0.27.0-checksums.txt.pem \
-  --signature arcalb-v0.27.0-checksums.txt.sig \
+  --certificate arcalb-v1.0.0-checksums.txt.pem \
+  --signature arcalb-v1.0.0-checksums.txt.sig \
   --certificate-identity-regexp 'https://github.com/akam1o/arca-lb/.github/workflows/build.yml@refs/tags/v.*' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  arcalb-v0.27.0-checksums.txt
-sha256sum -c arcalb-v0.27.0-checksums.txt
+  arcalb-v1.0.0-checksums.txt
+sha256sum -c arcalb-v1.0.0-checksums.txt
 ```
 
 Verify an SBOM against a downloaded image:
 
 ```bash
-trivy sbom arca-lb-agent-v0.27.0.cdx.json
+trivy sbom arca-lb-agent-v1.0.0.cdx.json
 ```
 
 Install the versioned Octavia package and OCI Helm chart:
 
 ```bash
-pip install octavia_arca_driver-0.27.0-py3-none-any.whl
-helm pull oci://ghcr.io/akam1o/charts/arca-lb --version 0.27.0
+pip install octavia_arca_driver-1.0.0-py3-none-any.whl
+helm pull oci://ghcr.io/akam1o/charts/arca-lb --version 1.0.0
 ```
 
-### v0.27.0 security recheck
+### v1.0.0 security recheck
 
 - `go run golang.org/x/vuln/cmd/govulncheck@v1.3.0 ./...` and CI Trivy scans
   passed (no fixable CRITICAL/HIGH in Operator, Controller or Agent images).
@@ -175,12 +175,14 @@ helm pull oci://ghcr.io/akam1o/charts/arca-lb --version 0.27.0
 - VPP/FRR socket permissions and hostPath mounts remain restricted to
   `/run/vpp`, `/run/frr` and `/var/lib/arca-lb`; Agent capabilities remain
   `DAC_OVERRIDE` and `NET_RAW` only.
-- Certificate rotation/revocation and target authorization rechecked with the
-  v0.23 security acceptance tests; v0.26 planned-shutdown tests rechecked
-  certificate rotation with zero existing/new connection failures.
-- Release artifact ordering, draft publication, checksum/signature manifest,
-  Helm OCI push and Octavia package were verified in the v0.27.0 RC/stable
-  release workflows.
+- Certificate rotation/revocation, target authorization and certificate
+  rotation with zero existing/new connection failures are rechecked with the
+  v0.23 security and v0.26 planned-shutdown acceptance tests on v1.0.0-rc.1.
+- Release artifact ordering, prerelease/stable publication, checksum/signature
+  manifest, Helm OCI push, Controller image signature/SBOM and versioned
+  Octavia package are verified in the v1.0.0-rc.1 and v1.0.0 release
+  workflows. Supported-version, backport and EOL policy is in
+  [SECURITY.md](../SECURITY.md).
 
 ## Vulnerability reporting and response
 

@@ -58,7 +58,7 @@ v0.23.0 operational commands:
   distribution. See `docs/backup-restore.md`, `docs/agent-certificates.md` and
   `docs/compatibility.md`.
 
-v0.27.0 diagnostic and artifact verification commands:
+v1.0.0 diagnostic and artifact verification commands:
 
 - Validate configuration before startup with
   `arcalbctl config validate --controller-config /etc/arca-lb/controller.yaml`

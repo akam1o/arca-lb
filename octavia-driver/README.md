@@ -10,7 +10,7 @@ Install the versioned wheel attached to the GitHub Release (or build from
 source with `pip install .`):
 
 ```bash
-pip install octavia_arca_driver-0.27.0-py3-none-any.whl
+pip install octavia_arca_driver-1.0.0-py3-none-any.whl
 ```
 
 Add to `/etc/octavia/octavia.conf`:

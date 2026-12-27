@@ -1,4 +1,4 @@
-# systemd クイックスタート（v0.27.0）
+# systemd クイックスタート（v1.0.0）
 
 [English](./quickstart-systemd.md) | [日本語](./quickstart-systemd.ja.md)
 
@@ -18,8 +18,10 @@ systemd Agent 構成で成果物検証から初回 VIP 作成、通信確認、�
 
 ## 1. リリース成果物の検証
 
+`VERSION` は正式版なら `v1.0.0`、リリース候補なら `v1.0.0-rc.1` を設定します。
+
 ```bash
-VERSION=v0.27.0
+VERSION=v1.0.0
 mkdir -p arcalb-release && cd arcalb-release
 gh release download "$VERSION" \
   --pattern "arcalb-${VERSION}-checksums.txt*" \

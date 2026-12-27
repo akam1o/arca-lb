@@ -1,4 +1,4 @@
-# 互換性、バージョンスキュー、サポート対応表（v0.27.0）
+# 互換性、バージョンスキュー、サポート対応表（v1.0.0）
 
 [English](./compatibility.md) | [日本語](./compatibility.ja.md)
 
@@ -8,18 +8,18 @@ Status・Helm values・設定の廃止予告方針を定義します。
 
 ## 対応バージョンとスキュー
 
-| コンポーネント | Controller v0.27.0 での対応 | 備考 |
+| コンポーネント | Controller v1.0.0 での対応 | 備考 |
 | --- | --- | --- |
-| Controller | v0.27.x、v0.26.x | この範囲ではストレージスキーマと gRPC/REST API は後方互換 |
-| Operator | v0.27.x、v0.26.x | 旧 Operator は新しい任意フィールドを省略するが有効 |
-| Agent（DaemonSet / systemd） | v0.27.x、v0.26.x | Agent プロトコルは互換。旧 Agent は新しい任意フィールドを無視 |
-| Octavia ドライバー | v0.27.x、v0.26.x | Kubernetes CRD モードと Controller REST モードの両方を維持 |
+| Controller | v1.0.x、v0.27.x | この範囲ではストレージスキーマと gRPC/REST API は後方互換。v0.27.x は 2027-03-27 までの移行期間 |
+| Operator | v1.0.x、v0.27.x | 旧 Operator は新しい任意フィールドを省略するが有効 |
+| Agent（DaemonSet / systemd） | v1.0.x、v0.27.x | Agent プロトコルは互換。旧 Agent は新しい任意フィールドを無視 |
+| Octavia ドライバー | v1.0.x、v0.27.x | Kubernetes CRD モードと Controller REST モードの両方を維持 |
 | CRD API | `arca.io/v1alpha1` | served/storage バージョン。変換 webhook 不要 |
 
 **スキュー期間：** `N` / `N-1` の混在構成は、段階的更新または切り戻しのため
 最長 **7 日間**（または次の Controller マイナー更新まで、いずれか早い方）対応
 します。`N` Controller に対する `N-2` コンポーネントの混在は非対応です。
-v0.27 は文書・リリース手順・CLI 互換の変更で、必須の wire/CRD フィールドを追加しません。Controller は有効な v0.26 リクエストを拒否しません。
+v1.0.0 は機能凍結・配布物・方針・文書のリリースで、必須の wire/CRD フィールドを追加しません。Controller は有効な v0.27 リクエストを受け付けます。v1.0.x / v0.27.x の混在は v0.27.x のセキュリティ移行期間（2027-03-27 まで）かつ段階更新・切り戻しの 7 日間以内の短い方で対応します。
 
 ### v0.25.x から v1.0.0 までの更新経路
 
@@ -32,7 +32,7 @@ v0.27.x または v1.0.0 Controller を直接混在させることは非対応�
 | v0.25.x | v0.26.x | Controller → Operator → Agent → Octavia のローリング更新 | 先にストレージをバックアップし、各段階で CRD/VIP/通信を確認 |
 | v0.26.x | v0.27.x | Controller → Operator → Agent → Octavia のローリング更新 | v0.27 は配布物/方針/CLI 準備で、ストレージ・CRD スキーマは不変 |
 | v0.25.x | v1.0.0 | v0.25.x → v0.26.x → v0.27.x → v1.0.0 | 1 マイナーずつ。混在は N/N-1 のみ |
-| v0.27.x | v1.0.0 | N/N-1 内でローリング更新 | 配布物検証は v1.0.0-rc.1 で実施 |
+| v0.27.x | v1.0.0 | N/N-1 内でローリング更新 | v1.0.0-rc.1 の配布物で検証。スキュー期間内の v0.27.0 への切り戻しに対応 |
 
 切り戻しは同じ N/N-1 期間内で逆順に対応します。最初の更新前のストレージ
 バックアップを保持し、切り戻し先が知らない設定キーは旧バイナリ起動前に削除して
@@ -63,6 +63,27 @@ v0.27.x または v1.0.0 Controller を直接混在させることは非対応�
 Agent の登録とレポートを確認してください（旧 Controller は証明書フィンガープリントと
 リストアフェンスを強制しません）。
 
+## SemVer と後方互換性（v1.0.0）
+
+- arca-lb はリリースタグ（`vMAJOR.MINOR.PATCH`、プレリリースは `-rc.N`）に
+  Semantic Versioning を適用します。`v1.0.x` は安定互換ラインで、パッチリリースは
+  後方互換な不具合修正・セキュリティ修正のみを含みます。新機能は `v1.MINOR.0` で
+  追加し、API と設定は追加のみの後方互換を維持します。
+- CRD API `arca.io/v1alpha1` は v1.0.x で唯一の served/storage バージョンとして
+  維持します。既存マニフェスト、`spec` 既定値、Status、不変性ルール、`kubectl`
+  表示列は有効なままです。v1.0.0 で `v1beta1` は導入しません。将来導入する場合は
+  両バージョンの提供、変換テスト、文書化されたストレージ移行を経てから廃止予告します。
+- gRPC `controller/v1`、認証付き REST `/api/v1`、Controller/Agent 設定キー、
+  Helm values、Octavia `octavia.conf` は以下の追加のみの互換規則を v1.0.x 全体で
+  維持します。フィールド削除・改名には廃止予告期間と移行手順が必要で、破壊的変更は
+  新しいメジャーバージョン（`v2.0.0`）でのみ行います。
+- v0.27.x から v1.0.x へは下記のローリング順と N/N-1 スキュー期間で更新します。
+  v0.25.x・v0.26.x は先に v0.27.x を経由する必要があり、v1.0.x との直接混在は
+  非対応です。更新前にストレージをバックアップし、切り戻し用に前バージョンの
+  配布物を保持してください。
+- 既知の制約はサポート対応表と下記の除外組み合わせに記載します。長期（72 時間）
+  安定性と VIP 500/1,000 規模は未検証であり、対応上限として主張しません。
+
 ## API・CRD・設定の互換性
 
 - **gRPC (`controller/v1`)**：対応スキュー期間内は追加のみ。フィールド番号は
@@ -81,8 +102,11 @@ Agent の登録とレポートを確認してください（旧 Controller は�
   [CLI 診断・設定検証・計画停止](./planned-shutdown.ja.md) を参照してください。
 - **Agent 設定**：strict YAML で、スキュー期間内は `controller.*`、
   `dataplane.*`、`routing.*`、`metrics.*` を維持します。
-- **Helm values**：追加のみで既定値を持ち、v0.12.0〜v0.24.0 の既存 values を
-  受け付けます（`test/helm/chart-test.sh` で検証）。
+- **Helm values**：追加のみで既定値を持ち、v0.12.0〜v0.27.0 の既存 values を
+  受け付けます（`test/helm/chart-test.sh` で検証）。v1.0.0 の chart 既定値は
+  Kubernetes Direct の更新・切り戻し互換のため `operator.enabled: true`、
+  `agent.source: kubernetes` を維持します。新規導入では Controller モードを推奨し、
+  明示的に選択します。
 - **Octavia ドライバー**：Kubernetes CRD モードと v0.22 以降の Controller REST
   モードの両方を維持し、既存 `octavia.conf` 設定は有効です。
 
@@ -96,8 +120,9 @@ Agent の登録とレポートを確認してください（旧 Controller は�
 
 ## サポート対応表と検証結果
 
-以下は v0.27.0 の公式サポート範囲です。検証結果が記載された組み合わせのみを
-公式サポートとします。結果は Proxmox ラボと自動テストによるもので、詳細条件と
+以下は v1.0.0 の公式サポート範囲です。検証結果が記載された組み合わせのみを
+公式サポートとします。リリース条件・配布物バージョン・環境・試験記録は
+[v1.0.0 リリースノートと検証記録](./release-notes-v1.0.0.ja.md) にまとめます。結果は Proxmox ラボと自動テストによるもので、詳細条件と
 実測値は [E2E 検証環境](./e2e-lab.ja.md) と
 [性能とスケーラビリティの検証](./performance.ja.md) を参照してください。
 
@@ -126,10 +151,13 @@ v0.27.0 は systemd etcd 構成での候補成果物検証と Quick Start 受け
 作成、`doctor`/status、通信、VIP 削除と VPP/FRR クリーンアップ）の記録を追加しました。
 [systemd クイックスタート](./quickstart-systemd.ja.md) と
 [Kubernetes クイックスタート](./quickstart-kubernetes.ja.md) を参照してください。
+v1.0.0-rc.1 は公開 RC 配布物でクリーン導入、段階更新・切り戻し、3 バックエンドの
+10 分間負荷試験、障害復旧・セキュリティ再試験を検証します。詳細は
+[v1.0.0 リリースノートと検証記録](./release-notes-v1.0.0.ja.md) を参照してください。
 
 ### 公式サポートから除外する未検証の組み合わせ
 
-v0.27.0 では以下を公式サポートとして主張しません。
+v1.0.0 では以下を公式サポートとして主張しません。
 
 - 実 OpenStack 環境での Octavia Tempest 実行（P1 保留）。
 - IPv6 / デュアルスタックの疎通・経路撤回の検証（P1 保留）。
@@ -138,9 +166,14 @@ v0.27.0 では以下を公式サポートとして主張しません。
 - Kubernetes Agent のみの Helm 展開での PostgreSQL / MySQL ストレージ。
 - 検証済み MySQL 8.0.32、PostgreSQL 16、etcd 3.5.x 以外のバージョン。
 - Controller REST / Octavia 直接モードでの 100 VIP 規模および SQL ストレージ。
-- v0.27 Controller との `N-2` バージョンスキュー混在。
+- v1.0 Controller との `N-2` バージョンスキュー混在。
+- v0.27.x を経由しない v0.25.x / v0.26.x と v1.0.x の直接混在。
+- ラボ構成での長期（72 時間）安定性と VIP 500 / 1,000 規模（最終規模・耐久検証は
+  v1.5 以降に実施）。
+- 重み付きトラフィック分散（現行 VPP LB 経路では Backend の重みはメタデータのみ）
+  および Layer 7 機能。
 
-## v1beta1 評価と v1.0.0 の方向（v0.27.0）
+## v1beta1 評価と v1.0.0 の方向（v1.0.0）
 
 v1.0.0 では `arca.io/v1alpha1` を唯一の served/storage CRD バージョンとして
 維持します。v1.0.0 に `v1beta1` は必須ではなく、導入すると変換 webhook、二重
@@ -163,7 +196,7 @@ v0.26 の Kubernetes drain/Agent 再起動試験に基づきます。
 ### 旧コンポーネントの配布とサポート
 
 旧 v1 Controller（`cmd/arcalb-controller`）、その REST/gRPC v1 API、旧 v1 Agent
-パッケージは v0.27.0 のリリースパッケージ/イメージに含めず、新規・更新後の本番
+パッケージは v1.0.0 のリリースパッケージ/イメージに含めず、新規・更新後の本番
 環境ではサポートしません。サポート対象 Controller は mTLS Agent ストリームと
 外部ストレージを使う `arcalb-controller-v2`（Controller v2）です。旧ソースは
 履歴用の単体/統合テストと移行参照のためだけにリポジトリへ残します。
@@ -191,3 +224,7 @@ Controller v2 へ移行してから v1.0.0 サポートを宣言してくださ�
 - `scripts/release-verify.sh` とリリースワークフローで署名、SBOM、チェックサム、
   Helm OCI 公開、バージョン付き Octavia パッケージ、ドラフトから公開までの順序を
   検証します。[セキュリティ強化](./security.ja.md) を参照してください。
+- `scripts/octavia-version-test.sh` で RC/alpha/beta（ドットあり・なし）と正式版の
+  Octavia パッケージバージョン正規化、リリース検証の期待ファイル名を検証します。
+- v1.0.0-rc.1 の配布物検証と試験記録は
+  [v1.0.0 リリースノートと検証記録](./release-notes-v1.0.0.ja.md) に記載します。

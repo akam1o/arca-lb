@@ -157,6 +157,31 @@ PostgreSQL で、稼働中 Agent のリビジョンがリストア済みバッ�
 復旧時間と失われた更新範囲を確認します。結果は
 [E2E 検証環境](./e2e-lab.ja.md) に記載します。
 
+## Agent 再起動との組み合わせ
+
+リストア済みバックアップより先のリビジョンで稼働中の Agent を再起動する前に、
+リストア照合を完了する必要があります。ステートレス Agent は再起動でメモリ上の
+`lastAppliedRevision` を失うため、照合前に再起動すると古いリストア済みスナップ
+ショットを受け入れてしまいます。次の順序で実施してください。
+
+1. バックエンドをリストアし、稼働中の Agent が通信を継続したままリストア済み
+   Controller を起動します。Agent レポートで古いスナップショット阻止
+   （`restore reconciliation required`）を確認します。
+2. `arcalbctl restore reconcile` を実行します。`forceSnapshot` フェンス付きで
+   リビジョンが進むため、全 Agent が新しいリビジョンを `Applied` かつ fresh に
+   報告するまで待ちます。
+3. その後で Agent を再起動します。VPP/FRR 状態を持たない再起動 Agent は全量
+   スナップショット適用前に VIP/経路を広報してはいけません。同期後はリストア済み
+   VIP 集合と一致し、バックアップ前または復旧後に削除した VIP が含まれないことを
+   確認します。
+4. Agent 再起動後も削除 VIP が VPP/FRR から消えたままであること、リストア
+   リビジョンを拒否した Agent がないことを `arca_controller_agent_nacks_total` /
+   アラートで確認します。
+
+v0.25 ラボ（`test/e2e/proxmox/v025-recovery-tests.sh`）は etcd、MySQL、
+PostgreSQL でこの順序を検証し、Controller 停止中に VPP/FRR 状態をクリアした
+Agent を再起動して、削除 VIP が復活しないことも確認します。
+
 ## 注意事項
 
 - `storage.*` の認証情報と TLS ファイルはリストア環境でも用意してください。

@@ -160,6 +160,32 @@ ahead of the restored backup, verifies the stale-snapshot safeguard, reconciles,
 and records recovery time and the lost update range. Results are summarized in
 [E2E Verification Environment](./e2e-lab.md).
 
+## Combining restore with Agent restarts
+
+Restore reconciliation must be completed before restarting Agents that are
+running ahead of the restored backup, because a restarted stateless Agent loses
+its in-memory `lastAppliedRevision` and would otherwise accept the older
+restored snapshot. Follow this order:
+
+1. Restore the backend and start the restored Controller(s) while running
+   Agents keep forwarding; confirm their reports show the stale-snapshot block
+   (`restore reconciliation required`).
+2. Run `arcalbctl restore reconcile`. This advances the revision with a
+   `forceSnapshot` fence; wait until every Agent reports the new revision as
+   `Applied` and fresh.
+3. Only then restart Agents. A restarted Agent with no retained VPP/FRR state
+   must not advertise VIPs or routes before its full snapshot is applied; once
+   synchronized it must have exactly the restored VIP set and no VIPs deleted
+   before the backup or after recovery.
+4. Verify deleted VIPs stay absent from VPP/FRR after Agent restart and check
+   `arca_controller_agent_nacks_total` / alerts for any Agent that rejected the
+   restore revision.
+
+The v0.25 lab (`test/e2e/proxmox/v025-recovery-tests.sh`) exercises this order
+for etcd, MySQL and PostgreSQL, including a restarted Agent with cleared
+VPP/FRR state while Controllers are down, and verifies that deleted VIPs do not
+reappear.
+
 ## Notes
 
 - Keep `storage.*` credentials and TLS files available in the restore

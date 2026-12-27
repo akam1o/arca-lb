@@ -26,25 +26,30 @@ type Metrics struct {
 
 	healthCollector *backendHealthCollector
 
-	reconcileTotal     *prometheus.CounterVec
-	reconcileDuration  *prometheus.HistogramVec
-	configPropagation  *prometheus.HistogramVec
-	failuresTotal      *prometheus.CounterVec
-	desiredGeneration  *prometheus.GaugeVec
-	appliedGeneration  *prometheus.GaugeVec
-	configMismatch     *prometheus.GaugeVec
-	vipHealthyBackends *prometheus.GaugeVec
-	vipTotalBackends   *prometheus.GaugeVec
-	vipServing         *prometheus.GaugeVec
-	vipRouteAdvertised *prometheus.GaugeVec
-	vppReconnectsTotal prometheus.Counter
-	vppErrorsTotal     *prometheus.CounterVec
-	vipPacketsTotal    *prometheus.CounterVec
-	vipBackendFlows    *prometheus.GaugeVec
-	vppInterfaceDrops  *prometheus.CounterVec
-	vppInterfaceRx     *prometheus.CounterVec
-	vppInterfaceTx     *prometheus.CounterVec
-	statsPollFailures  *prometheus.CounterVec
+	reconcileTotal        *prometheus.CounterVec
+	reconcileDuration     *prometheus.HistogramVec
+	configPropagation     *prometheus.HistogramVec
+	failuresTotal         *prometheus.CounterVec
+	desiredGeneration     *prometheus.GaugeVec
+	appliedGeneration     *prometheus.GaugeVec
+	configMismatch        *prometheus.GaugeVec
+	vipHealthyBackends    *prometheus.GaugeVec
+	vipTotalBackends      *prometheus.GaugeVec
+	vipServing            *prometheus.GaugeVec
+	vipRouteAdvertised    *prometheus.GaugeVec
+	vppReconnectsTotal    prometheus.Counter
+	vppErrorsTotal        *prometheus.CounterVec
+	vipPacketsTotal       *prometheus.CounterVec
+	vipBackendFlows       *prometheus.GaugeVec
+	vppInterfaceDrops     *prometheus.CounterVec
+	vppInterfaceRx        *prometheus.CounterVec
+	vppInterfaceTx        *prometheus.CounterVec
+	statsPollFailures     *prometheus.CounterVec
+	controllerConnected   prometheus.Gauge
+	controllerFresh       prometheus.Gauge
+	controllerLastSync    prometheus.Gauge
+	controllerLastContact prometheus.Gauge
+	controllerRevision    prometheus.Gauge
 
 	mu             sync.Mutex
 	desiredSince   map[string]desiredRecord
@@ -155,6 +160,26 @@ func NewMetrics(registerer prometheus.Registerer, provider BackendStateProvider,
 			Name: "arca_lb_vpp_stats_poll_failures_total",
 			Help: "Total failed VPP stats/CLI polling attempts.",
 		}, []string{"source"}),
+		controllerConnected: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "arca_lb_controller_connected",
+			Help: "1 when the Agent has an active Controller stream, otherwise 0.",
+		}),
+		controllerFresh: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "arca_lb_controller_status_fresh",
+			Help: "1 when the last Controller contact is within statusFreshness, otherwise 0.",
+		}),
+		controllerLastSync: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "arca_lb_controller_last_sync_timestamp_seconds",
+			Help: "Unix timestamp of the Agent's last successful Controller synchronization.",
+		}),
+		controllerLastContact: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "arca_lb_controller_last_contact_timestamp_seconds",
+			Help: "Unix timestamp of the Agent's last Controller contact.",
+		}),
+		controllerRevision: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "arca_lb_controller_applied_revision",
+			Help: "Last revision applied from the Controller.",
+		}),
 		desiredSince:   make(map[string]desiredRecord),
 		appliedGen:     make(map[string]int64),
 		addressToVIP:   make(map[string]string),
@@ -187,6 +212,11 @@ func NewMetrics(registerer prometheus.Registerer, provider BackendStateProvider,
 		m.vppInterfaceRx,
 		m.vppInterfaceTx,
 		m.statsPollFailures,
+		m.controllerConnected,
+		m.controllerFresh,
+		m.controllerLastSync,
+		m.controllerLastContact,
+		m.controllerRevision,
 	}
 	if m.healthCollector != nil {
 		collectors = append(collectors, m.healthCollector)
@@ -197,6 +227,34 @@ func NewMetrics(registerer prometheus.Registerer, provider BackendStateProvider,
 		}
 	}
 	return m, nil
+}
+
+// UpdateControllerSync updates Controller connectivity, freshness, last sync
+// and applied revision gauges for stateless Controller-source Agents.
+func (m *Metrics) UpdateControllerSync(connected, fresh bool, lastSync, lastContact time.Time, appliedRevision int64) {
+	if m == nil {
+		return
+	}
+	setBool := func(g prometheus.Gauge, value bool) {
+		if value {
+			g.Set(1)
+			return
+		}
+		g.Set(0)
+	}
+	setBool(m.controllerConnected, connected)
+	setBool(m.controllerFresh, fresh)
+	if lastSync.IsZero() {
+		m.controllerLastSync.Set(0)
+	} else {
+		m.controllerLastSync.Set(float64(lastSync.UnixNano()) / 1e9)
+	}
+	if lastContact.IsZero() {
+		m.controllerLastContact.Set(0)
+	} else {
+		m.controllerLastContact.Set(float64(lastContact.UnixNano()) / 1e9)
+	}
+	m.controllerRevision.Set(float64(appliedRevision))
 }
 
 // ObserveDesiredVIP records a desired VirtualIP generation received from Kubernetes.

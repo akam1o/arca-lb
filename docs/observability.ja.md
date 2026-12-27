@@ -42,6 +42,11 @@ loopback に限定しているため、外部公開する場合は認証付き p
 | `arca_healthcheck_probe_duration_seconds` | `vip`, `backend`, `success` | histogram | ヘルスチェック probe レイテンシ（OTel instrument）。 |
 | `arca_healthcheck_probe_jobs_dropped_total` | `vip` | counter | キュー投入前に破棄された probe job 数。 |
 | `arca_healthcheck_probe_results_dropped_total` | `vip` | counter | キュー投入前に破棄された probe result 数。 |
+| `arca_lb_controller_connected` | — | gauge | Controller ソース Agent がストリーム接続中なら `1`。 |
+| `arca_lb_controller_status_fresh` | — | gauge | 最終 Controller 接触が `statusFreshness` 以内なら `1`。 |
+| `arca_lb_controller_last_sync_timestamp_seconds` | — | gauge | 最終成功同期時刻（Unix 秒）。 |
+| `arca_lb_controller_last_contact_timestamp_seconds` | — | gauge | 最終 Controller 接触時刻（Unix 秒）。 |
+| `arca_lb_controller_applied_revision` | — | gauge | Controller から適用した最終 revision。 |
 
 VIP 別トラフィックとインターフェースカウンタは VPP CLI ソケット
 （`metrics.vppCliSocket`、既定 `/run/vpp/cli.sock`）を `metrics.vppStatsInterval`
@@ -72,7 +77,16 @@ v2 Controller は `metrics.listenAddress` と `metrics.path`（既定 `/metrics`
 | --- | --- | --- | --- |
 | `arca_controller_storage_commit_duration_seconds` | — | histogram | `Store.Commit` 呼び出し時間（設定書き込みレイテンシ）。 |
 | `arca_controller_storage_commit_errors_total` | — | counter | 失敗した `Store.Commit` 呼び出し数。 |
+| `arca_controller_storage_up` | — | gauge | 直近の共有ストレージ操作が成功なら `1`、失敗なら `0`。 |
+| `arca_controller_storage_errors_total` | `operation` | counter | 失敗した共有ストレージ操作（`get_revision`、`record_report`、`get_agent`、`watch`）。 |
 | `arca_controller_apply_results_total` | `status` | counter | 受理した Agent 適用結果（`applied` または `failed`/NACK）。 |
+| `arca_controller_delivery_latency_seconds` | `result` | histogram | Controller が revision を送信してから Agent の適用結果までの時間。 |
+| `arca_controller_agent_last_sync_timestamp_seconds` | `agent_uuid`、`node_name`、`target_ref`、`cluster_ref` | gauge | Agent の最終成功同期時刻（Unix 秒）。 |
+| `arca_controller_agent_last_heartbeat_timestamp_seconds` | `agent_uuid`、`node_name`、`target_ref`、`cluster_ref` | gauge | 受理した最終 Agent heartbeat/report 時刻。 |
+| `arca_controller_agent_last_delivery_latency_seconds` | `agent_uuid`、`node_name`、`target_ref`、`cluster_ref` | gauge | Agent の直近の送信〜適用結果レイテンシ。 |
+| `arca_controller_agent_applied_revision` | `agent_uuid`、`node_name`、`target_ref`、`cluster_ref` | gauge | Agent が報告した最終 revision。 |
+| `arca_controller_agent_nacks_total` | `agent_uuid`、`node_name`、`target_ref`、`cluster_ref` | counter | Agent ごとの失敗/NACK 適用結果数。 |
+| `arca_controller_revision` | — | gauge | この Controller が観測した現在の設定 revision。 |
 | `process_cpu_seconds_total`、`process_resident_memory_bytes`、`process_open_fds`、`go_goroutines` | — | process/Go | 標準のプロセス・Go ランタイムメトリクス。 |
 
 コミットヒストグラムの差分と `apply_results_total` の差分を各 Agent の ACK
@@ -253,6 +267,109 @@ Prometheus の設定に合わせて正規表現を調整してください。
   3. loopback metrics listener へのスクレイプ接続/認証（proxy/NetworkPolicy）を確認。
   4. ノード健全性と kubelet/k3s-agent の状態を確認。
 
+### ArcaLBControllerStorageDown
+
+- **シグナル**: `arca_controller_storage_up == 0` が 30 秒継続。
+- **主な原因**: etcd/MySQL/PostgreSQL の停止、Controller からストレージへの
+  ネットワーク障害、認証/TLS 失敗、ディスク満杯。
+- **復旧手順**:
+  1. `arca_controller_storage_errors_total` の Controller `instance` と `operation`、
+     Controller ログでストレージエラーを確認。
+  2. ネイティブツール（`etcdctl endpoint health`、`mysqladmin ping`、`pg_isready`）で
+     backend の健全性と空き容量を確認。
+  3. 失敗したコミットが適用されていないこと（`arca_controller_storage_commit_errors_total`
+     増加、revision 不変）を確認。
+  4. backend を復旧し、`arca_controller_storage_up` が `1` に戻り、新しいコミットが
+     全 Agent に収束することを確認。
+
+### ArcaLBControllerStorageErrors
+
+- **シグナル**: `increase(arca_controller_storage_errors_total[5m]) > 0`。
+- **主な原因**: ストレージ障害、一時的な読み書きタイムアウト、CAS 競合、容量/ディスク枯渇。
+- **復旧手順**:
+  1. Controller ログと backend の健全性を確認し、`operation` ラベル
+     （`get_revision`、`record_report`、`get_agent`、`watch`）から失敗経路を特定。
+  2. 失敗した変更が拒否され Agent に配信されていないことを確認。
+  3. ストレージ復旧後に変更を再試行し、revision が進み Agent が `Applied` かつ fresh に
+     なることを確認。
+
+### ArcaLBControllerStorageCommitErrors
+
+- **シグナル**: `increase(arca_controller_storage_commit_errors_total[5m]) > 0`。
+- **主な原因**: ストレージ障害、一時的な書き込みタイムアウト、CAS 競合、容量/ディスク枯渇。
+- **復旧手順**:
+  1. Controller ログと backend の健全性を確認し、クライアント競合と backend 障害を切り分ける。
+  2. 失敗した変更が拒否され Agent に配信されていないことを確認。
+  3. ストレージ復旧後に変更を再試行し、revision が進み Agent が `Applied` かつ fresh に
+     なることを確認。
+
+### ArcaLBControllerAgentSyncStale
+
+- **シグナル**: `(arca_controller_agent_applied_revision < on(instance) arca_controller_revision)
+  or (time() - arca_controller_agent_last_heartbeat_timestamp_seconds > 10)` が 30 秒継続
+  （Controller 側。ラベル `node_name`、`cluster_ref`、`target_ref`、`agent_uuid`）。
+- **主な原因**: 全 Controller から Agent が切断、WAN 分断、Agent プロセス障害、
+  証明書失効、最新 revision を適用できない状態。
+- **復旧手順**:
+  1. `node_name`、`cluster_ref`、`target_ref`、`agent_uuid` から対象ノードを特定し、
+     `arca_controller_agent_last_heartbeat_timestamp_seconds` と
+     `arca_controller_agent_applied_revision` を比較。
+  2. Agent の `/status` とログで再接続エラーや NACK を確認。
+  3. 各 Controller endpoint への到達性、Agent 証明書の失効/更新を確認。
+  4. 復旧後に last sync 時刻が進み、適用 revision が Controller と一致することを確認。
+
+### ArcaLBAgentControllerDisconnected
+
+- **シグナル**: `(arca_lb_controller_connected == 0) or
+  (arca_lb_controller_status_fresh == 0)` が 30 秒継続（Agent 側。`instance` が Agent ノード）。
+- **主な原因**: Controller 停止、WAN 分断、Agent プロセス障害、Controller 接触の鮮度切れ。
+  既存の VPP/FRR 転送は継続します。
+- **復旧手順**:
+  1. `instance` ラベルから対象 Agent ノードを特定し、
+     `arca_lb_controller_last_contact_timestamp_seconds` を確認。
+  2. Controller プロセス/endpoint と Agent ログの再接続エラーを確認し、他の Agent が
+     接続を維持していることを確認。
+  3. 復旧後に `arca_lb_controller_connected` と `arca_lb_controller_status_fresh` が
+     `1` に戻り、適用 revision が進むことを確認。
+
+### ArcaLBAgentSyncStale
+
+- **シグナル**: `time() - arca_lb_controller_last_contact_timestamp_seconds > 10`
+  が 30 秒継続（Agent 側。`instance` が Agent ノード）。
+- **主な原因**: Controller 到達不能、Agent の再起動/再接続ループ、証明書失効、
+  このノードでの適用失敗。
+- **復旧手順**:
+  1. 対象 Agent の `instance` を特定し、
+     `arca_lb_controller_last_contact_timestamp_seconds` と
+     `arca_lb_controller_applied_revision` を確認。
+  2. Agent の `/status` とログ、Controller の稼働、endpoint へのネットワーク経路を確認。
+  3. 復旧後に last sync 時刻が進み、適用 revision が Controller と一致することを確認。
+
+### ArcaLBAgentNACK
+
+- **シグナル**: `increase(arca_controller_agent_nacks_total[5m]) > 0`。
+- **主な原因**: VPP/FRR 適用失敗、不正な snapshot/delta、VPP API タイムアウト、
+  restore reconciliation 要求。
+- **復旧手順**:
+  1. `node_name`/`agent_uuid` から対象ノードを特定し、`report get --uuid` と Controller
+     ログで失敗メッセージを確認。
+  2. VPP/FRR 状態と Agent ログで失敗 revision を確認。Agent は前回正常設定を保持し
+     通信を継続する。
+  3. データプレーンを修正するか restore reconcile を実行し、次の revision が適用され
+     NACK が増加しないことを確認。
+
+### ArcaLBControllerDeliverySlow
+
+- **シグナル**: `arca_controller_delivery_latency_seconds` の p95 が 5 秒超で 5 分継続。
+- **主な原因**: ストレージ書き込み遅延、Agent 適用/再接続遅延、Controller の CPU/メモリ
+  逼迫、大きな snapshot。
+- **復旧手順**:
+  1. `arca_controller_agent_last_delivery_latency_seconds` と各ノードの last sync/heartbeat
+     から遅延 Agent を特定。
+  2. `arca_controller_storage_commit_duration_seconds` と backend 健全性を比較し、
+     ストレージ遅延と Agent/データプレーン遅延を切り分ける。
+  3. 対象 Agent のログで再接続バックオフ、VPP/FRR エラー、リソース逼迫を確認。
+
 ## 診断情報収集
 
 同梱スクリプトで kubectl のみを使った診断バンドルを収集できます。
@@ -289,6 +406,15 @@ vtysh -c "show ip route" | grep <vip>
 VIP 別トラフィック、backend フロー、VPP インターフェースドロップ、設定反映履歴、
 ConfigInSync を公開すること、backend 障害遷移で `ServingChanged` Event が発行され
 メトリクスが更新されること、診断バンドルに必要なファイルが含まれることを検証します。
+
+`test/e2e/proxmox/v025-recovery-tests.sh` はさらに、Controller 片系/全停止、DB 停止、
+WAN 分断中の Controller/Agent 同期メトリクスを検証します。`controller_alert_eval.py`
+で v0.25 のアラート条件を評価し、影響 Controller/Agent ノードを特定できること
+（`ArcaLBControllerStorageDown`、`ArcaLBControllerStorageErrors`、
+`ArcaLBAgentControllerDisconnected`、`ArcaLBAgentSyncStale`、`ArcaLBAgentNACK`）と、
+上記手順で復旧後に条件が解消することを確認します。結果は
+[互換性、バージョンスキュー、サポート対応表](./compatibility.ja.md#サポート対応表と検証結果)
+に要約します。
 
 ## kubectl プラグインの必要性評価
 

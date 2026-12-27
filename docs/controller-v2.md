@@ -197,7 +197,8 @@ See `deploy/config/controller-v2.yaml`. Required settings:
 | `storage.mysql.*` / `storage.postgres.*` | SQL connection fields or `dsn`, password file, TLS/SSL settings, pool and `watchPollInterval` |
 
 The optional metrics listener exposes process/Go metrics, storage commit
-duration and errors, and accepted Agent apply results (applied or NACK). Bind
+duration/errors and availability, delivery latency, per-Agent NACKs, last sync
+and heartbeat timestamps, and accepted Agent apply results (applied or NACK). Bind
 it to loopback or a management address and scrape it only over a protected
 path. See [Observability and Operations](./observability.md) for the metric
 names and the [v0.24 Controller regression results](./performance.md#v0240-controller-regression)

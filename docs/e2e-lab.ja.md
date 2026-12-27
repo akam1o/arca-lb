@@ -314,6 +314,31 @@ ACK、実測した通信変化を同一クロックで記録します。アナ�
 [性能・スケーラビリティ検証](./performance.ja.md#v0240-controller-回帰テスト)
 を参照してください。
 
+v0.25.0 の負荷中の復旧、監視、リストア/再起動受け入れ試験（同じマルチクラスタ
+ラボ、`VERSION=v0.25.0-rc1` パッケージ、`arcalb-cp` の Docker が必要。
+`kubectl` 不要）:
+
+```bash
+VERSION=v0.25.0-rc1 make packages
+VIP_COUNT=100 STORAGE_BACKEND=all RESULTS_DIR=/tmp/arcalb-v025 \
+  ./test/e2e/proxmox/v025-recovery-tests.sh
+```
+
+スクリプトは各ストレージバックエンドで v0.24 の代表構成（100 固定 VIP + 1 切替
+VIP、Active-Active Controller 2 台、実 VPP/FRR の systemd Agent 2 台）を使い、
+Controller A/B 片系停止、Controller 全停止、DB 停止、lb04 と Controller 間の WAN
+分断、Agent 再起動を伴うバックアップ/リストアを実行します。各シナリオで
+`recovery_traffic_probe.py` が既存 keep-alive 接続と新規接続を別々に計測し
+（失敗 0 件必須）、`controller_alert_eval.py` が v0.25 のアラート条件を評価して
+影響 Controller/Agent ノードを特定できること、復旧後にアラートが解消することを
+確認します。既定の収束上限は 15 秒、DB 停止は 35 秒、WAN 分断は 45 秒保持し、
+30 秒のアラート継続時間を検証します。リストア段階では古いスナップショット阻止、
+`restore reconcile`、Agent ごとの NACK アラート、削除 VIP の除去、再起動した
+Agent が同期前に VIP/経路を広報しないこと、復旧後に削除 VIP が復活しないことを
+確認します。`KEEP_LAB=1` でない限り元の k3s ラボを復元します。対応表と結果は
+[互換性、バージョンスキュー、サポート対応表](./compatibility.ja.md#サポート対応表と検証結果)
+を参照してください。
+
 v0.12.0 の HA Operator フェイルオーバー（leader Lease の切替、VIP 通信継続、
 status reconcile）と Helm chart 検証は次で実行します。
 
@@ -432,6 +457,22 @@ Helm の導入/アップグレード/ロールバックは [インストール�
     新しい MySQL への 2 Controller 同時起動でマイグレーション競合が見つかり、
     advisory lock による直列化と同時起動統合テストで修正しました。
 
+- v0.25.0 の負荷中の復旧・監視・リストア/再起動試験が 3 バックエンドすべてで PASS:
+  - `v025-recovery-tests.sh` は 100 VIP の代表構成で Controller A/B 片系停止、
+    Controller 全停止、35 秒の DB 停止、lb04 を隔離する 45 秒の WAN 分断、
+    Agent 再起動を伴うバックアップ/リストアを実行しました。全収束時間は事前設定の
+    Controller/WAN 15 秒・DB 30 秒上限内で、既存接続・新規接続プローブはすべて
+    失敗 0 件でした。
+  - アラート評価は全シナリオで影響ノードを特定しました。Agent 切断、DB 停止中の
+    両 Controller、WAN 分断中の lb04 のみ、リストア阻止再接続時の lb03/lb04 NACK
+    を検出し、記載した手順で復旧後に解消しました。
+  - 稼働中 Agent revision 110 より古いバックアップ revision 109 のリストアで
+    古いスナップショットを阻止し、`forceSnapshot=true` で revision 111 へ照合。
+    VPP/FRR をクリアして再起動した lb04 は同期前に VIP/経路を 0 件しか広報せず、
+    復旧後に削除 VIP は VPP/FRR から消えたままでした。詳細条件と実測値は
+    [性能とスケーラビリティの検証](./performance.ja.md#v0250-負荷中の復旧監視リストア再起動)
+    を参照してください。
+
 ### ラボ削除
 
 ```bash
@@ -456,6 +497,9 @@ REMOVE_BRIDGE=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.s
 | `test/e2e/proxmox/endurance-tests.sh` | v0.24.0 10 分 Controller 回帰テスト（etcd/PostgreSQL/MySQL、kubectl 不要） |
 | `test/e2e/proxmox/controller_regression_driver.py` | v0.24.0 クライアント側 REST 変更・通信プローブドライバー |
 | `test/e2e/proxmox/analyze_controller_regression.py` | v0.24.0 回帰サマリー検証（測定欠落で失敗） |
+| `test/e2e/proxmox/v025-recovery-tests.sh` | v0.25.0 Controller/DB/WAN 障害、監視、リストア/再起動復旧試験 |
+| `test/e2e/proxmox/recovery_traffic_probe.py` | v0.25.0 既存接続・新規接続の通信プローブ |
+| `test/e2e/proxmox/controller_alert_eval.py` | v0.25.0 影響 Controller/Agent ノードを特定するアラート条件評価 |
 | `test/e2e/proxmox/set-lb-cores.sh` | LB VM の vCPU コア数変更用スクリプト |
 | `test/e2e/proxmox/perf-server/` | 固定長応答用の軽量 Go HTTP サーバー |
 | `test/e2e/proxmox/ha-operator-tests.sh` | HA Operator leader フェイルオーバーと status 復旧テスト |

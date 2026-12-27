@@ -108,3 +108,66 @@ spec:
             summary: "Prometheus cannot scrape an arca-lb Agent ({{ $labels.instance }})"
             description: "The Agent metrics target is down. Check the Agent Pod, node health, metrics listener, and scrape configuration. Adjust the job label regex for your Prometheus setup."
             runbook_url: "https://github.com/akam1o/arca-lb/blob/main/docs/observability.md#arcalbagentdown"
+        - alert: ArcaLBControllerStorageDown
+          expr: arca_controller_storage_up == 0
+          for: 30s
+          labels:
+            severity: critical
+          annotations:
+            summary: "Controller {{ $labels.instance }} cannot use shared storage"
+            description: "The last shared storage operation failed. Commits may be rejected and Agents may not receive new revisions. Check the etcd/MySQL/PostgreSQL backend and Controller logs."
+            runbook_url: "https://github.com/akam1o/arca-lb/blob/main/docs/observability.md#arcalbcontrollerstoragedown"
+        - alert: ArcaLBControllerStorageErrors
+          expr: sum by (instance) (increase(arca_controller_storage_errors_total[5m])) > 0
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Controller {{ $labels.instance }} shared storage operations are failing"
+            description: "Reads, reports or commits against shared storage failed. Inspect Controller logs and backend availability; failed commits are not delivered to Agents."
+            runbook_url: "https://github.com/akam1o/arca-lb/blob/main/docs/observability.md#arcalbcontrollerstorageerrors"
+        - alert: ArcaLBControllerAgentSyncStale
+          expr: (arca_controller_agent_applied_revision < on(instance) arca_controller_revision) or (time() - arca_controller_agent_last_heartbeat_timestamp_seconds > 10)
+          for: 30s
+          labels:
+            severity: warning
+          annotations:
+            summary: "Agent {{ $labels.node_name }} in cluster {{ $labels.cluster_ref }} is behind or not syncing"
+            description: "The Agent's applied revision is behind the Controller revision or no accepted heartbeat/report has arrived for over 10 seconds. Identify the node and check Controller connectivity, Agent logs, and last heartbeat."
+            runbook_url: "https://github.com/akam1o/arca-lb/blob/main/docs/observability.md#arcalbcontrolleragentsyncstale"
+        - alert: ArcaLBAgentControllerDisconnected
+          expr: (arca_lb_controller_connected == 0) or (arca_lb_controller_status_fresh == 0)
+          for: 30s
+          labels:
+            severity: warning
+          annotations:
+            summary: "Agent {{ $labels.instance }} lost Controller connectivity"
+            description: "The Agent has no active Controller stream or its Controller contact is stale. Existing VPP/FRR forwarding continues; check Controller endpoints and Agent logs."
+            runbook_url: "https://github.com/akam1o/arca-lb/blob/main/docs/observability.md#arcalbagentcontrollerdisconnected"
+        - alert: ArcaLBAgentSyncStale
+          expr: time() - arca_lb_controller_last_contact_timestamp_seconds > 10
+          for: 30s
+          labels:
+            severity: warning
+          annotations:
+            summary: "Agent {{ $labels.instance }} has not contacted a Controller recently"
+            description: "The Agent's last Controller contact is older than 10 seconds. Check Controller availability, Agent logs, and applied revision."
+            runbook_url: "https://github.com/akam1o/arca-lb/blob/main/docs/observability.md#arcalbagentsyncstale"
+        - alert: ArcaLBAgentNACK
+          expr: sum by (agent_uuid, node_name, target_ref, cluster_ref, instance) (increase(arca_controller_agent_nacks_total[5m])) > 0
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Agent {{ $labels.node_name }} in cluster {{ $labels.cluster_ref }} reported apply failures"
+            description: "The Agent rejected a configuration revision (NACK). Identify the affected node from node_name/agent_uuid and inspect its logs and the failed report error."
+            runbook_url: "https://github.com/akam1o/arca-lb/blob/main/docs/observability.md#arcalbagentnack"
+        - alert: ArcaLBControllerDeliverySlow
+          expr: histogram_quantile(0.95, sum by (le, result, instance) (rate(arca_controller_delivery_latency_seconds_bucket[5m]))) > 5
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Controller {{ $labels.instance }} configuration delivery p95 is slow"
+            description: "p95 time from sending a revision to an Agent apply result exceeds 5s. Check affected Agent last sync/heartbeat, storage latency, and Agent resource pressure."
+            runbook_url: "https://github.com/akam1o/arca-lb/blob/main/docs/observability.md#arcalbcontrollerdeliveryslow"

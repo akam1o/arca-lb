@@ -1,34 +1,35 @@
-# Compatibility, Version Skew and Upgrade Policy (v0.23.0)
+# Compatibility, Version Skew and Support Matrix (v0.25.0)
 
 [English](./compatibility.md) | [日本語](./compatibility.ja.md)
 
-This document defines the supported Operator, Controller, Agent and Octavia
-driver versions, the upgrade order, the allowed version-skew window, CRD
-`v1alpha1` compatibility and the deprecation policy for manifests, defaults,
-status and Helm values.
+This document defines supported versions, the upgrade order, allowed version
+skew, API/CRD/configuration compatibility, the official support matrix with
+validation evidence, and the deprecation policy for manifests, defaults,
+status, Helm values and configuration.
 
 ## Supported versions and skew
 
-| Component | Supported with Controller v0.23.0 | Notes |
+| Component | Supported with Controller v0.25.0 | Notes |
 | --- | --- | --- |
-| Controller | v0.23.x, v0.22.x | Storage schema and gRPC APIs are backward compatible within this window |
-| Operator | v0.23.x, v0.22.x | Older Operators may omit newer annotations/fields but remain valid |
-| Agent (DaemonSet or systemd) | v0.23.x, v0.22.x | Agent protocol is compatible; older Agents ignore newer optional fields |
-| Octavia driver | v0.23.x, v0.22.x | Both Kubernetes CRD mode and Controller REST mode remain supported |
+| Controller | v0.25.x, v0.24.x | Storage schema and gRPC/REST APIs are backward compatible within this window |
+| Operator | v0.25.x, v0.24.x | Older Operators may omit newer optional fields but remain valid |
+| Agent (DaemonSet or systemd) | v0.25.x, v0.24.x | Agent protocol is compatible; older Agents ignore newer optional fields |
+| Octavia driver | v0.25.x, v0.24.x | Both Kubernetes CRD mode and Controller REST mode remain supported |
 | CRD API | `arca.io/v1alpha1` | Served and storage version; no conversion webhook required |
 
 **Skew window:** a mixed `N` / `N-1` deployment is supported for staged rollout
 or rollback for up to **7 days** (or until the next Controller minor upgrade,
 whichever comes first). Running `N-2` components with an `N` Controller is not
-supported. The Controller rejects no valid v0.22 request; new v0.23 fields are
-additive and optional.
+supported. New v0.25 fields are additive and optional; the Controller rejects
+no valid v0.24 request.
 
 ### Upgrade order
 
 1. **Back up storage** (etcd snapshot, MySQL dump or PostgreSQL dump). See
    [Backup, Restore and Reconciliation](./backup-restore.md).
 2. **Upgrade Controller replicas one at a time.** Storage migrations are
-   idempotent; active-active replicas share the same storage.
+   idempotent and serialized with an advisory lock across active-active
+   replicas sharing the same storage.
 3. **Upgrade the Operator** (if Kubernetes CRD import is used). Existing
    `LBCluster`/`VirtualIP` CRDs and status remain valid.
 4. **Upgrade Agents** in a rolling manner: systemd nodes one node at a time,
@@ -41,57 +42,104 @@ additive and optional.
 
 Roll back in the reverse order where possible: Octavia driver, Agents, Operator,
 then Controller. Within the supported `N` / `N-1` skew window the previous
-version reads the same storage and CRD schema. If a new Agent certificate
-rotation or restore-reconciliation revision fence was performed, verify Agent
-enrollment and reports after rolling back to an older Controller (older
-Controllers do not enforce certificate fingerprints or restore fencing).
+version reads the same storage and CRD schema. Configuration parsing is strict:
+remove any configuration fields introduced after the target rollback version
+before starting the older binary. If a new Agent certificate rotation or
+restore-reconciliation revision fence was performed, verify Agent enrollment and
+reports after rolling back to an older Controller (older Controllers do not
+enforce certificate fingerprints or restore fencing).
 
-## CRD `v1alpha1` compatibility policy
+## API, CRD and configuration compatibility
 
-The CRD remains `arca.io/v1alpha1` (served and storage) in v0.23.0, following
-[CRD Version and Validation Assessment](./crd-validation.md).
-
-- Existing manifests, `spec` defaults, status fields and `kubectl` print columns
-  remain valid. New fields must be optional and additive.
-- Status additions are backward compatible; clients must ignore unknown status
-  fields. Existing `Ready`, `Serving`, `RouteAdvertised`, `DataPlaneReady` and
-  `LBCluster` conditions keep their meaning.
-- `LBCluster.spec.targetRef` and `VirtualIP.spec.clusterRef` remain immutable.
-- A future `v1beta1` requires both versions served, conversion tests and a
-  documented storage migration before `v1alpha1` can be deprecated.
+- **gRPC (`controller/v1`)**: additive-only changes within the supported skew
+  window; field numbers are never reused. Agents and management clients may
+  ignore unknown fields.
+- **REST (`/api/v1`)**: additive endpoints and response fields; existing
+  ownership (`rest:<identity>`), idempotency and error semantics are preserved.
+  New optional request fields are ignored by older servers only if they do not
+  reject unknown JSON; clients should use the documented fields for the target
+  server version.
+- **CRD (`arca.io/v1alpha1`)**: existing manifests, `spec` defaults, status
+  fields and `kubectl` print columns remain valid. New fields are optional and
+  additive; status additions are backward compatible and clients must ignore
+  unknown status fields. `LBCluster.spec.targetRef` and
+  `VirtualIP.spec.clusterRef` remain immutable. A future `v1beta1` requires both
+  versions served, conversion tests and a documented storage migration.
+- **Controller configuration**: YAML parsing is strict. New settings are
+  optional and defaulted; existing `deploy/config/controller-v2.yaml` keys keep
+  their behavior. The v0.25 metrics additions are documented in
+  [Observability and Operations](./observability.md).
+- **Agent configuration**: strict YAML with `controller.*`, `dataplane.*`,
+  `routing.*` and `metrics.*` unchanged within the skew window.
+- **Helm values**: additive with defaults; v0.12.0–v0.24.0 values remain
+  accepted (validated by `test/helm/chart-test.sh`).
+- **Octavia driver**: both Kubernetes CRD mode and v0.22+ Controller REST mode
+  remain supported; existing `octavia.conf` options remain valid.
 
 ### Deprecation notice period
 
-- Removing or renaming a CRD field, Helm value, CLI flag or status field
-  requires a deprecation notice of at least **two minor releases** (or six
-  months, whichever is longer) and a migration note in the release notes.
+- Removing or renaming a CRD field, Helm value, CLI flag, status field, REST
+  field or configuration key requires a deprecation notice of at least **two
+  minor releases** (or six months, whichever is longer) and a migration note in
+  the release notes.
 - Deprecated fields remain accepted and functional during the notice period.
 - Deprecation notices are recorded in this document, the API reference and the
-  changelog/release notes.
+  release notes.
 
-## Helm values and manifest compatibility
+## Support matrix and validation evidence
 
-- The Helm chart version is aligned with the release (`0.24.0` / `v0.24.0`).
-- Existing v0.12.0–v0.22.0 values remain accepted; new values are additive and
-  defaulted. `operator.enabled`, `agent.enabled`, `agent.source`,
-  `agent.controller.*` and existing image/resource/security values keep their
-  behavior.
-- CRDs are packaged under `deploy/helm/arca-lb/crds/`; Helm does not upgrade
-  existing CRDs automatically. Upgrade CRDs explicitly with
-  `kubectl apply -f deploy/helm/arca-lb/crds/` (or the release manifest)
-  before relying on new optional schema fields.
-- The Octavia driver remains compatible with both Kubernetes CRD mode and the
-  v0.22+ Controller REST mode. Existing `octavia.conf` values remain valid;
-  new options (`connection_mode`, `controller_*`) are optional and default to
-  the previous Kubernetes mode.
+The matrix below is the official support scope for v0.25.0. A combination is
+officially supported only when it appears with validation evidence. Results are
+from the Proxmox lab and automated suites; exact conditions and measurements are
+in [E2E Verification Environment](./e2e-lab.md) and
+[Performance and Scalability Verification](./performance.md).
+
+| Deployment type | Configuration source / storage | Scale verified | Evidence | Support status |
+| --- | --- | --- | --- | --- |
+| systemd bare metal/VM | Controller v2, two active-active Controllers + two systemd Agents; etcd 3.5.17 | 100 steady VIPs + 1 toggle VIP | v0.24.0 600 s regression; v0.25.0 single/total Controller outage, storage outage, WAN partition, restore + Agent restart, 100 VIPs | Supported |
+| systemd bare metal/VM | Controller v2; PostgreSQL 16 | 100 steady VIPs + 1 toggle VIP | v0.24.0 600 s regression; v0.25.0 recovery/restore tests | Supported |
+| systemd bare metal/VM | Controller v2; MySQL 8.0.32 | 100 steady VIPs + 1 toggle VIP | v0.24.0 600 s regression; v0.25.0 recovery/restore tests | Supported |
+| Kubernetes Operator + DaemonSet Agent (CRD source) | Kubernetes API / CRDs; no Controller storage | 100 and 200 VIPs | v0.14.0 bulk/soak, v0.23.0 staged upgrade and Helm upgrade/rollback | Supported for CRD source |
+| Kubernetes Agent-only Helm (Controller source) | Controller v2 + etcd 3.5.17 | Multi-cluster functional scenario | v0.21.0 multi-Kubernetes tests, v0.23.0 mixed DaemonSet/systemd upgrade | Supported for documented multi-cluster use; 100-VIP scale not separately measured on this path |
+| Kubernetes Agent-only Helm (Controller source) | Controller v2 + PostgreSQL/MySQL | — | Not run on this deployment path in v0.24/v0.25 | Not officially supported until validated |
+| Mixed Helm DaemonSet + systemd Agents | Controller v2 + etcd 3.5.17 | Existing CRD/VIP set | v0.23.0 staged upgrade/rollback | Supported for upgrade/rollback |
+| Direct Controller REST / Octavia Controller mode | Controller v2 + etcd (lab) | Functional CRUD/traffic scenario | v0.22.0 Octavia acceptance | Supported for REST CRUD and Controller mode; 100-VIP scale and other storage backends not separately measured on this path |
+
+v0.25.0 recovery results: the 100-VIP representative configuration passed all
+single/total Controller outage, storage outage, WAN partition and restore/restart
+scenarios on etcd, PostgreSQL and MySQL with zero existing/new connection
+failures and zero stale VIPs or misdeliveries. Recovery times and alert-node
+identification evidence are in
+[Performance and Scalability Verification](./performance.md#v0250-recovery-under-load-monitoring-and-restorerestart).
+
+### Unverified combinations excluded from official support
+
+The following are explicitly **not** claimed as officially supported in
+v0.25.0:
+
+- OpenStack Tempest execution against a real OpenStack deployment (P1, deferred).
+- IPv6 and dual-stack connectivity/route-withdrawal validation (P1, deferred).
+- 500 and 1,000 VIPs on the lab 2 vCPU / 4 GiB Agent profile (not passing in
+  v0.14; final scale validation is scheduled after v1.5).
+- Kubernetes Agent-only Helm deployment with PostgreSQL or MySQL storage.
+- MySQL versions other than the validated 8.0.32 lab image, PostgreSQL versions
+  other than 16, and etcd versions other than 3.5.x.
+- Controller REST/Octavia direct mode at 100-VIP scale or with SQL storage.
+- Any `N-2` version-skew combination with a v0.25 Controller.
 
 ## Verification
 
-- `make verify-generate` and `make test` keep the CRD/Go validation and
-  generated artifacts aligned.
+- `make verify-generate` and `make test` keep CRD/Go validation and generated
+  artifacts aligned; concurrent SQL migration startup tests cover active-active
+  Controllers.
 - `test/helm/chart-test.sh` renders the chart with current and legacy values.
 - `test/e2e/proxmox/staged-upgrade-tests.sh` exercises staged Controller,
   Operator, DaemonSet Agent and systemd Agent upgrades/rollback within the
   supported skew.
 - `test/e2e/proxmox/helm-upgrade-tests.sh` upgrades sequentially from v0.12.0
   and rolls back to the previous release at each step.
+- `test/e2e/proxmox/endurance-tests.sh` runs the 10-minute Controller regression
+  across etcd, PostgreSQL and MySQL.
+- `test/e2e/proxmox/v025-recovery-tests.sh` runs outage, storage, WAN partition,
+  monitoring/alert and restore/restart recovery scenarios with existing and new
+  connection probes.

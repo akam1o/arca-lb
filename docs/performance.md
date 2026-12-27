@@ -374,6 +374,69 @@ a concurrent schema-migration race; v0.24 serializes SQL migrations with a
 dialect-specific advisory lock and includes concurrent-start integration tests
 for MySQL and PostgreSQL.
 
+## v0.25.0 Recovery under load, monitoring and restore/restart
+
+The v0.25.0 test uses the representative v0.24 configuration (100 steady GRE4
+VIPs plus the `10.82.0.102` toggle VIP, two active-active Controllers and two
+systemd Agents with real VPP/FRR) on each storage backend. Controller/WAN
+recovery limit was 15 s, storage recovery limit 30 s; storage outage was held
+35 s and the WAN partition 45 s to exercise the 30 s alert hold windows. Every
+scenario ran `recovery_traffic_probe.py` with existing keep-alive connections
+and new connections measured separately; zero failures were required.
+
+### Recovery and convergence results (seconds)
+
+| Backend | Single Controller A outage detect / recover | Single Controller B outage detect / recover | Total Controller outage detect / recover | Storage outage recover | WAN partition recover | Restore reconcile recover | Restarted Agent sync |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| etcd | 18 / 3 | 18 / 5 | 19 / 3 | 19 | 3 | 10 | 2 |
+| PostgreSQL | 18 / 3 | 18 / 5 | 19 / 3 | 4 | 4 | 13 | 5 |
+| MySQL | 19 / 3 | 19 / 3 | 18 / 5 | 5 | 4 | 25 | 5 |
+
+All scenarios converged within the pre-set limits. During the storage outage,
+commits failed and were not applied; storage metrics and alerts identified both
+Controllers and cleared after recovery. During the WAN partition, lb03 kept
+receiving updates while lb04 stayed on the old revision and traffic continued
+through both Agents.
+
+### Existing and new connection probes (requests / failures)
+
+| Scenario | etcd new / existing | PostgreSQL new / existing | MySQL new / existing |
+| --- | --- | --- | --- |
+| Single Controller A outage | 213 / 43, 0 failures | 217 / 44, 0 failures | 208 / 43, 0 failures |
+| Single Controller B outage | 229 / 46, 0 failures | 227 / 45, 0 failures | 220 / 44, 0 failures |
+| Total Controller outage | 219 / 44, 0 failures | 219 / 44, 0 failures | 229 / 46, 0 failures |
+| Storage outage | 779 / 155, 0 failures | 454 / 91, 0 failures | 498 / 102, 0 failures |
+| WAN partition | 512 / 102, 0 failures | 517 / 103, 0 failures | 505 / 103, 0 failures |
+| Restore + Agent restart | 259 / 52, 0 failures | 279 / 56, 0 failures | 259 / 58, 0 failures |
+
+### Restore/restart and monitoring acceptance
+
+For all three backends, backup revision 109 was restored while running Agents
+were at revision 110; the restored Controller blocked the stale snapshot and
+reported `restore reconciliation required`. `restore reconcile` advanced to
+revision 111 with `forceSnapshot=true`. Deleted VIPs (`10.90.0.101` deleted
+before backup, `10.90.0.102` post-backup lost, `10.90.0.103` deleted after
+recovery) stayed absent from VPP and FRR. A restarted lb04 with cleared
+VPP/FRR state and Controllers down advertised 0 VIPs and 0 routes before
+synchronization; after Controllers returned it synchronized to revision 113
+with 101 VIPs (100 steady + toggle) and 100 steady routes in 2-5 s.
+
+Alert-condition evaluation (`controller_alert_eval.py`) identified the
+affected nodes in every scenario:
+
+- `ArcaLBAgentControllerDisconnected`: lb03 during Controller A outage, lb04
+  during Controller B outage, both Agents during total outage, and lb04 during
+  WAN partition; conditions cleared after recovery.
+- `ArcaLBControllerStorageDown` / `ArcaLBControllerStorageErrors`: both
+  Controllers during the held storage outage, with commit errors and operation
+  errors; storage-down condition cleared after recovery.
+- `ArcaLBAgentSyncStale` / `ArcaLBControllerAgentSyncStale`: lb04 only during
+  the held WAN partition (lb03 stayed fresh); cleared after partition removal.
+- `ArcaLBAgentNACK`: lb03 and lb04 during restore-blocked reconnects, identifying
+  both affected nodes before `restore reconcile`.
+- `ArcaLBControllerDeliverySlow` was validated by unit/rule checks; lab p95
+  delivery remained below the 5 s alert threshold.
+
 ## Raw results and reproduction notes
 
 The test scripts write raw command output and summaries to `RESULTS_DIR`:

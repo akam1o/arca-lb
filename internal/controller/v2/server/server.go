@@ -617,8 +617,12 @@ func (s *Server) Stream(stream pb.AgentService_StreamServer) error {
 		if existing, reportErr := s.store.GetAgentReport(ctx, reg.AgentUUID); reportErr == nil {
 			report.LastSync = existing.LastSync
 		}
-		if _, reportErr := s.store.RecordAgentReport(ctx, report); reportErr != nil {
+		if accepted, reportErr := s.store.RecordAgentReport(ctx, report); reportErr != nil {
 			return mapStoreError(reportErr)
+		} else if accepted {
+			labels := agentLabels(reg)
+			s.metrics.RecordAgentReport(labels, report)
+			s.metrics.RecordAgentNACK(labels)
 		}
 		if err := stream.Send(controllerError("restore_reconciliation_required", message, true)); err != nil {
 			return err
@@ -633,9 +637,13 @@ func (s *Server) Stream(stream pb.AgentService_StreamServer) error {
 		return unavailable(fmt.Errorf("failed to watch configuration: %w", err))
 	}
 
-	lastSentRevision, err := s.sendInitialConfiguration(ctx, stream, reg, hello.GetLastAppliedRevision())
+	lastSentRevision, initialSentAt, err := s.sendInitialConfiguration(ctx, stream, reg, hello.GetLastAppliedRevision())
 	if err != nil {
 		return err
+	}
+	sentAt := make(map[int64]time.Time)
+	if lastSentRevision > 0 && !initialSentAt.IsZero() {
+		sentAt[lastSentRevision] = initialSentAt
 	}
 
 	inCh := make(chan *pb.AgentMessage, 8)
@@ -673,6 +681,7 @@ func (s *Server) Stream(stream pb.AgentService_StreamServer) error {
 				return err
 			}
 			if event.Err != nil {
+				s.metrics.RecordStorageError("watch")
 				if errors.Is(event.Err, store.ErrHistoryLost) {
 					data, err := loadAgentSnapshot(ctx, s.store, reg)
 					if err != nil {
@@ -681,6 +690,7 @@ func (s *Server) Stream(stream pb.AgentService_StreamServer) error {
 						}
 						continue
 					}
+					sentAt[data.Revision] = time.Now()
 					if err := stream.Send(&pb.ControllerMessage{Payload: &pb.ControllerMessage_Snapshot{Snapshot: snapshotDataToProto(data, reg.AgentUUID, reg.NodeName)}}); err != nil {
 						return err
 					}
@@ -692,6 +702,7 @@ func (s *Server) Stream(stream pb.AgentService_StreamServer) error {
 				}
 				continue
 			}
+			s.metrics.SetStorageUp(true)
 			if event.Revision <= lastSentRevision {
 				continue
 			}
@@ -704,6 +715,7 @@ func (s *Server) Stream(stream pb.AgentService_StreamServer) error {
 					lastSentRevision = targetRevision
 					continue
 				}
+				sentAt[targetRevision] = time.Now()
 				if err := stream.Send(&pb.ControllerMessage{Payload: &pb.ControllerMessage_Delta{Delta: delta}}); err != nil {
 					return err
 				}
@@ -724,6 +736,7 @@ func (s *Server) Stream(stream pb.AgentService_StreamServer) error {
 				}
 				continue
 			}
+			sentAt[data.Revision] = time.Now()
 			if err := stream.Send(&pb.ControllerMessage{Payload: &pb.ControllerMessage_Snapshot{Snapshot: snapshotDataToProto(data, reg.AgentUUID, reg.NodeName)}}); err != nil {
 				return err
 			}
@@ -737,7 +750,7 @@ func (s *Server) Stream(stream pb.AgentService_StreamServer) error {
 			}
 			switch payload := msg.Payload.(type) {
 			case *pb.AgentMessage_ApplyResult:
-				if err := s.handleApplyResult(ctx, stream, reg, sessionEpoch, lastSentRevision, payload.ApplyResult); err != nil {
+				if err := s.handleApplyResult(ctx, stream, reg, sessionEpoch, lastSentRevision, sentAt, payload.ApplyResult); err != nil {
 					return err
 				}
 			case *pb.AgentMessage_Heartbeat:
@@ -774,42 +787,44 @@ func (s *Server) validateAgentCredential(ctx context.Context, agentUUID, fingerp
 	return nil
 }
 
-func (s *Server) sendInitialConfiguration(ctx context.Context, stream pb.AgentService_StreamServer, reg *store.AgentRegistration, lastAppliedRevision int64) (int64, error) {
+func (s *Server) sendInitialConfiguration(ctx context.Context, stream pb.AgentService_StreamServer, reg *store.AgentRegistration, lastAppliedRevision int64) (int64, time.Time, error) {
 	currentRevision, err := s.store.GetRevision(ctx)
 	if err != nil {
 		_ = stream.Send(controllerError("snapshot_read_failed", err.Error(), true))
-		return 0, unavailable(fmt.Errorf("failed to read configuration revision: %w", err))
+		return 0, time.Time{}, unavailable(fmt.Errorf("failed to read configuration revision: %w", err))
 	}
 	if lastAppliedRevision > currentRevision {
 		message := fmt.Sprintf("restore reconciliation required: running revision %d ahead of Controller revision %d", lastAppliedRevision, currentRevision)
 		_ = stream.Send(controllerError("restore_reconciliation_required", message, true))
-		return 0, status.Error(codes.FailedPrecondition, message)
+		return 0, time.Time{}, status.Error(codes.FailedPrecondition, message)
 	}
 	if lastAppliedRevision > 0 && lastAppliedRevision <= currentRevision {
 		delta, fallback, err := buildDelta(ctx, s.store, reg.ClusterRef, lastAppliedRevision, currentRevision)
 		if err == nil && !fallback {
+			sentAt := time.Now()
 			if err := stream.Send(&pb.ControllerMessage{Payload: &pb.ControllerMessage_Delta{Delta: delta}}); err != nil {
-				return 0, err
+				return 0, time.Time{}, err
 			}
-			return currentRevision, nil
+			return currentRevision, sentAt, nil
 		}
 		if err != nil && !errors.Is(err, store.ErrHistoryLost) && !fallback {
 			_ = stream.Send(controllerError("snapshot_read_failed", err.Error(), true))
-			return 0, unavailable(fmt.Errorf("failed to build configuration delta: %w", err))
+			return 0, time.Time{}, unavailable(fmt.Errorf("failed to build configuration delta: %w", err))
 		}
 	}
 	data, err := loadAgentSnapshot(ctx, s.store, reg)
 	if err != nil {
 		_ = stream.Send(controllerError("snapshot_read_failed", err.Error(), true))
-		return 0, unavailable(fmt.Errorf("failed to read configuration snapshot: %w", err))
+		return 0, time.Time{}, unavailable(fmt.Errorf("failed to read configuration snapshot: %w", err))
 	}
+	sentAt := time.Now()
 	if err := stream.Send(&pb.ControllerMessage{Payload: &pb.ControllerMessage_Snapshot{Snapshot: snapshotDataToProto(data, reg.AgentUUID, reg.NodeName)}}); err != nil {
-		return 0, err
+		return 0, time.Time{}, err
 	}
-	return data.Revision, nil
+	return data.Revision, sentAt, nil
 }
 
-func (s *Server) handleApplyResult(ctx context.Context, stream pb.AgentService_StreamServer, reg *store.AgentRegistration, sessionEpoch, lastSentRevision int64, result *pb.ApplyResult) error {
+func (s *Server) handleApplyResult(ctx context.Context, stream pb.AgentService_StreamServer, reg *store.AgentRegistration, sessionEpoch, lastSentRevision int64, sentAt map[int64]time.Time, result *pb.ApplyResult) error {
 	if result == nil || result.Revision <= 0 || result.Revision > lastSentRevision {
 		rev := int64(0)
 		if result != nil {
@@ -855,6 +870,14 @@ func (s *Server) handleApplyResult(ctx context.Context, stream pb.AgentService_S
 		}}})
 	}
 	s.metrics.RecordApplyResult(applyStatus)
+	labels := agentLabels(reg)
+	if started, ok := sentAt[result.Revision]; ok {
+		s.metrics.ObserveDelivery(labels, time.Since(started), applyStatus)
+		delete(sentAt, result.Revision)
+	} else if applyStatus == store.ApplyStatusFailed {
+		s.metrics.RecordAgentNACK(labels)
+	}
+	s.metrics.RecordAgentReport(labels, report)
 	return stream.Send(&pb.ControllerMessage{Payload: &pb.ControllerMessage_ApplyAck{ApplyAck: &pb.ApplyAck{
 		Revision: result.Revision, Accepted: true, Message: "recorded",
 	}}})
@@ -883,10 +906,23 @@ func (s *Server) handleHeartbeat(ctx context.Context, stream pb.AgentService_Str
 	if !accepted {
 		return stream.Send(controllerError("stale_session", "a newer Agent session is active", false))
 	}
+	s.metrics.RecordAgentReport(agentLabels(reg), report)
 	return stream.Send(&pb.ControllerMessage{Payload: &pb.ControllerMessage_HeartbeatAck{HeartbeatAck: &pb.HeartbeatAck{
 		Revision:       currentRevision,
 		ResyncRequired: currentRevision != heartbeat.GetAppliedRevision(),
 	}}})
+}
+
+func agentLabels(reg *store.AgentRegistration) controllermetrics.AgentLabels {
+	if reg == nil {
+		return controllermetrics.AgentLabels{}
+	}
+	return controllermetrics.AgentLabels{
+		AgentUUID:  reg.AgentUUID,
+		NodeName:   reg.NodeName,
+		TargetRef:  reg.TargetRef,
+		ClusterRef: reg.ClusterRef,
+	}
 }
 
 func controllerError(code, message string, retryable bool) *pb.ControllerMessage {

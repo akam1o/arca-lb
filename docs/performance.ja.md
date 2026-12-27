@@ -357,6 +357,66 @@ VIP が復元されました。開発中、新しい MySQL データベースへ
 dialect ごとの advisory lock で SQL マイグレーションを直列化し、MySQL/PostgreSQL の
 同時起動統合テストを追加しています。
 
+## v0.25.0 負荷中の復旧・監視・リストア/再起動
+
+v0.25.0 の試験は各ストレージバックエンドで v0.24 の代表構成（固定 GRE4 VIP
+100 個 + 切替 VIP `10.82.0.102`、Active-Active Controller 2 台、実 VPP/FRR の
+systemd Agent 2 台）を使用しました。Controller/WAN の復旧上限は 15 秒、DB
+復旧上限は 30 秒、DB 停止は 35 秒、WAN 分断は 45 秒保持して 30 秒のアラート
+継続時間を検証しました。各シナリオで `recovery_traffic_probe.py` が既存
+keep-alive 接続と新規接続を別々に計測し、失敗 0 件を必須としました。
+
+### 復旧・収束結果（秒）
+
+| バックエンド | Controller A 片系停止 検知 / 復旧 | Controller B 片系停止 検知 / 復旧 | Controller 全停止 検知 / 復旧 | DB 停止復旧 | WAN 分断復旧 | リストア照合復旧 | Agent 再起動同期 |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| etcd | 18 / 3 | 18 / 5 | 19 / 3 | 19 | 3 | 10 | 2 |
+| PostgreSQL | 18 / 3 | 18 / 5 | 19 / 3 | 4 | 4 | 13 | 5 |
+| MySQL | 19 / 3 | 19 / 3 | 18 / 5 | 5 | 4 | 25 | 5 |
+
+全シナリオが事前設定した上限内で収束しました。DB 停止中はコミットが失敗して
+適用されず、メトリクスとアラートが両 Controller を特定し、復旧後に解消しました。
+WAN 分断中は lb03 が更新を受け続け、lb04 は旧 revision のまま通信を継続し、
+両 Agent 経由の通信も継続しました。
+
+### 既存接続・新規接続プローブ（リクエスト数 / 失敗数）
+
+| シナリオ | etcd 新規 / 既存 | PostgreSQL 新規 / 既存 | MySQL 新規 / 既存 |
+| --- | --- | --- | --- |
+| Controller A 片系停止 | 213 / 43、失敗 0 | 217 / 44、失敗 0 | 208 / 43、失敗 0 |
+| Controller B 片系停止 | 229 / 46、失敗 0 | 227 / 45、失敗 0 | 220 / 44、失敗 0 |
+| Controller 全停止 | 219 / 44、失敗 0 | 219 / 44、失敗 0 | 229 / 46、失敗 0 |
+| DB 停止 | 779 / 155、失敗 0 | 454 / 91、失敗 0 | 498 / 102、失敗 0 |
+| WAN 分断 | 512 / 102、失敗 0 | 517 / 103、失敗 0 | 505 / 103、失敗 0 |
+| リストア + Agent 再起動 | 259 / 52、失敗 0 | 279 / 56、失敗 0 | 259 / 58、失敗 0 |
+
+### リストア/再起動と監視の受入結果
+
+全 3 バックエンドで、バックアップ revision 109 を稼働中 Agent revision 110 の
+状態へリストアし、リストア済み Controller が古いスナップショットを阻止して
+`restore reconciliation required` を報告しました。`restore reconcile` は
+`forceSnapshot=true` で revision 111 に進みました。削除 VIP（バックアップ前
+削除の `10.90.0.101`、バックアップ後の更新で失われた `10.90.0.102`、復旧後
+削除の `10.90.0.103`）は VPP/FRR から消えたままでした。Controller 停止中に
+VPP/FRR 状態をクリアした lb04 を再起動したところ、同期前に VIP 0 / 経路 0 で
+広報はなく、Controller 復帰後に revision 113 へ同期し、VIP 101（固定 100 +
+切替）と固定経路 100 を 2〜5 秒で復元しました。
+
+アラート条件評価（`controller_alert_eval.py`）は全シナリオで影響ノードを特定
+しました。
+
+- `ArcaLBAgentControllerDisconnected`：Controller A 停止時の lb03、Controller B
+  停止時の lb04、全停止時の両 Agent、WAN 分断時の lb04 を特定し、復旧後に解消。
+- `ArcaLBControllerStorageDown` / `ArcaLBControllerStorageErrors`：保持した DB
+  停止中に両 Controller を特定し、コミットエラーと操作エラーを検出。DB 復旧後に
+  停止アラートが解消。
+- `ArcaLBAgentSyncStale` / `ArcaLBControllerAgentSyncStale`：保持した WAN 分断中
+  に lb04 のみを特定（lb03 は fresh のまま）。分断解除後に解消。
+- `ArcaLBAgentNACK`：リストア阻止で再接続した lb03 と lb04 を両方特定し、
+  `restore reconcile` 前に影響ノードを確認可能。
+- `ArcaLBControllerDeliverySlow` は単体テスト・ルール検証で確認。ラボの配信 p95
+  は 5 秒しきい値未満でした。
+
 ## 生結果と再現手順の補足
 
 テストスクリプトは `RESULTS_DIR` に生出力とサマリーを保存します。

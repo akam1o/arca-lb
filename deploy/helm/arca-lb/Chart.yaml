@@ -2,8 +2,8 @@ apiVersion: v2
 name: arca-lb
 description: Kubernetes-native L4 load balancer control plane for VPP (Operator + Agent)
 type: application
-version: 0.21.0
-appVersion: "v0.21.0"
+version: 0.22.0
+appVersion: "v0.22.0"
 kubeVersion: ">=1.28.0-0"
 home: https://github.com/akam1o/arca-lb
 sources:

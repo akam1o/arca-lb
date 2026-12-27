@@ -19,7 +19,8 @@
 - **ベアメタル・VM 対応**: Kubernetes なしの Linux ホスト向け systemd パッケージとステートレス Agent
 - **複数 Kubernetes クラスタの横断管理**: 1 つの中央 Controller が、独立した複数 Kubernetes クラスタに Helm で導入した Agent を管理
 - **可観測性**: OpenTelemetry トレース/メトリクス、Prometheus エンドポイント、構造化ログ
-- **OpenStack Octavia 連携**: Octavia プロバイダードライバーによる OpenStack LBaaS API 統合
+- **OpenStack Octavia 連携**: Octavia プロバイダードライバーによる OpenStack LBaaS API 統合（Kubernetes 不要の Controller REST モードを含む）
+- **認証付き Controller REST API**: mTLS で VirtualIP 管理を中央 Controller に直接実行
 
 ## アーキテクチャ
 
@@ -199,6 +200,7 @@ make clean         # ビルド成果物を削除
 - [Controller 高可用性と差分同期](docs/controller-availability.ja.md) - v0.19 Active-Active Controller、セッション epoch、差分同期、障害動作
 - [ベアメタル・VM への展開](docs/bare-metal-vm.ja.md) - v0.20 systemd パッケージ、外部ストレージ、ノード認可、Kubernetes なしの管理
 - [複数 Kubernetes クラスタの横断管理](docs/multi-k8s.ja.md) - v0.21 中央 Controller、Agent のみの Helm 導入、Status 鮮度、障害復旧収束
+- [認証付き Controller REST API と Octavia 直接連携](docs/controller-rest.ja.md) - v0.22 mTLS REST API、所有元/冪等性、Kubernetes 不要の Octavia Controller モード
 - [可観測性と運用手順](docs/observability.ja.md) - メトリクス、アラート、ダッシュボード、復旧手順、診断
 - [性能とスケーラビリティの検証](docs/performance.ja.md) - 負荷試験手順、実測値、ボトルネック、検証済み範囲
 - [セキュリティ強化](docs/security.ja.md) - RBAC、コンテナ強化、NetworkPolicy、SBOM、署名済みイメージ

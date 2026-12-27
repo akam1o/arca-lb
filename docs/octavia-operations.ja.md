@@ -63,6 +63,24 @@ kubectl get virtualip -n arca-lb-system <virtualip-name> \
   -o jsonpath='{range .status.conditions[?(@.type=="RouteAdvertised")]}{.status}{"\t"}{.reason}{"\t"}{.message}{"\n"}{end}'
 ```
 
+Controller モード（`connection_mode = controller`、v0.22.0 以降）では Kubernetes
+ではなく認証付き Controller REST API を使用します。
+
+```bash
+curl --cacert /etc/octavia/controller-ca.crt \
+  --cert /etc/octavia/octavia-driver.crt \
+  --key /etc/octavia/octavia-driver.key \
+  https://controller.example.test:9444/api/v1/vips/default/<virtualip-name>/status | jq '.status'
+```
+
+集約ステータスには Kubernetes と同じ `Ready` / `Serving` / `RouteAdvertised` /
+`DataPlaneReady` Condition、`observedGeneration`、`healthyBackends` /
+`totalBackends`、Agent ごとのレポート鮮度と最終同期時刻が含まれます。古い
+Agent レポートは `Unknown` / `AgentStatusExpired` となり、ドライバーは
+degraded な operating status に対応付けます。詳細は
+[認証付き Controller REST API と Octavia 直接連携](./controller-rest.ja.md) を
+参照してください。
+
 ## route ERROR の切り分け
 
 `RouteAdvertised=Unknown` / `RouteUpdateFailed` の場合は、まず agent ログを確認します。
@@ -159,4 +177,4 @@ vtysh -c "configure terminal" \
 - `OFFLINE` は常に障害ではありません。backend が 0 件、draining 中、または admin_state_down により意図的に転送対象がない場合にも発生します。
 - `RouteAdvertised=False` は「経路が不要な状態」のことがあります。`Serving=False` かつ healthy backend がない場合は、経路 withdraw が期待動作です。
 - `RouteAdvertised=Unknown` / `RouteUpdateFailed` は運用対応が必要です。healthy backend があるのに VIP へ到達できない可能性があります。
-- `observedGeneration` が `metadata.generation` と一致しない Condition は古い状態です。Octavia driver は古い世代の状態を Octavia に同期しません。
+- `observedGeneration` が `metadata.generation` と一致しない Condition は古い状態です。Octavia driver は古い世代の状態を Octavia に同期しません。Controller モードでは、設定変更が保留中の間はクラスタ Agent が現在設定を報告するまで `status.observedGeneration` が `metadata.generation` より遅れ、古い Agent レポートは `Unknown` / `AgentStatusExpired` になります。

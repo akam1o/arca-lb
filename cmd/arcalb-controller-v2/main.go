@@ -99,12 +99,23 @@ func run() int {
 		logger.Error("failed to create Controller server", "error", err)
 		return 1
 	}
+	restSrv, err := server.NewRESTServer(cfg, srv, logger)
+	if err != nil {
+		logger.Error("failed to create Controller REST server", "error", err)
+		return 1
+	}
 
-	errCh := make(chan error, 1)
+	errCh := make(chan error, 2)
 	go func() {
 		logger.Info("starting arca-lb controller", "listen", cfg.GRPC.ListenAddress)
 		errCh <- srv.Start()
 	}()
+	if restSrv != nil {
+		go func() {
+			logger.Info("starting arca-lb Controller REST API", "listen", cfg.REST.ListenAddress)
+			errCh <- restSrv.Start()
+		}()
+	}
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
@@ -121,6 +132,11 @@ func run() int {
 
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer shutdownCancel()
+	if restSrv != nil {
+		if err := restSrv.Stop(shutdownCtx); err != nil {
+			logger.Warn("failed to stop REST server gracefully", "error", err)
+		}
+	}
 	if err := srv.Stop(shutdownCtx); err != nil {
 		logger.Warn("failed to stop gRPC server gracefully", "error", err)
 	}

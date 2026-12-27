@@ -6,9 +6,16 @@ For operational checks, `RouteAdvertised` / route ERROR troubleshooting, and rec
 
 ## Overview
 
-arca-lb provides an Octavia provider driver that translates OpenStack load balancer API operations into VirtualIP custom resource operations on a Kubernetes cluster. This enables OpenStack users to provision high-performance VPP-based L3DSR load balancers through the standard Octavia API.
+arca-lb provides an Octavia provider driver that translates OpenStack load balancer API operations into VirtualIP operations. It supports two connection modes:
+
+- `connection_mode = kubernetes` (default): operate VirtualIP custom resources through the Kubernetes API.
+- `connection_mode = controller` (v0.22.0+): call the authenticated Controller REST API directly without Kubernetes.
+
+This enables OpenStack users to provision high-performance VPP-based L3DSR load balancers through the standard Octavia API.
 
 ### Architecture
+
+Kubernetes mode (default):
 
 ```
 OpenStack Tenant (API / Horizon / CLI)
@@ -31,6 +38,30 @@ OpenStack Tenant (API / Horizon / CLI)
    (Status)        (VPP + FRR)
 ```
 
+Controller mode (`connection_mode = controller`, v0.22.0+):
+
+```
+OpenStack Tenant (API / Horizon / CLI)
+         │
+         ▼
+┌─────────────────────────────┐
+│   Octavia API               │
+│   └─ arca driver  ◄────────│── octavia-arca-driver (Python)
+└─────────┬───────────────────┘
+          │ HTTPS + mTLS (Controller REST API)
+          ▼
+┌─────────────────────────────┐
+│   arca-lb-controller-v2     │
+│   REST API + storage        │
+└──────┬──────────────┬───────┘
+       │              │
+       ▼              ▼
+   etcd / SQL     Agents (VM / BareMetal / Kubernetes)
+                   (VPP + FRR)
+```
+
+See [Authenticated Controller REST API and Direct Octavia Integration](./controller-rest.md) for the REST API, authentication, ownership and retry semantics.
+
 ### Concept Mapping
 
 | Octavia | arca-lb VirtualIP | Notes |
@@ -47,8 +78,10 @@ Positive member weights in the 1-100 range, including unequal values, are accept
 ## Prerequisites
 
 - OpenStack with Octavia deployed (Zed or later recommended)
-- Kubernetes cluster with arca-lb operator and agent running
-- Network connectivity between Octavia API host and Kubernetes API server
+- One of:
+  - Kubernetes mode: Kubernetes cluster with arca-lb Operator and Agent running
+  - Controller mode: `arcalb-controller-v2` with REST enabled, external etcd/SQL storage and registered Agents (Kubernetes not required)
+- Network connectivity from the Octavia API host to the Kubernetes API server (Kubernetes mode) or Controller REST port (Controller mode)
 - Python 3.9+
 
 ## Installation
@@ -76,11 +109,22 @@ enabled_provider_drivers = amphora:The Octavia Amphora driver., arca:ArcaLB VPP-
 default_provider_driver = amphora
 
 [driver_arca]
-# Path to kubeconfig file. Leave empty for in-cluster config.
+# Connection mode: kubernetes (default) or controller (v0.22.0+).
+connection_mode = kubernetes
+
+# Kubernetes mode: path to kubeconfig file. Leave empty for in-cluster config.
 kubernetes_config = /etc/octavia/kubeconfig
 
-# Kubernetes namespace where VirtualIP resources are created.
+# Kubernetes mode: namespace where VirtualIP resources are created.
+# Controller mode: REST namespace (use a namespace allowed by the LBCluster).
 namespace = arca-lb-system
+
+# Controller mode: authenticated Controller REST API (mutual TLS).
+controller_endpoint = https://controller.example.test:9444
+controller_ca_file = /etc/octavia/controller-ca.crt
+controller_cert_file = /etc/octavia/octavia-driver.crt
+controller_key_file = /etc/octavia/octavia-driver.key
+controller_timeout = 10
 
 # Default encapsulation type (GRE4, GRE6, L3DSR, NAT4, NAT6).
 default_encap_type = L3DSR
@@ -95,12 +139,21 @@ default_cluster_ref = default
 status_sync_interval = 10
 ```
 
-The standard setup keeps Octavia-created `VirtualIP` resources and arca-lb
-components in the same `arca-lb-system` namespace. You can override
+The standard Kubernetes setup keeps Octavia-created `VirtualIP` resources and
+arca-lb components in the same `arca-lb-system` namespace. You can override
 `driver_arca.namespace` when you intentionally want to isolate Octavia-managed
 resources.
 
-### 3. Set up Kubernetes access
+For Controller mode, set `connection_mode = controller`, configure the four
+`controller_*` settings, and choose a REST `namespace` that the target
+`LBCluster` allows (for example `default`). The driver certificate identity
+must be allowed by `rest.allowedIdentities` on the Controller, and the
+VirtualIP owner becomes `rest:<identity>` (for example
+`rest:octavia-driver`). See
+[Authenticated Controller REST API and Direct Octavia Integration](./controller-rest.md)
+for the full configuration and security model.
+
+### 3. Set up Kubernetes access (Kubernetes mode only)
 
 Create a kubeconfig with appropriate RBAC permissions:
 
@@ -146,6 +199,11 @@ roleRef:
 ```bash
 kubectl apply -f octavia-rbac.yaml
 ```
+
+Controller mode does not need a kubeconfig or Kubernetes RBAC; instead install
+the Controller client CA and an Octavia driver client certificate/key readable
+by the Octavia API service, and add the driver identity to
+`rest.allowedIdentities` in the Controller configuration.
 
 ### 4. Restart Octavia API
 
@@ -227,6 +285,8 @@ openstack loadbalancer healthmonitor create \
 
 ### Verify the VirtualIP was created
 
+In Kubernetes mode:
+
 ```bash
 kubectl get virtualips -n arca-lb-system
 ```
@@ -237,6 +297,21 @@ Expected output:
 NAME                       ADDRESS        PORT   PROTOCOL   HEALTHY   TOTAL   AGE
 octavia-xxxxxxxx-yyyyyyyy  203.0.113.10   80     TCP        2         2       30s
 ```
+
+In Controller mode, query the Controller REST API with an allowed client
+certificate:
+
+```bash
+curl --cacert /etc/octavia/controller-ca.crt \
+  --cert /etc/octavia/octavia-driver.crt \
+  --key /etc/octavia/octavia-driver.key \
+  https://controller.example.test:9444/api/v1/vips/default/octavia-xxxxxxxx-yyyyyyyy/status
+```
+
+The response includes the stored annotations, `owner` (`rest:octavia-driver`),
+Agent report freshness and aggregated `Ready` / `Serving` /
+`RouteAdvertised` / `DataPlaneReady` conditions. See
+[Authenticated Controller REST API and Direct Octavia Integration](./controller-rest.md).
 
 ### Using flavors for encapsulation settings
 
@@ -300,13 +375,14 @@ destination cluster. See [Multiple LB Clusters](./multi-cluster.md).
 ### VirtualIP not created
 
 1. Check the Octavia API logs for errors from the arca driver
-2. Verify Kubernetes connectivity: `kubectl --kubeconfig /etc/octavia/kubeconfig get virtualips -n arca-lb-system`
-3. Check RBAC permissions for the service account
+2. In Kubernetes mode, verify Kubernetes connectivity (`kubectl --kubeconfig /etc/octavia/kubeconfig get virtualips -n arca-lb-system`) and the service account RBAC permissions
+3. In Controller mode, verify the REST endpoint is reachable over mTLS, the certificate identity is in `rest.allowedIdentities`, and the chosen `namespace` / `clusterRef` / VIP address satisfy the LBCluster placement rules
+4. In Controller mode, confirm owner protection: a VirtualIP created by another REST identity or by gRPC management cannot be overwritten (`403` / `PermissionDenied`)
 
 ### VirtualIP created but not programmed
 
-1. Check the arca-lb agent logs: `kubectl logs -n arca-lb-system -l app.kubernetes.io/name=arca-lb-agent`
-2. Verify CRD status: `kubectl describe virtualip -n arca-lb-system <name>`
+1. In Kubernetes mode, check arca-lb Agent logs (`kubectl logs -n arca-lb-system -l app.kubernetes.io/name=arca-lb-agent`); in Controller mode check the systemd Agent logs on the LB nodes
+2. Check status: `kubectl describe virtualip -n arca-lb-system <name>` (Kubernetes mode) or the Controller REST `/status` endpoint (Controller mode)
 3. Check VPP status: `vppctl show lb vip verbose`
 
 For FRR route advertisement issues and Octavia `operating_status=ERROR` troubleshooting, see the [Octavia Operations Guide](./octavia-operations.md).
@@ -314,5 +390,5 @@ For FRR route advertisement issues and Octavia `operating_status=ERROR` troubles
 ### Status not syncing to Octavia
 
 1. Verify `status_sync_interval` in `octavia.conf`
-2. Check that the VirtualIP has the `Ready` condition set
-3. Review the driver logs for status update errors
+2. Check that the VirtualIP has the `Ready` condition set (Kubernetes mode) or that the REST status reports `status.ready=true` with fresh Agent reports (Controller mode)
+3. Review the driver logs for status update errors; in Controller mode verify `metadata.generation` and `status.observedGeneration` converge after Agent apply

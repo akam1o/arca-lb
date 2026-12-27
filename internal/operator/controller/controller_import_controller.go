@@ -234,6 +234,12 @@ func virtualIPToProto(vip *v1alpha1.VirtualIP, clusterRef, owner string) *pb.Vir
 		Protocol:   string(vip.Spec.Protocol),
 		EncapType:  string(vip.Spec.EncapType),
 	}
+	if len(vip.Annotations) > 0 {
+		out.Annotations = make(map[string]string, len(vip.Annotations))
+		for key, value := range vip.Annotations {
+			out.Annotations[key] = value
+		}
+	}
 	if vip.Spec.DSCP != nil {
 		dscp := uint32(*vip.Spec.DSCP)
 		out.Dscp = &dscp

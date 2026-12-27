@@ -101,14 +101,15 @@ func clusterFromProto(cluster *pb.LBClusterConfig) (store.LBCluster, error) {
 
 func vipToProto(vip store.VirtualIP) *pb.VirtualIPConfig {
 	out := &pb.VirtualIPConfig{
-		Namespace:  vip.Namespace,
-		Name:       vip.Name,
-		ClusterRef: store.EffectiveClusterRef(vip.ClusterRef),
-		Owner:      vip.Owner,
-		Address:    vip.Spec.Address,
-		Port:       int32(vip.Spec.Port),
-		Protocol:   string(vip.Spec.Protocol),
-		EncapType:  string(vip.Spec.EncapType),
+		Namespace:   vip.Namespace,
+		Name:        vip.Name,
+		ClusterRef:  store.EffectiveClusterRef(vip.ClusterRef),
+		Owner:       vip.Owner,
+		Address:     vip.Spec.Address,
+		Port:        int32(vip.Spec.Port),
+		Protocol:    string(vip.Spec.Protocol),
+		EncapType:   string(vip.Spec.EncapType),
+		Annotations: cloneStringMap(vip.Annotations),
 	}
 	if vip.Spec.DSCP != nil {
 		dscp := uint32(*vip.Spec.DSCP)
@@ -211,12 +212,24 @@ func vipFromProto(vip *pb.VirtualIPConfig) (store.VirtualIP, error) {
 		return store.VirtualIP{}, fmt.Errorf("vip %s/%s: %w", vip.Namespace, vip.Name, err)
 	}
 	return store.VirtualIP{
-		Namespace:  vip.Namespace,
-		Name:       vip.Name,
-		ClusterRef: clusterRef,
-		Owner:      vip.Owner,
-		Spec:       spec,
+		Namespace:   vip.Namespace,
+		Name:        vip.Name,
+		ClusterRef:  clusterRef,
+		Owner:       vip.Owner,
+		Annotations: cloneStringMap(vip.Annotations),
+		Spec:        spec,
 	}, nil
+}
+
+func cloneStringMap(in map[string]string) map[string]string {
+	if in == nil {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for key, value := range in {
+		out[key] = value
+	}
+	return out
 }
 
 func agentToProto(agent store.AgentRegistration) *pb.AgentRegistration {

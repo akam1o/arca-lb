@@ -245,6 +245,29 @@ is isolated, and deletion reconciliation after reconnection. It restores
 cluster A's CRD-source workloads and rejoins `lb03`/`lb04` on exit unless
 `KEEP_LAB=1`. See [Management Across Kubernetes Clusters](./multi-k8s.md).
 
+For v0.22.0 OpenStack Octavia and authenticated REST API acceptance without
+Kubernetes (requires `ENABLE_MULTI_CLUSTER=1` lab, built packages
+`VERSION=v0.22.0-rc1`, Docker on `arcalb-cp`, and the local
+`octavia-driver/.venv`):
+
+```bash
+VERSION=v0.22.0-rc1 make packages
+./test/e2e/proxmox/rest-octavia-tests.sh
+```
+
+The script starts the Controller package on `pve01` with gRPC `:9443` and
+REST `:9444` over mTLS, external etcd on `arcalb-cp`, and VPP/FRR Agents on
+`lb03`/`lb04` outside Kubernetes. It verifies REST CRUD, allowed identities,
+ownership isolation, idempotent create/delete retries, stale revision
+conflicts, placement rejection and Agent status queries. It then runs the real
+Octavia provider driver in `connection_mode = controller` through the
+Controller REST API (via an SSH tunnel), verifies GRE4 traffic through both
+backends, retries listener creation without duplicating the VIP, checks
+cross-owner rejection from REST and gRPC management, updates member weight,
+member set and health monitor, and deletes the VIP with VPP/FRR/BGP cleanup.
+It restores `k3s-agent` on `lb03`/`lb04` on exit unless `KEEP_LAB=1`. See
+[Authenticated Controller REST API and Direct Octavia Integration](./controller-rest.md).
+
 For v0.12.0 HA Operator failover (leader Lease handoff, VIP traffic continuity,
 and status reconciliation) and Helm chart validation:
 
@@ -335,6 +358,29 @@ and [Security Hardening](./security.md) for the hardened Agent verification.
     VIP failed, `lastSyncUnixNano` advanced, and total reconnection convergence
     was 5 s.
 
+- v0.22.0 `rest-octavia-tests.sh` passed without Kubernetes using Controller
+  `v0.22.0-rc1`, external etcd on `arcalb-cp`, and systemd VPP/FRR Agents on
+  `lb03`/`lb04` (`k3s-agent` stopped):
+  - REST over mTLS rejected an unlisted identity (`403`), created a VIP with
+    annotations and owner `rest:rest-client` (`201`), replayed the same
+    `Idempotency-Key` idempotently (`200`, unchanged revision), rejected
+    duplicate/key reuse (`409`), placement violations (`400`) and cross-owner
+    updates/deletes (`403`); owner update applied, stale `resourceVersion`
+    returned `409`, status became ready with both Agents fresh, and delete was
+    idempotent (`204`, then `404`).
+  - The real Octavia provider driver in Controller mode created a GRE4 VIP via
+    the REST API with owner `rest:octavia-driver`; lb03/lb04 VPP and FRR plus
+    client BGP converged in 0–1 s, and HTTP traffic reached both backends.
+    Listener create retry kept exactly one VIP, REST and gRPC management
+    rejected cross-owner deletion (`403` / `PermissionDenied`), and
+    cross-cluster address conflict was rejected.
+  - Member weight (`5`), member removal/restore and health-monitor interval
+    updates converged with traffic preserved (0 s wait for client HTTP after
+    each update); member removal shifted all traffic to the remaining backend
+    and restore returned traffic to both backends. Driver deletion removed the
+    Controller VIP, VPP/FRR/BGP state in 0–1 s, and client traffic failed
+    within 2 s.
+
 ### Destroy the lab
 
 ```bash
@@ -363,6 +409,8 @@ REMOVE_BRIDGE=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.s
 | `test/e2e/proxmox/multi-cluster-tests.sh` | v0.15.0 multi-LB-cluster placement, isolation, migration and failure recovery |
 | `test/e2e/proxmox/baremetal-vm-tests.sh` | v0.20.0 bare-metal/VM systemd packages, CRUD, authorization, reboot, upgrade and rollback |
 | `test/e2e/proxmox/multi-k8s-tests.sh` | v0.21.0 two Kubernetes clusters, Agent-only Helm, status freshness and outage reconciliation |
+| `test/e2e/proxmox/rest-octavia-tests.sh` | v0.22.0 authenticated REST API and direct Octavia Controller mode without Kubernetes |
+| `test/e2e/proxmox/octavia-controller-acceptance.py` | Octavia driver acceptance helper used by `rest-octavia-tests.sh` |
 | `test/helm/chart-test.sh` | Helm chart lint/render/HA/security validation |
 | `test/e2e/proxmox/conn_probe.py` | Keep-alive connection probe used by failure tests |
 | `test/e2e/proxmox/destroy-lab.sh` | Destroy lab VMs |

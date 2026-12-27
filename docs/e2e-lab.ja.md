@@ -237,6 +237,28 @@ Agent のみを Helm で導入します。1 target 上の複数 LBCluster、別 
 `lb03`/`lb04` を再参加させます（`KEEP_LAB=1` で保持）。詳細は
 [複数 Kubernetes クラスタの横断管理](./multi-k8s.ja.md) を参照してください。
 
+v0.22.0 の Kubernetes なしの OpenStack Octavia / 認証付き REST API 受け入れ
+試験（`ENABLE_MULTI_CLUSTER=1` ラボ、`VERSION=v0.22.0-rc1` のパッケージ、
+`arcalb-cp` の Docker、ローカルの `octavia-driver/.venv` が必要）:
+
+```bash
+VERSION=v0.22.0-rc1 make packages
+./test/e2e/proxmox/rest-octavia-tests.sh
+```
+
+スクリプトは `pve01` で gRPC `:9443` と REST `:9444` を mTLS で提供する
+Controller パッケージ、`arcalb-cp` の外部 etcd、Kubernetes 外の `lb03`/`lb04`
+で VPP/FRR Agent を起動します。REST の CRUD、許可識別子、所有元分離、作成/
+削除の冪等再試行、古いリビジョン競合、配置拒否、Agent 状態照会を確認します。
+続いて実際の Octavia プロバイダードライバーを `connection_mode = controller`
+で Controller REST API に対して実行し（SSH トンネル経由）、両バックエンドへの
+GRE4 通信、リスナー作成再試行で重複しないこと、REST/gRPC 管理からの別所有元
+削除拒否、メンバー weight・メンバー構成・ヘルスモニター更新、VIP 削除後の
+VPP/FRR/BGP クリーンアップを検証します。終了時は `KEEP_LAB=1` でない限り
+`lb03`/`lb04` の `k3s-agent` を復元します。詳細は
+[認証付き Controller REST API と Octavia 直接連携](./controller-rest.ja.md) を
+参照してください。
+
 v0.12.0 の HA Operator フェイルオーバー（leader Lease の切替、VIP 通信継続、
 status reconcile）と Helm chart 検証は次で実行します。
 
@@ -293,6 +315,25 @@ Helm の導入/アップグレード/ロールバックは [インストール�
   - `lb03`/`lb04` → `pve01:9443` を遮断すると Agent `/status` は即座に `connected=false`、4–5 秒で `status_fresh=false`、Controller レポートは 0–3 秒で stale、クラスタ B の転送は継続。クラスタ A の VIP 更新は 1 秒で適用され通信継続、osaka VIP 削除は保留され旧 VIP が転送継続。
   - 回線復旧後、osaka の両 Agent が 0–1 秒で revision 10 に収束しレポートが fresh、VPP/FRR/BGP 状態を 0–1 秒で削除、削除 VIP への通信が失敗、`lastSyncUnixNano` が進み、再接続収束は合計 5 秒。
 
+- v0.22.0 の `rest-octavia-tests.sh` が Kubernetes なしで PASS。Controller
+  `v0.22.0-rc1`、`arcalb-cp` の外部 etcd、`lb03`/`lb04` の systemd VPP/FRR
+  Agent（`k3s-agent` 停止）で検証:
+  - mTLS REST は未許可識別子を `403` で拒否し、アノテーション付き VIP を
+    owner `rest:rest-client` で作成（`201`）。同じ `Idempotency-Key` の再送は
+    冪等（`200`、リビジョン不変）、重複/キー再利用は `409`、配置違反は `400`、
+    別所有元の更新・削除は `403`。所有元による更新適用、古い `resourceVersion`
+    は `409`、両 Agent fresh で status ready、削除は冪等（`204` の後 `404`）。
+  - 実際の Octavia プロバイダードライバーが Controller モードで REST 経由で
+    GRE4 VIP を作成（owner `rest:octavia-driver`）。lb03/lb04 の VPP/FRR と
+    クライアント BGP は 0–1 秒で収束し、HTTP 通信は両バックエンドに到達。
+    リスナー作成再試行でも VIP は 1 つのまま、REST と gRPC 管理の別所有元
+    削除は `403` / `PermissionDenied`、別クラスタとのアドレス競合も拒否。
+  - メンバー weight（`5`）、メンバー削除/復元、ヘルスモニター間隔の更新は
+    通信を維持して収束（各更新後のクライアント HTTP 待ち 0 秒）。メンバー
+    削除で残存バックエンドのみへ通信が移り、復元で両バックエンドへ戻った。
+    ドライバー削除で Controller VIP と VPP/FRR/BGP 状態が 0–1 秒で除去され、
+    クライアント通信は 2 秒以内に失敗。
+
 ### ラボ削除
 
 ```bash
@@ -321,6 +362,8 @@ REMOVE_BRIDGE=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.s
 | `test/e2e/proxmox/multi-cluster-tests.sh` | v0.15.0 複数 LB クラスタの配置・分離・移行・障害復旧検証 |
 | `test/e2e/proxmox/baremetal-vm-tests.sh` | v0.20.0 ベアメタル/VM の systemd パッケージ、CRUD、認可、再起動、更新・切り戻し検証 |
 | `test/e2e/proxmox/multi-k8s-tests.sh` | v0.21.0 2 Kubernetes クラスタ、Agent のみの Helm、Status 鮮度、障害復旧収束検証 |
+| `test/e2e/proxmox/rest-octavia-tests.sh` | v0.22.0 認証付き REST API と Kubernetes 不要の Octavia Controller モード検証 |
+| `test/e2e/proxmox/octavia-controller-acceptance.py` | `rest-octavia-tests.sh` が使う Octavia ドライバー受け入れヘルパー |
 | `test/helm/chart-test.sh` | Helm chart の lint/render/HA/セキュリティ検証 |
 | `test/e2e/proxmox/conn_probe.py` | 障害テスト用 keep-alive 接続プローブ |
 | `test/e2e/proxmox/destroy-lab.sh` | ラボ VM の削除 |

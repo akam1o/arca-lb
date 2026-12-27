@@ -133,8 +133,8 @@ P0 covers top priorities and mandatory release criteria. P1 covers production re
 
 ## v0.22.0: OpenStack integration and REST API
 
-- [ ] Connect the Octavia driver and authenticated REST API directly to the Controller. Test VIP creation, updates, deletion, status queries and retries without Kubernetes.
-- [ ] **Acceptance:** Apply the same placement rules to Operator, Octavia and REST requests. Reject cross-owner changes and deletions and prevent duplicate creation on retries.
+- [x] Connect the Octavia driver and authenticated REST API directly to the Controller. Test VIP creation, updates, deletion, status queries and retries without Kubernetes. Added the mTLS HTTPS REST API (`rest.listenAddress`, `rest.allowedIdentities`) with CRUD/status/revision endpoints, annotations in the store/proto, identity-derived ownership (`rest:<identity>`), `Idempotency-Key`/CAS retries, and Octavia driver `connection_mode = controller` using a direct Controller REST client and status watcher. See [Authenticated Controller REST API and Direct Octavia Integration](docs/controller-rest.md).
+- [x] **Acceptance:** Apply the same placement rules to Operator, Octavia and REST requests. Reject cross-owner changes and deletions and prevent duplicate creation on retries. Operator `ImportSnapshot`, gRPC management, REST and Octavia share placement validation and ownership enforcement; REST/gRPC/Operator reject cross-owner mutations and REST retries/duplicate creates are idempotent or conflict without duplicating VIPs. `rest-octavia-tests.sh` passed without Kubernetes against Controller `v0.22.0-rc1`, external etcd and two systemd VPP/FRR Agents with real GRE4 traffic, Octavia driver updates/retries/deletion and REST/gRPC cross-owner checks.
 
 ## v0.23.0: Security, disaster recovery, compatibility and upgrades
 

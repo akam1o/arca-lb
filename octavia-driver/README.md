@@ -2,7 +2,7 @@
 
 Octavia provider driver for [ArcaLB](https://github.com/akam1o/arca-lb) — a high-performance VPP-based L3DSR load balancer.
 
-This driver enables OpenStack users to provision arca-lb load balancers through the standard Octavia API by translating Octavia operations into VirtualIP custom resources on a Kubernetes cluster.
+This driver enables OpenStack users to provision arca-lb load balancers through the standard Octavia API. It supports Kubernetes CRD mode (`connection_mode = kubernetes`, default) and direct Controller REST mode (`connection_mode = controller`, v0.22.0+) without Kubernetes.
 
 ## Quick Start
 
@@ -17,8 +17,19 @@ Add to `/etc/octavia/octavia.conf`:
 enabled_provider_drivers = amphora:The Octavia Amphora driver., arca:ArcaLB VPP-based L3DSR LB driver.
 
 [driver_arca]
+# Kubernetes mode (default):
+connection_mode = kubernetes
 kubernetes_config = /etc/octavia/kubeconfig
 namespace = arca-lb-system
+
+# Or direct Controller mode without Kubernetes:
+# connection_mode = controller
+# controller_endpoint = https://controller.example.test:9444
+# controller_ca_file = /etc/octavia/controller-ca.crt
+# controller_cert_file = /etc/octavia/octavia-driver.crt
+# controller_key_file = /etc/octavia/octavia-driver.key
+# namespace = default
+# default_cluster_ref = vm-edge
 ```
 
 Restart Octavia API and verify:
@@ -27,7 +38,9 @@ Restart Octavia API and verify:
 openstack loadbalancer provider list
 ```
 
-See [docs/octavia.md](../docs/octavia.md) for setup documentation and
+See [docs/octavia.md](../docs/octavia.md) for setup documentation,
+[docs/controller-rest.md](../docs/controller-rest.md) for the direct Controller
+REST API and Octavia Controller mode, and
 [docs/octavia-operations.md](../docs/octavia-operations.md) for operational
 checks and route ERROR recovery.
 

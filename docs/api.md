@@ -398,3 +398,21 @@ spec:
     - address: 10.0.4.1
     - address: 10.0.4.2
 ```
+
+The central Controller also exposes an authenticated HTTPS REST API for
+VirtualIP management without Kubernetes. It uses mutual TLS with the
+Controller client CA, derives resource ownership from the client certificate
+identity (`rest:<identity>`), and shares placement, ownership, revisioning and
+idempotency with Operator imports and gRPC management.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/v1/revision` | Current configuration revision |
+| `GET` | `/api/v1/vips` | List VirtualIPs (optional `?cluster_ref=`) |
+| `POST` | `/api/v1/vips` | Create (supports `Idempotency-Key`) |
+| `GET` | `/api/v1/vips/{namespace}/{name}` | Get |
+| `PUT` | `/api/v1/vips/{namespace}/{name}` | Update (supports `resourceVersion`/`If-Match`) |
+| `DELETE` | `/api/v1/vips/{namespace}/{name}` | Delete (idempotent) |
+| `GET` | `/api/v1/vips/{namespace}/{name}/status` | Aggregated Agent status |
+
+See [Authenticated Controller REST API and Direct Octavia Integration](./controller-rest.md) for the complete request/response schema, status conditions, error mapping, Octavia Controller mode and verification.

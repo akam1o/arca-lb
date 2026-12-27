@@ -63,6 +63,23 @@ kubectl get virtualip -n arca-lb-system <virtualip-name> \
   -o jsonpath='{range .status.conditions[?(@.type=="RouteAdvertised")]}{.status}{"\t"}{.reason}{"\t"}{.message}{"\n"}{end}'
 ```
 
+In Controller mode (`connection_mode = controller`, v0.22.0+), use the
+authenticated Controller REST API instead of Kubernetes:
+
+```bash
+curl --cacert /etc/octavia/controller-ca.crt \
+  --cert /etc/octavia/octavia-driver.crt \
+  --key /etc/octavia/octavia-driver.key \
+  https://controller.example.test:9444/api/v1/vips/default/<virtualip-name>/status | jq '.status'
+```
+
+The aggregated status includes the same `Ready` / `Serving` /
+`RouteAdvertised` / `DataPlaneReady` conditions, `observedGeneration`,
+`healthyBackends` / `totalBackends`, per-Agent report freshness and last sync
+time. A stale Agent report appears as `Unknown` with reason
+`AgentStatusExpired` and is mapped by the driver to a degraded operating
+status. See [Authenticated Controller REST API and Direct Octavia Integration](./controller-rest.md).
+
 ## Troubleshooting Route ERROR
 
 For `RouteAdvertised=Unknown` / `RouteUpdateFailed`, start with the agent logs.
@@ -160,4 +177,4 @@ After manual intervention, restore the agent's ability to execute `vtysh`. Other
 - `OFFLINE` is not always a failure. It is expected when there are no backends, all members are draining, or admin_state_down leaves no active forwarding target.
 - `RouteAdvertised=False` can be expected. If `Serving=False` and there are no healthy backends, route withdrawal is the intended behavior.
 - `RouteAdvertised=Unknown` / `RouteUpdateFailed` requires operator action. If healthy backends exist, the VIP may be unreachable.
-- Conditions whose `observedGeneration` does not match `metadata.generation` are stale. The Octavia driver does not sync stale-generation status back to Octavia.
+- Conditions whose `observedGeneration` does not match `metadata.generation` are stale. The Octavia driver does not sync stale-generation status back to Octavia. In Controller mode, a pending configuration change keeps `status.observedGeneration` behind `metadata.generation` until the cluster Agents report the current configuration; stale Agent reports use `Unknown` / `AgentStatusExpired`.

@@ -58,11 +58,12 @@ type LBCluster struct {
 
 // VirtualIP is a stored VirtualIP configuration and its ownership metadata.
 type VirtualIP struct {
-	Namespace  string                 `json:"namespace"`
-	Name       string                 `json:"name"`
-	ClusterRef string                 `json:"clusterRef"`
-	Owner      string                 `json:"owner,omitempty"`
-	Spec       v1alpha1.VirtualIPSpec `json:"spec"`
+	Namespace   string                 `json:"namespace"`
+	Name        string                 `json:"name"`
+	ClusterRef  string                 `json:"clusterRef"`
+	Owner       string                 `json:"owner,omitempty"`
+	Annotations map[string]string      `json:"annotations,omitempty"`
+	Spec        v1alpha1.VirtualIPSpec `json:"spec"`
 }
 
 // VIPKey identifies a namespaced VirtualIP.
@@ -273,10 +274,17 @@ func ImportSnapshot(ctx context.Context, s Store, source string, target Deployme
 	target.Owner = source
 	changes.TargetsPut = append(changes.TargetsPut, target)
 
+	existingClustersByName := make(map[string]LBCluster, len(existingClusters))
+	for _, cluster := range existingClusters {
+		existingClustersByName[cluster.Name] = cluster
+	}
 	desiredClusters := make(map[string]LBCluster, len(clusters))
 	for _, cluster := range clusters {
 		if cluster.Owner != "" && cluster.Owner != source {
 			return ImportResult{}, fmt.Errorf("%w: cluster %q is owned by %q", ErrConflict, cluster.Name, cluster.Owner)
+		}
+		if existing, ok := existingClustersByName[cluster.Name]; ok && existing.Owner != "" && existing.Owner != source {
+			return ImportResult{}, fmt.Errorf("%w: cluster %q is owned by %q", ErrConflict, cluster.Name, existing.Owner)
 		}
 		cluster.Owner = source
 		desiredClusters[cluster.Name] = cluster
@@ -302,13 +310,20 @@ func ImportSnapshot(ctx context.Context, s Store, source string, target Deployme
 		}
 	}
 
+	existingVIPsByKey := make(map[VIPKey]VirtualIP, len(existingVIPs))
+	for _, vip := range existingVIPs {
+		existingVIPsByKey[VIPKey{Namespace: vip.Namespace, Name: vip.Name}] = vip
+	}
 	desiredVIPs := make(map[VIPKey]VirtualIP, len(vips))
 	for _, vip := range vips {
 		if vip.Owner != "" && vip.Owner != source {
 			return ImportResult{}, fmt.Errorf("%w: VirtualIP %s/%s is owned by %q", ErrConflict, vip.Namespace, vip.Name, vip.Owner)
 		}
-		vip.Owner = source
 		key := VIPKey{Namespace: vip.Namespace, Name: vip.Name}
+		if existing, ok := existingVIPsByKey[key]; ok && existing.Owner != "" && existing.Owner != source {
+			return ImportResult{}, fmt.Errorf("%w: VirtualIP %s/%s is owned by %q", ErrConflict, vip.Namespace, vip.Name, existing.Owner)
+		}
+		vip.Owner = source
 		desiredVIPs[key] = vip
 		changes.VIPsPut = append(changes.VIPsPut, vip)
 	}
@@ -494,6 +509,13 @@ func CloneVirtualIPSpec(spec v1alpha1.VirtualIPSpec) v1alpha1.VirtualIPSpec {
 // CloneVirtualIP returns a deep copy of a stored VirtualIP.
 func CloneVirtualIP(vip VirtualIP) VirtualIP {
 	vip.Spec = CloneVirtualIPSpec(vip.Spec)
+	if vip.Annotations != nil {
+		annotations := make(map[string]string, len(vip.Annotations))
+		for key, value := range vip.Annotations {
+			annotations[key] = value
+		}
+		vip.Annotations = annotations
+	}
 	return vip
 }
 

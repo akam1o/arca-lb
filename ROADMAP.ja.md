@@ -133,8 +133,8 @@ P0 は最優先の作業とリリースの必須条件、P1 は本番運用に�
 
 ## v0.22.0：OpenStack 連携と REST API
 
-- [ ] Octavia Driver と認証付き REST API から Controller に直接接続し、Kubernetes なしで VIP の作成・更新・削除、適用状態の照会、失敗時の再試行を試す。
-- [ ] **完了条件：** Operator・Octavia・REST の各経路で同じ配置制約を適用し、別の作成元による上書き・削除と再試行による重複作成を防ぐ。
+- [x] Octavia Driver と認証付き REST API から Controller に直接接続し、Kubernetes なしで VIP の作成・更新・削除、適用状態の照会、失敗時の再試行を試す。mTLS HTTPS REST API（`rest.listenAddress`、`rest.allowedIdentities`）と CRUD/状態/リビジョン API、ストア/proto のアノテーション、識別子由来の所有元（`rest:<identity>`）、`Idempotency-Key`/CAS 再試行、Controller REST クライアントと状態監視を使う Octavia ドライバーの `connection_mode = controller` を追加。[認証付き Controller REST API と Octavia 直接連携](docs/controller-rest.ja.md) を参照。
+- [x] **完了条件：** Operator・Octavia・REST の各経路で同じ配置制約を適用し、別の作成元による上書き・削除と再試行による重複作成を防ぐ。Operator `ImportSnapshot`、gRPC 管理、REST、Octavia が配置検証と所有元強制を共有し、別所有元の変更を拒否、REST の再試行・重複作成は重複させず冪等または競合となる。`rest-octavia-tests.sh` が Kubernetes なしで Controller `v0.22.0-rc1`、外部 etcd、2 台の systemd VPP/FRR Agent に対して PASS し、実 GRE4 通信、Octavia ドライバーの更新・再試行・削除、REST/gRPC の別所有元検査を確認。
 
 ## v0.23.0：認証・認可、災害復旧、互換性とアップグレード
 

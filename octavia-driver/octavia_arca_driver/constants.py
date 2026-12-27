@@ -75,6 +75,38 @@ VALID_ENCAP_TYPES = {"GRE4", "GRE6", "L3DSR", "NAT4", "NAT6"}
 
 driver_opts = [
     cfg.StrOpt(
+        "connection_mode",
+        default="kubernetes",
+        choices=["kubernetes", "controller"],
+        help="Backend connection mode: kubernetes CRD watch or central Controller REST API.",
+    ),
+    cfg.StrOpt(
+        "controller_endpoint",
+        default="",
+        help="Controller REST endpoint, for example https://controller.example.test:9444.",
+    ),
+    cfg.StrOpt(
+        "controller_ca_file",
+        default="",
+        help="CA certificate used to verify the Controller REST server.",
+    ),
+    cfg.StrOpt(
+        "controller_cert_file",
+        default="",
+        help="Client certificate for the Controller REST API (mTLS).",
+    ),
+    cfg.StrOpt(
+        "controller_key_file",
+        default="",
+        help="Client private key for the Controller REST API (mTLS).",
+    ),
+    cfg.FloatOpt(
+        "controller_timeout",
+        default=10.0,
+        min=0.1,
+        help="Controller REST request timeout in seconds.",
+    ),
+    cfg.StrOpt(
         "kubernetes_config",
         default="",
         help="Path to kubeconfig file. Empty uses in-cluster config.",

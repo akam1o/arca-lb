@@ -6,9 +6,16 @@
 
 ## 概要
 
-arca-lb は Octavia プロバイダードライバーを提供し、OpenStack のロードバランサー API 操作を Kubernetes クラスター上の VirtualIP カスタムリソース操作に変換します。これにより、OpenStack ユーザーは標準の Octavia API を通じて、高性能な VPP ベースの L3DSR ロードバランサーをプロビジョニングできます。
+arca-lb は Octavia プロバイダードライバーを提供し、OpenStack のロードバランサー API 操作を VirtualIP 操作に変換します。接続モードは 2 つあります。
+
+- `connection_mode = kubernetes`（既定）: Kubernetes API 経由で VirtualIP カスタムリソースを操作します。
+- `connection_mode = controller`（v0.22.0 以降）: Kubernetes を介さず、認証付き Controller REST API を直接呼び出します。
+
+これにより、OpenStack ユーザーは標準の Octavia API を通じて、高性能な VPP ベースの L3DSR ロードバランサーをプロビジョニングできます。
 
 ### アーキテクチャ
+
+Kubernetes モード（既定）:
 
 ```
 OpenStack テナント (API / Horizon / CLI)
@@ -31,6 +38,30 @@ OpenStack テナント (API / Horizon / CLI)
    (ステータス)     (VPP + FRR)
 ```
 
+Controller モード（`connection_mode = controller`、v0.22.0 以降）:
+
+```
+OpenStack テナント (API / Horizon / CLI)
+         │
+         ▼
+┌─────────────────────────────┐
+│   Octavia API               │
+│   └─ arca driver  ◄────────│── octavia-arca-driver (Python)
+└─────────┬───────────────────┘
+          │ HTTPS + mTLS（Controller REST API）
+          ▼
+┌─────────────────────────────┐
+│   arca-lb-controller-v2     │
+│   REST API + ストレージ      │
+└──────┬──────────────┬───────┘
+       │              │
+       ▼              ▼
+   etcd / SQL     Agent（VM・BareMetal・Kubernetes）
+                   (VPP + FRR)
+```
+
+REST API、認証、所有元、再試行の詳細は [認証付き Controller REST API と Octavia 直接連携](./controller-rest.ja.md) を参照してください。
+
 ### コンセプトマッピング
 
 | Octavia | arca-lb VirtualIP | 備考 |
@@ -47,8 +78,10 @@ OpenStack テナント (API / Horizon / CLI)
 ## 前提条件
 
 - Octavia がデプロイされた OpenStack（Zed 以降推奨）
-- arca-lb の Operator と Agent が稼働する Kubernetes クラスター
-- Octavia API ホストと Kubernetes API サーバー間のネットワーク接続
+- 次のいずれか
+  - Kubernetes モード: arca-lb の Operator と Agent が稼働する Kubernetes クラスター
+  - Controller モード: REST を有効にした `arcalb-controller-v2`、外部 etcd/SQL ストレージ、登録済み Agent（Kubernetes 不要）
+- Octavia API ホストから Kubernetes API サーバー（Kubernetes モード）または Controller REST ポート（Controller モード）へのネットワーク接続
 - Python 3.9+
 
 ## インストール
@@ -76,11 +109,22 @@ enabled_provider_drivers = amphora:The Octavia Amphora driver., arca:ArcaLB VPP-
 default_provider_driver = amphora
 
 [driver_arca]
-# kubeconfig ファイルのパス。空の場合はクラスター内設定を使用。
+# 接続モード: kubernetes（既定）または controller（v0.22.0 以降）。
+connection_mode = kubernetes
+
+# Kubernetes モード: kubeconfig ファイルのパス。空の場合はクラスター内設定を使用。
 kubernetes_config = /etc/octavia/kubeconfig
 
-# VirtualIP リソースが作成される Kubernetes 名前空間。
+# Kubernetes モード: VirtualIP リソースが作成される Kubernetes 名前空間。
+# Controller モード: REST 名前空間（LBCluster が許可する namespace を指定）。
 namespace = arca-lb-system
+
+# Controller モード: 認証付き Controller REST API（相互 TLS）。
+controller_endpoint = https://controller.example.test:9444
+controller_ca_file = /etc/octavia/controller-ca.crt
+controller_cert_file = /etc/octavia/octavia-driver.crt
+controller_key_file = /etc/octavia/octavia-driver.key
+controller_timeout = 10
 
 # デフォルトのカプセル化タイプ (GRE4, GRE6, L3DSR, NAT4, NAT6)。
 default_encap_type = L3DSR
@@ -95,12 +139,20 @@ default_cluster_ref = default
 status_sync_interval = 10
 ```
 
-標準構成では、Octavia が作成する `VirtualIP` リソースと arca-lb
-コンポーネントを同じ `arca-lb-system` namespace に置きます。
-Octavia 管理リソースを意図的に分離したい場合は、`driver_arca.namespace`
-を上書きできます。
+標準的な Kubernetes 構成では、Octavia が作成する `VirtualIP` リソースと
+arca-lb コンポーネントを同じ `arca-lb-system` namespace に置きます。
+Octavia 管理リソースを意図的に分離したい場合は、`driver_arca.namespace` を
+上書きできます。
 
-### 3. Kubernetes アクセスの設定
+Controller モードでは `connection_mode = controller` を設定し、4 つの
+`controller_*` 設定を行い、対象 `LBCluster` が許可する REST `namespace`
+（例: `default`）を選びます。ドライバーの証明書識別子は Controller の
+`rest.allowedIdentities` で許可されている必要があり、VirtualIP の所有元は
+`rest:<identity>`（例: `rest:octavia-driver`）になります。設定とセキュリティ
+モデルの詳細は [認証付き Controller REST API と Octavia 直接連携](./controller-rest.ja.md)
+を参照してください。
+
+### 3. Kubernetes アクセスの設定（Kubernetes モードのみ）
 
 適切な RBAC 権限を持つ kubeconfig を作成します：
 
@@ -146,6 +198,11 @@ roleRef:
 ```bash
 kubectl apply -f octavia-rbac.yaml
 ```
+
+Controller モードでは kubeconfig や Kubernetes RBAC は不要です。代わりに
+Controller のクライアント CA と Octavia API サービスが読めるドライバーの
+クライアント証明書・鍵を配置し、ドライバー識別子を Controller 設定の
+`rest.allowedIdentities` に追加します。
 
 ### 4. Octavia API の再起動
 
@@ -227,6 +284,8 @@ openstack loadbalancer healthmonitor create \
 
 ### VirtualIP の確認
 
+Kubernetes モード:
+
 ```bash
 kubectl get virtualips -n arca-lb-system
 ```
@@ -237,6 +296,22 @@ kubectl get virtualips -n arca-lb-system
 NAME                       ADDRESS        PORT   PROTOCOL   HEALTHY   TOTAL   AGE
 octavia-xxxxxxxx-yyyyyyyy  203.0.113.10   80     TCP        2         2       30s
 ```
+
+Controller モードでは、許可されたクライアント証明書で Controller REST API を
+照会します。
+
+```bash
+curl --cacert /etc/octavia/controller-ca.crt \
+  --cert /etc/octavia/octavia-driver.crt \
+  --key /etc/octavia/octavia-driver.key \
+  https://controller.example.test:9444/api/v1/vips/default/octavia-xxxxxxxx-yyyyyyyy/status
+```
+
+レスポンスには保存済みアノテーション、`owner`（`rest:octavia-driver`）、Agent
+レポートの鮮度、集約された `Ready` / `Serving` / `RouteAdvertised` /
+`DataPlaneReady` Condition が含まれます。詳細は
+[認証付き Controller REST API と Octavia 直接連携](./controller-rest.ja.md) を
+参照してください。
 
 ### フレーバーによるカプセル化設定
 
@@ -296,13 +371,14 @@ Octavia が作成する `VirtualIP` には `spec.clusterRef` が入ります。�
 ### VirtualIP が作成されない
 
 1. Octavia API ログで arca ドライバーのエラーを確認
-2. Kubernetes 接続を確認: `kubectl --kubeconfig /etc/octavia/kubeconfig get virtualips -n arca-lb-system`
-3. サービスアカウントの RBAC 権限を確認
+2. Kubernetes モードでは Kubernetes 接続（`kubectl --kubeconfig /etc/octavia/kubeconfig get virtualips -n arca-lb-system`）とサービスアカウントの RBAC 権限を確認
+3. Controller モードでは REST エンドポイントへの mTLS 接続、証明書識別子が `rest.allowedIdentities` にあること、選択した `namespace` / `clusterRef` / VIP アドレスが LBCluster の配置ルールを満たすことを確認
+4. Controller モードでは所有元保護も確認: 別の REST 識別子や gRPC 管理で作成された VirtualIP は上書きできません（`403` / `PermissionDenied`）
 
 ### VirtualIP が作成されたがプログラムされない
 
-1. arca-lb Agent ログを確認: `kubectl logs -n arca-lb-system -l app.kubernetes.io/name=arca-lb-agent`
-2. CRD ステータスを確認: `kubectl describe virtualip -n arca-lb-system <name>`
+1. Kubernetes モードでは arca-lb Agent ログ（`kubectl logs -n arca-lb-system -l app.kubernetes.io/name=arca-lb-agent`）を確認。Controller モードでは LB ノードの systemd Agent ログを確認
+2. ステータスを確認: Kubernetes モードは `kubectl describe virtualip -n arca-lb-system <name>`、Controller モードは Controller REST の `/status` エンドポイント
 3. VPP ステータスを確認: `vppctl show lb vip verbose`
 
 FRR 経路広報や Octavia `operating_status=ERROR` の切り分けは [Octavia 運用ガイド](./octavia-operations.ja.md) を参照してください。
@@ -310,5 +386,5 @@ FRR 経路広報や Octavia `operating_status=ERROR` の切り分けは [Octavia
 ### ステータスが Octavia に同期されない
 
 1. `octavia.conf` の `status_sync_interval` を確認
-2. VirtualIP に `Ready` Condition が設定されているか確認
-3. ドライバーログでステータス更新エラーを確認
+2. Kubernetes モードでは VirtualIP に `Ready` Condition が設定されているか、Controller モードでは REST ステータスが fresh な Agent レポート付きで `status.ready=true` を返すか確認
+3. ドライバーログでステータス更新エラーを確認。Controller モードでは Agent 適用後に `metadata.generation` と `status.observedGeneration` が収束しているか確認

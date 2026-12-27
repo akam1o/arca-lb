@@ -59,7 +59,11 @@ rest:
 ```
 
 REST で管理される VirtualIP の所有元は、認証済み識別子から
-`rest:<identity>`（例: `rest:octavia-driver`）として導出されます。クライアント
+`rest:<identity>`（例: `rest:octavia-driver`）として導出されます。REST
+識別子には `authorization.targetPolicies` も適用されます。ポリシーが設定
+されている場合、識別子は許可された展開先 target の VIP のみ作成・更新・
+削除・一覧できます（[Agent 登録、証明書更新、失効、ノード廃止](./agent-certificates.ja.md)
+を参照）。クライアント
 は別の所有元を指定できません。別所有元からの更新・削除は `403` で拒否され、
 既定の `management` 所有元を使う gRPC 管理リクエストも REST/Octavia 所有の
 VirtualIP を変更できません。Operator インポートは `kubernetes` 所有元を保持し、

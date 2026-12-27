@@ -22,6 +22,15 @@ rest:
   listenAddress: ":9444"
   allowedIdentities: []
 
+# Optional target-level authorization for management and REST identities.
+# When targetPolicies is empty, all management/REST identities may manage all
+# targets (legacy behavior). When non-empty, an identity must match a policy
+# and the target must be listed; use "*" to allow all targets.
+authorization:
+  targetPolicies:
+    - identity: operator
+      targets: ["*"]
+
 storage:
   # Supported types: etcd (dedicated arca-lb etcd), mysql, postgres.
   type: etcd

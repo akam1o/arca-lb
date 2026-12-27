@@ -20,14 +20,21 @@ import (
 	"github.com/akam1o/arca-lb/internal/controller/v2/server"
 )
 
+var version = "dev"
+
 func main() {
 	os.Exit(run())
 }
 
 func run() int {
 	var configPath string
+	showVersion := flag.Bool("version", false, "Print Controller version and exit")
 	flag.StringVar(&configPath, "config", "deploy/config/controller-v2.yaml", "Path to Controller configuration file")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println(version)
+		return 0
+	}
 
 	cfg, err := config.LoadConfig(configPath)
 	if err != nil {
@@ -36,6 +43,7 @@ func run() int {
 	}
 	logger := newLogger(cfg.Log)
 	slog.SetDefault(logger)
+	logger.Info("starting arca-lb Controller", "version", version)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

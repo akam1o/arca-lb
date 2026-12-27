@@ -88,6 +88,11 @@ message AgentRegistration {
   string auth_identity = 5;
   string version = 6;
   repeated string capabilities = 7;
+  string cert_fingerprint = 8;
+  bool revoked = 9;
+  int64 revoked_at_unix_nano = 10;
+  string revocation_reason = 11;
+  repeated string revoked_fingerprints = 12;
 }
 
 enum ApplyStatus {
@@ -222,6 +227,30 @@ message ListVirtualIPsResponse {
   repeated VirtualIPConfig vips = 1;
 }
 
+message RevokeAgentRegistrationRequest {
+  string agent_uuid = 1;
+  string reason = 2;
+}
+message RevokeAgentRegistrationResponse {
+  int64 revision = 1;
+  bool changed = 2;
+}
+
+message ReconcileRestoreRequest {
+  int64 minimum_revision = 1;
+}
+message ReconcileRestoreResponse {
+  int64 previous_revision = 1;
+  int64 new_revision = 2;
+  int64 max_observed_revision = 3;
+  int32 targets = 4;
+  int32 clusters = 5;
+  int32 vips = 6;
+  int32 agents = 7;
+  int32 agents_removed = 8;
+  bool force_snapshot = 9;
+}
+
 service ManagementService {
   rpc UpsertDeploymentTarget(UpsertDeploymentTargetRequest) returns (UpsertDeploymentTargetResponse);
   rpc UpsertAgentRegistration(UpsertAgentRegistrationRequest) returns (UpsertAgentRegistrationResponse);
@@ -235,6 +264,8 @@ service ManagementService {
   rpc UpsertVirtualIP(UpsertVirtualIPRequest) returns (UpsertVirtualIPResponse);
   rpc DeleteVirtualIP(DeleteVirtualIPRequest) returns (DeleteVirtualIPResponse);
   rpc ListVirtualIPs(ListVirtualIPsRequest) returns (ListVirtualIPsResponse);
+  rpc RevokeAgentRegistration(RevokeAgentRegistrationRequest) returns (RevokeAgentRegistrationResponse);
+  rpc ReconcileRestore(ReconcileRestoreRequest) returns (ReconcileRestoreResponse);
 }
 
 message EnrollAgentRequest {

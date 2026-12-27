@@ -32,7 +32,10 @@ integration test setup, and installation/upgrade/rollback procedures. See
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `driver_arca.kubernetes_config` | `""` (in-cluster) | Kubeconfig path |
+| `driver_arca.connection_mode` | `kubernetes` | `kubernetes` CRD mode or `controller` direct REST mode (v0.22.0+) |
+| `driver_arca.kubernetes_config` | `""` (in-cluster) | Kubeconfig path (Kubernetes mode) |
+| `driver_arca.controller_endpoint` | `""` | Controller REST endpoint (Controller mode) |
+| `driver_arca.controller_ca_file` / `controller_cert_file` / `controller_key_file` | `""` | Controller mTLS files (Controller mode) |
 | `driver_arca.namespace` | `arca-lb-system` | Namespace for VirtualIP resources |
 | `driver_arca.default_encap_type` | `L3DSR` | Default encapType when flavor omits it |
 | `driver_arca.default_dscp` | `10` | Default DSCP for L3DSR |
@@ -111,7 +114,9 @@ tempest run --regex 'octavia_arca' --config-file /etc/tempest/tempest.conf
 The test requires an OpenStack environment and is not executed in the Proxmox
 Kubernetes-only lab; the driver unit tests are executed in CI. See
 `octavia-driver/tempest/README.md` for prerequisites, test selection, and
-cleanup behavior.
+cleanup behavior. The v0.23.0 P1 OpenStack Tempest run and IPv6/dual-stack lab
+run remain deferred/unverified; the compatibility matrix marks these
+combinations as not officially supported until a dedicated lab run is recorded.
 
 ## Installation, upgrade, and rollback
 

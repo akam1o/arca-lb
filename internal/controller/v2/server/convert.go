@@ -233,15 +233,23 @@ func cloneStringMap(in map[string]string) map[string]string {
 }
 
 func agentToProto(agent store.AgentRegistration) *pb.AgentRegistration {
-	return &pb.AgentRegistration{
-		AgentUuid:    agent.AgentUUID,
-		TargetRef:    agent.TargetRef,
-		ClusterRef:   agent.ClusterRef,
-		NodeName:     agent.NodeName,
-		AuthIdentity: agent.AuthIdentity,
-		Version:      agent.Version,
-		Capabilities: append([]string(nil), agent.Capabilities...),
+	out := &pb.AgentRegistration{
+		AgentUuid:           agent.AgentUUID,
+		TargetRef:           agent.TargetRef,
+		ClusterRef:          agent.ClusterRef,
+		NodeName:            agent.NodeName,
+		AuthIdentity:        agent.AuthIdentity,
+		Version:             agent.Version,
+		Capabilities:        append([]string(nil), agent.Capabilities...),
+		CertFingerprint:     agent.CertFingerprint,
+		Revoked:             agent.Revoked,
+		RevocationReason:    agent.RevocationReason,
+		RevokedFingerprints: append([]string(nil), agent.RevokedFingerprints...),
 	}
+	if agent.RevokedAt != nil && !agent.RevokedAt.IsZero() {
+		out.RevokedAtUnixNano = agent.RevokedAt.UnixNano()
+	}
+	return out
 }
 
 func agentFromProto(agent *pb.AgentRegistration) (store.AgentRegistration, error) {
@@ -251,15 +259,24 @@ func agentFromProto(agent *pb.AgentRegistration) (store.AgentRegistration, error
 	if agent.AgentUuid == "" || agent.TargetRef == "" || agent.ClusterRef == "" || agent.NodeName == "" || agent.AuthIdentity == "" {
 		return store.AgentRegistration{}, fmt.Errorf("agent uuid, targetRef, clusterRef, nodeName and authIdentity are required")
 	}
-	return store.AgentRegistration{
-		AgentUUID:    agent.AgentUuid,
-		TargetRef:    agent.TargetRef,
-		ClusterRef:   agent.ClusterRef,
-		NodeName:     agent.NodeName,
-		AuthIdentity: agent.AuthIdentity,
-		Version:      agent.Version,
-		Capabilities: append([]string(nil), agent.Capabilities...),
-	}, nil
+	out := store.AgentRegistration{
+		AgentUUID:           agent.AgentUuid,
+		TargetRef:           agent.TargetRef,
+		ClusterRef:          agent.ClusterRef,
+		NodeName:            agent.NodeName,
+		AuthIdentity:        agent.AuthIdentity,
+		Version:             agent.Version,
+		Capabilities:        append([]string(nil), agent.Capabilities...),
+		CertFingerprint:     agent.CertFingerprint,
+		Revoked:             agent.Revoked,
+		RevocationReason:    agent.RevocationReason,
+		RevokedFingerprints: append([]string(nil), agent.RevokedFingerprints...),
+	}
+	if agent.RevokedAtUnixNano > 0 {
+		t := time.Unix(0, agent.RevokedAtUnixNano).UTC()
+		out.RevokedAt = &t
+	}
+	return out, nil
 }
 
 func (s *Server) reportToProto(report store.AgentReport) *pb.AgentReport {

@@ -15,7 +15,8 @@ import (
 )
 
 func (s *Server) UpsertLBCluster(ctx context.Context, req *pb.UpsertLBClusterRequest) (*pb.UpsertLBClusterResponse, error) {
-	if _, err := s.requireManagement(ctx); err != nil {
+	identity, err := s.requireManagement(ctx)
+	if err != nil {
 		return nil, err
 	}
 	cluster, err := clusterFromProto(req.GetCluster())
@@ -24,6 +25,19 @@ func (s *Server) UpsertLBCluster(ctx context.Context, req *pb.UpsertLBClusterReq
 	}
 	if cluster.TargetRef == "" {
 		return nil, invalidArgument("cluster.targetRef is required")
+	}
+	if err := s.authorizeTarget(identity, cluster.TargetRef); err != nil {
+		return nil, err
+	}
+	if existingCluster, err := s.store.GetCluster(ctx, cluster.Name); err == nil {
+		if err := s.authorizeTarget(identity, existingCluster.TargetRef); err != nil {
+			return nil, err
+		}
+		if existingCluster.TargetRef != cluster.TargetRef {
+			return nil, invalidArgument("cluster.targetRef is immutable: cannot reassign LBCluster from %q to %q", existingCluster.TargetRef, cluster.TargetRef)
+		}
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return nil, mapStoreError(err)
 	}
 	if _, err := s.store.GetTarget(ctx, cluster.TargetRef); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -57,11 +71,19 @@ func (s *Server) UpsertLBCluster(ctx context.Context, req *pb.UpsertLBClusterReq
 }
 
 func (s *Server) DeleteLBCluster(ctx context.Context, req *pb.DeleteLBClusterRequest) (*pb.DeleteLBClusterResponse, error) {
-	if _, err := s.requireManagement(ctx); err != nil {
+	identity, err := s.requireManagement(ctx)
+	if err != nil {
 		return nil, err
 	}
 	if req.GetName() == "" {
 		return nil, invalidArgument("name is required")
+	}
+	if cluster, err := s.store.GetCluster(ctx, req.GetName()); err == nil {
+		if err := s.authorizeTarget(identity, cluster.TargetRef); err != nil {
+			return nil, err
+		}
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return nil, mapStoreError(err)
 	}
 	vips, err := s.store.ListVIPs(ctx)
 	if err != nil {
@@ -80,7 +102,8 @@ func (s *Server) DeleteLBCluster(ctx context.Context, req *pb.DeleteLBClusterReq
 }
 
 func (s *Server) ListLBClusters(ctx context.Context, _ *pb.ListLBClustersRequest) (*pb.ListLBClustersResponse, error) {
-	if _, err := s.requireManagement(ctx); err != nil {
+	identity, err := s.requireManagement(ctx)
+	if err != nil {
 		return nil, err
 	}
 	clusters, err := s.store.ListClusters(ctx)
@@ -89,20 +112,24 @@ func (s *Server) ListLBClusters(ctx context.Context, _ *pb.ListLBClustersRequest
 	}
 	resp := &pb.ListLBClustersResponse{Clusters: make([]*pb.LBClusterConfig, 0, len(clusters))}
 	for _, cluster := range clusters {
+		if !s.targetAllowed(identity, cluster.TargetRef) {
+			continue
+		}
 		resp.Clusters = append(resp.Clusters, clusterToProto(cluster))
 	}
 	return resp, nil
 }
 
 func (s *Server) UpsertVirtualIP(ctx context.Context, req *pb.UpsertVirtualIPRequest) (*pb.UpsertVirtualIPResponse, error) {
-	if _, err := s.requireManagement(ctx); err != nil {
+	identity, err := s.requireManagement(ctx)
+	if err != nil {
 		return nil, err
 	}
 	vip, err := vipFromProto(req.GetVip())
 	if err != nil {
 		return nil, invalidArgument("%v", err)
 	}
-	result, err := s.upsertVirtualIPOwned(ctx, vip, nil, "")
+	result, err := s.upsertVirtualIPOwned(ctx, identity, vip, nil, "")
 	if err != nil {
 		return nil, err
 	}
@@ -110,13 +137,14 @@ func (s *Server) UpsertVirtualIP(ctx context.Context, req *pb.UpsertVirtualIPReq
 }
 
 func (s *Server) DeleteVirtualIP(ctx context.Context, req *pb.DeleteVirtualIPRequest) (*pb.DeleteVirtualIPResponse, error) {
-	if _, err := s.requireManagement(ctx); err != nil {
+	identity, err := s.requireManagement(ctx)
+	if err != nil {
 		return nil, err
 	}
 	if req.GetNamespace() == "" || req.GetName() == "" {
 		return nil, invalidArgument("namespace and name are required")
 	}
-	result, err := s.deleteVirtualIPOwned(ctx, req.GetNamespace(), req.GetName(), req.GetOwner(), nil, "")
+	result, err := s.deleteVirtualIPOwned(ctx, identity, req.GetNamespace(), req.GetName(), req.GetOwner(), nil, "")
 	if err != nil {
 		return nil, err
 	}
@@ -126,7 +154,7 @@ func (s *Server) DeleteVirtualIP(ctx context.Context, req *pb.DeleteVirtualIPReq
 // upsertVirtualIPOwned validates placement, ownership and immutable placement
 // fields before committing a VirtualIP. Owner defaults to "management" for the
 // gRPC management API; REST callers pass the owner derived from mTLS identity.
-func (s *Server) upsertVirtualIPOwned(ctx context.Context, vip store.VirtualIP, expectedRevision *int64, idempotencyKey string) (store.CommitResult, error) {
+func (s *Server) upsertVirtualIPOwned(ctx context.Context, identity string, vip store.VirtualIP, expectedRevision *int64, idempotencyKey string) (store.CommitResult, error) {
 	if vip.Owner == "" {
 		vip.Owner = "management"
 	}
@@ -154,6 +182,14 @@ func (s *Server) upsertVirtualIPOwned(ctx context.Context, vip store.VirtualIP, 
 		clusters, err := s.store.ListClusters(ctx)
 		if err != nil {
 			return store.CommitResult{}, mapStoreError(err)
+		}
+		for _, cluster := range clusters {
+			if cluster.Name == store.EffectiveClusterRef(vip.ClusterRef) {
+				if err := s.authorizeTarget(identity, cluster.TargetRef); err != nil {
+					return store.CommitResult{}, err
+				}
+				break
+			}
 		}
 		vips, err := s.store.ListVIPs(ctx)
 		if err != nil {
@@ -197,7 +233,7 @@ func (s *Server) upsertVirtualIPOwned(ctx context.Context, vip store.VirtualIP, 
 }
 
 // deleteVirtualIPOwned rejects cross-owner deletion before committing.
-func (s *Server) deleteVirtualIPOwned(ctx context.Context, namespace, name, owner string, expectedRevision *int64, idempotencyKey string) (store.CommitResult, error) {
+func (s *Server) deleteVirtualIPOwned(ctx context.Context, identity, namespace, name, owner string, expectedRevision *int64, idempotencyKey string) (store.CommitResult, error) {
 	if owner == "" {
 		owner = "management"
 	}
@@ -211,6 +247,13 @@ func (s *Server) deleteVirtualIPOwned(ctx context.Context, namespace, name, owne
 			if existing.Owner != "" && existing.Owner != owner {
 				return store.CommitResult{}, status.Errorf(codes.PermissionDenied, "VirtualIP %s/%s is owned by %q, not %q",
 					namespace, name, existing.Owner, owner)
+			}
+			if cluster, clusterErr := s.store.GetCluster(ctx, store.EffectiveClusterRef(existing.ClusterRef)); clusterErr == nil {
+				if err := s.authorizeTarget(identity, cluster.TargetRef); err != nil {
+					return store.CommitResult{}, err
+				}
+			} else if !errors.Is(clusterErr, store.ErrNotFound) {
+				return store.CommitResult{}, mapStoreError(clusterErr)
 			}
 		} else if !errors.Is(err, store.ErrNotFound) {
 			return store.CommitResult{}, mapStoreError(err)
@@ -317,17 +360,33 @@ func (s *Server) validateImportedSnapshotPlacement(ctx context.Context, source s
 }
 
 func (s *Server) ListVirtualIPs(ctx context.Context, req *pb.ListVirtualIPsRequest) (*pb.ListVirtualIPsResponse, error) {
-	if _, err := s.requireManagement(ctx); err != nil {
+	identity, err := s.requireManagement(ctx)
+	if err != nil {
 		return nil, err
 	}
 	vips, err := s.store.ListVIPs(ctx)
 	if err != nil {
 		return nil, mapStoreError(err)
 	}
+	clusters, err := s.store.ListClusters(ctx)
+	if err != nil {
+		return nil, mapStoreError(err)
+	}
+	clusterTargets := make(map[string]string, len(clusters))
+	for _, cluster := range clusters {
+		clusterTargets[cluster.Name] = cluster.TargetRef
+	}
 	resp := &pb.ListVirtualIPsResponse{Vips: make([]*pb.VirtualIPConfig, 0, len(vips))}
 	for _, vip := range vips {
-		if req.GetClusterRef() != "" && store.EffectiveClusterRef(vip.ClusterRef) != req.GetClusterRef() {
+		clusterRef := store.EffectiveClusterRef(vip.ClusterRef)
+		if req.GetClusterRef() != "" && clusterRef != req.GetClusterRef() {
 			continue
+		}
+		if s.targetPolicyEnabled {
+			targetRef, ok := clusterTargets[clusterRef]
+			if !ok || !s.targetAllowed(identity, targetRef) {
+				continue
+			}
 		}
 		resp.Vips = append(resp.Vips, vipToProto(vip))
 	}

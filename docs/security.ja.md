@@ -129,3 +129,13 @@ CI では `govulncheck ./...` と、修正可能な CRITICAL/HIGH で失敗す�
 
 非公開の GitHub Security Advisory による報告窓口、サポートバージョン、対応目標、
 開示プロセス、対象外項目は [SECURITY.md](../SECURITY.md) を参照してください。
+
+## Agent 証明書の更新と失効（v0.23.0）
+
+Agent 登録はリーフ証明書の SHA-256 フィンガープリントを記録します。同じ
+識別子で証明書を更新するとフィンガープリントが更新され旧証明書は失効します。
+登録を失効させると墓標が作成され、再接続と既存ストリームが拒否されます。
+target 単位の認可（`authorization.targetPolicies`）で管理/REST 識別子を展開先
+target に制限できます。詳細は
+[Agent 登録、証明書更新、失効、ノード廃止](./agent-certificates.ja.md) と
+[バックアップ、リストア、照合](./backup-restore.ja.md) を参照してください。

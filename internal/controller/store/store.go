@@ -76,13 +76,18 @@ type VIPKey struct {
 // AgentRegistration binds an immutable Agent UUID to a target, LB cluster,
 // node and authenticated mTLS identity.
 type AgentRegistration struct {
-	AgentUUID    string   `json:"agentUUID"`
-	TargetRef    string   `json:"targetRef"`
-	ClusterRef   string   `json:"clusterRef"`
-	NodeName     string   `json:"nodeName"`
-	AuthIdentity string   `json:"authIdentity"`
-	Version      string   `json:"version,omitempty"`
-	Capabilities []string `json:"capabilities,omitempty"`
+	AgentUUID           string     `json:"agentUUID"`
+	TargetRef           string     `json:"targetRef"`
+	ClusterRef          string     `json:"clusterRef"`
+	NodeName            string     `json:"nodeName"`
+	AuthIdentity        string     `json:"authIdentity"`
+	Version             string     `json:"version,omitempty"`
+	Capabilities        []string   `json:"capabilities,omitempty"`
+	CertFingerprint     string     `json:"certFingerprint,omitempty"`
+	Revoked             bool       `json:"revoked,omitempty"`
+	RevokedAt           *time.Time `json:"revokedAt,omitempty"`
+	RevocationReason    string     `json:"revocationReason,omitempty"`
+	RevokedFingerprints []string   `json:"revokedFingerprints,omitempty"`
 }
 
 // ApplyStatus reports the Agent's result for a configuration revision.
@@ -111,6 +116,12 @@ type AgentReport struct {
 type ChangeSet struct {
 	ExpectedRevision *int64 `json:"-"`
 	IdempotencyKey   string `json:"-"`
+	// ForceSnapshot marks a restore/reconciliation revision fence. Agents
+	// must receive a full snapshot even if history is contiguous.
+	ForceSnapshot bool `json:"forceSnapshot,omitempty"`
+	// MinimumRevision allows restore reconciliation to advance the revision
+	// beyond a running Agent's last applied revision in one atomic commit.
+	MinimumRevision int64 `json:"minimumRevision,omitempty"`
 
 	TargetsPut     []DeploymentTarget  `json:"targetsPut,omitempty"`
 	TargetsDelete  []string            `json:"targetsDelete,omitempty"`
@@ -380,6 +391,9 @@ func ValidateChangeSet(changes ChangeSet) error {
 	if changes.ExpectedRevision != nil && *changes.ExpectedRevision < 0 {
 		return fmt.Errorf("%w: expected revision must be non-negative", ErrInvalidInput)
 	}
+	if changes.MinimumRevision < 0 {
+		return fmt.Errorf("%w: minimum revision must be non-negative", ErrInvalidInput)
+	}
 	seen := make(map[string]struct{})
 	checkUnique := func(key string) error {
 		if _, ok := seen[key]; ok {
@@ -530,6 +544,11 @@ func CloneLBCluster(cluster LBCluster) LBCluster {
 // CloneAgent returns a deep copy of an Agent registration.
 func CloneAgent(agent AgentRegistration) AgentRegistration {
 	agent.Capabilities = append([]string(nil), agent.Capabilities...)
+	agent.RevokedFingerprints = append([]string(nil), agent.RevokedFingerprints...)
+	if agent.RevokedAt != nil {
+		t := *agent.RevokedAt
+		agent.RevokedAt = &t
+	}
 	return agent
 }
 

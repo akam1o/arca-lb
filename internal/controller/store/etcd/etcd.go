@@ -495,8 +495,8 @@ func (s *Store) commitOnce(ctx context.Context, changes store.ChangeSet, fingerp
 	}
 
 	mutations := make([]mutation, 0)
-	appliedConfig := store.ChangeSet{}
-	configChanged := false
+	appliedConfig := store.ChangeSet{ForceSnapshot: changes.ForceSnapshot}
+	configChanged := changes.ForceSnapshot
 	for _, target := range changes.TargetsPut {
 		changed, err := put(s.targetKey(target.Name), target, &mutations)
 		if err != nil {
@@ -584,19 +584,19 @@ func (s *Store) commitOnce(ctx context.Context, changes store.ChangeSet, fingerp
 		}
 	}
 
-	changed := len(mutations) > 0
-	if changed && configChanged {
-		newRev := currentRev + 1
+	changed := len(mutations) > 0 || configChanged
+	newRev := currentRev
+	if configChanged {
+		newRev = currentRev + 1
+		if changes.MinimumRevision > newRev {
+			newRev = changes.MinimumRevision
+		}
 		record := store.ChangeRecord{Revision: newRev, Changes: appliedConfig, CreatedAt: time.Now().UTC()}
 		data, err := json.Marshal(record)
 		if err != nil {
 			return store.CommitResult{}, false, err
 		}
 		mutations = append(mutations, mutation{key: s.changeKey(newRev), value: data})
-	}
-	newRev := currentRev
-	if configChanged {
-		newRev = currentRev + 1
 	}
 	if keyHash != "" {
 		data, err := json.Marshal(idempotencyRecord{Fingerprint: fingerprint, Revision: newRev, Changed: changed})

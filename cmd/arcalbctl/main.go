@@ -50,7 +50,7 @@ func run(args []string) error {
 	}
 	rest := fs.Args()
 	if len(rest) < 1 {
-		return fmt.Errorf("usage: arcalbctl --endpoint HOST:9443 --cert FILE --key FILE --ca FILE <target|cluster|vip|snapshot|agent|report>")
+		return fmt.Errorf("usage: arcalbctl --endpoint HOST:9443 --cert FILE --key FILE --ca FILE <target|cluster|vip|snapshot|agent|report|restore>")
 	}
 	if opts.endpoint == "" || opts.cert == "" || opts.key == "" || opts.ca == "" {
 		return fmt.Errorf("--endpoint, --cert, --key and --ca are required")
@@ -105,16 +105,23 @@ func run(args []string) error {
 		return cmdSnapshotGet(ctx, client, rest[2:])
 	case "agent":
 		if len(rest) < 2 {
-			return fmt.Errorf("usage: arcalbctl agent <list|register>")
+			return fmt.Errorf("usage: arcalbctl agent <list|register|revoke>")
 		}
 		switch rest[1] {
 		case "list":
 			return cmdAgentList(ctx, client)
 		case "register":
 			return cmdAgentRegister(ctx, client, rest[2:])
+		case "revoke":
+			return cmdAgentRevoke(ctx, client, rest[2:])
 		default:
 			return fmt.Errorf("unknown agent subcommand %q", rest[1])
 		}
+	case "restore":
+		if len(rest) < 2 || rest[1] != "reconcile" {
+			return fmt.Errorf("usage: arcalbctl ... restore reconcile [--min-revision N]")
+		}
+		return cmdRestoreReconcile(ctx, client, rest[2:])
 	case "report":
 		if len(rest) < 2 || rest[1] != "get" {
 			return fmt.Errorf("usage: arcalbctl ... report get --uuid UUID")
@@ -383,6 +390,39 @@ func cmdAgentRegister(ctx context.Context, client pb.ManagementServiceClient, ar
 	resp, err := client.UpsertAgentRegistration(ctx, &pb.UpsertAgentRegistrationRequest{Agent: &pb.AgentRegistration{
 		AgentUuid: *uuid, TargetRef: *target, ClusterRef: *cluster, NodeName: *node, AuthIdentity: *identity, Version: *version,
 	}})
+	if err != nil {
+		return err
+	}
+	return printProto(resp)
+}
+
+func cmdAgentRevoke(ctx context.Context, client pb.ManagementServiceClient, args []string) error {
+	fs := flag.NewFlagSet("agent revoke", flag.ContinueOnError)
+	uuid := fs.String("uuid", "", "Agent UUID")
+	reason := fs.String("reason", "", "Revocation reason")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *uuid == "" {
+		return fmt.Errorf("--uuid is required")
+	}
+	resp, err := client.RevokeAgentRegistration(ctx, &pb.RevokeAgentRegistrationRequest{AgentUuid: *uuid, Reason: *reason})
+	if err != nil {
+		return err
+	}
+	return printProto(resp)
+}
+
+func cmdRestoreReconcile(ctx context.Context, client pb.ManagementServiceClient, args []string) error {
+	fs := flag.NewFlagSet("restore reconcile", flag.ContinueOnError)
+	minRevision := fs.Int64("min-revision", 0, "Minimum observed running revision to fence")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *minRevision < 0 {
+		return fmt.Errorf("--min-revision must be non-negative")
+	}
+	resp, err := client.ReconcileRestore(ctx, &pb.ReconcileRestoreRequest{MinimumRevision: *minRevision})
 	if err != nil {
 		return err
 	}

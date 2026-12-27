@@ -40,6 +40,7 @@ explicit and auditable.
 - **Observable**: OpenTelemetry traces/metrics, Prometheus endpoint, structured logging
 - **OpenStack Octavia**: Provider driver for integration with OpenStack LBaaS API, including direct Controller REST mode without Kubernetes
 - **Authenticated Controller REST API**: mTLS VirtualIP management directly against the central Controller
+- **Security and recovery**: target-level authorization, Agent certificate rotation/revocation, backend backup/restore reconciliation, and version/CRD compatibility policy
 
 ## Architecture
 
@@ -220,6 +221,9 @@ For detailed documentation, see the `docs/` directory:
 - [Bare Metal and VM Deployments](docs/bare-metal-vm.md) - v0.20 systemd packages, external storage, node authorization, and management without Kubernetes
 - [Management Across Kubernetes Clusters](docs/multi-k8s.md) - v0.21 central Controller, Agent-only Helm installs, status freshness, and outage convergence
 - [Authenticated Controller REST API and Direct Octavia Integration](docs/controller-rest.md) - v0.22 mTLS REST API, ownership/idempotency, and Octavia Controller mode without Kubernetes
+- [Compatibility, Version Skew and Upgrade Policy](docs/compatibility.md) - v0.23 supported versions, upgrade order, CRD v1alpha1 and deprecation policy
+- [Backup, Restore and Reconciliation](docs/backup-restore.md) - v0.23 backend backup/restore, stale-snapshot protection and reconcile procedure
+- [Agent Enrollment, Certificate Rotation, Revocation and Retirement](docs/agent-certificates.md) - v0.23 certificate rotation/revocation and target authorization
 - [Observability and Operations](docs/observability.md) - metrics, alerts, dashboards, runbooks, and diagnostics
 - [Performance and Scalability Verification](docs/performance.md) - load test procedures, measurements, bottlenecks, and verified ranges
 - [Security Hardening](docs/security.md) - RBAC, container hardening, NetworkPolicy, SBOMs, and signed images

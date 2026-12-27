@@ -37,6 +37,8 @@ type Server struct {
 	grpcServer           *grpc.Server
 	listener             net.Listener
 	managementIdentities map[string]struct{}
+	targetPolicies       map[string]map[string]struct{}
+	targetPolicyEnabled  bool
 	statusFreshness      time.Duration
 }
 
@@ -65,11 +67,29 @@ func New(cfg *config.Config, st store.Store, logger *slog.Logger) (*Server, erro
 	if freshness <= 0 {
 		freshness = 30 * time.Second
 	}
+	targetPolicies := make(map[string]map[string]struct{}, len(cfg.Authorization.TargetPolicies))
+	for _, policy := range cfg.Authorization.TargetPolicies {
+		identity := strings.TrimSpace(policy.Identity)
+		if identity == "" {
+			continue
+		}
+		allowed := make(map[string]struct{}, len(policy.Targets))
+		for _, target := range policy.Targets {
+			if target = strings.TrimSpace(target); target != "" {
+				allowed[target] = struct{}{}
+			}
+		}
+		if len(allowed) > 0 {
+			targetPolicies[identity] = allowed
+		}
+	}
 	s := &Server{
 		cfg:                  cfg,
 		store:                st,
 		logger:               logger.With("component", "controller-v2"),
 		managementIdentities: identities,
+		targetPolicies:       targetPolicies,
+		targetPolicyEnabled:  len(targetPolicies) > 0,
 		statusFreshness:      freshness,
 	}
 	s.grpcServer = grpc.NewServer(grpc.Creds(credentials.NewTLS(tlsConfig)))
@@ -148,12 +168,16 @@ func (s *Server) GRPCServer() *grpc.Server { return s.grpcServer }
 // --- ManagementService ---
 
 func (s *Server) UpsertDeploymentTarget(ctx context.Context, req *pb.UpsertDeploymentTargetRequest) (*pb.UpsertDeploymentTargetResponse, error) {
-	if _, err := s.requireManagement(ctx); err != nil {
+	identity, err := s.requireManagement(ctx)
+	if err != nil {
 		return nil, err
 	}
 	target, err := targetFromProto(req.GetTarget())
 	if err != nil {
 		return nil, invalidArgument("%v", err)
+	}
+	if err := s.authorizeTarget(identity, target.Name); err != nil {
+		return nil, err
 	}
 	result, err := store.UpsertTarget(ctx, s.store, target)
 	if err != nil {
@@ -163,12 +187,23 @@ func (s *Server) UpsertDeploymentTarget(ctx context.Context, req *pb.UpsertDeplo
 }
 
 func (s *Server) UpsertAgentRegistration(ctx context.Context, req *pb.UpsertAgentRegistrationRequest) (*pb.UpsertAgentRegistrationResponse, error) {
-	if _, err := s.requireManagement(ctx); err != nil {
+	identity, err := s.requireManagement(ctx)
+	if err != nil {
 		return nil, err
 	}
 	agent, err := agentFromProto(req.GetAgent())
 	if err != nil {
 		return nil, invalidArgument("%v", err)
+	}
+	if err := s.authorizeTarget(identity, agent.TargetRef); err != nil {
+		return nil, err
+	}
+	if existing, err := s.store.GetAgent(ctx, agent.AgentUUID); err == nil {
+		if err := s.authorizeTarget(identity, existing.TargetRef); err != nil {
+			return nil, err
+		}
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return nil, mapStoreError(err)
 	}
 	if err := s.validateRegistrationPlacement(ctx, &agent); err != nil {
 		return nil, err
@@ -181,7 +216,8 @@ func (s *Server) UpsertAgentRegistration(ctx context.Context, req *pb.UpsertAgen
 }
 
 func (s *Server) ImportSnapshot(ctx context.Context, req *pb.ImportSnapshotRequest) (*pb.ImportSnapshotResponse, error) {
-	if _, err := s.requireManagement(ctx); err != nil {
+	identity, err := s.requireManagement(ctx)
+	if err != nil {
 		return nil, err
 	}
 	if req.GetSource() == "" {
@@ -190,6 +226,9 @@ func (s *Server) ImportSnapshot(ctx context.Context, req *pb.ImportSnapshotReque
 	target, err := targetFromProto(req.GetTarget())
 	if err != nil {
 		return nil, invalidArgument("%v", err)
+	}
+	if err := s.authorizeTarget(identity, target.Name); err != nil {
+		return nil, err
 	}
 	clusters := make([]store.LBCluster, 0, len(req.GetClusters()))
 	clusterNames := make(map[string]struct{}, len(req.GetClusters()))
@@ -200,6 +239,9 @@ func (s *Server) ImportSnapshot(ctx context.Context, req *pb.ImportSnapshotReque
 		}
 		if cluster.TargetRef == "" {
 			cluster.TargetRef = target.Name
+		}
+		if err := s.authorizeTarget(identity, cluster.TargetRef); err != nil {
+			return nil, err
 		}
 		if cluster.TargetRef != target.Name {
 			if _, err := s.store.GetTarget(ctx, cluster.TargetRef); err != nil {
@@ -248,11 +290,22 @@ func (s *Server) ImportSnapshot(ctx context.Context, req *pb.ImportSnapshotReque
 }
 
 func (s *Server) GetAgentReport(ctx context.Context, req *pb.GetAgentReportRequest) (*pb.GetAgentReportResponse, error) {
-	if _, err := s.requireManagement(ctx); err != nil {
+	identity, err := s.requireManagement(ctx)
+	if err != nil {
 		return nil, err
 	}
 	if req.GetAgentUuid() == "" {
 		return nil, invalidArgument("agentUuid is required")
+	}
+	if s.targetPolicyEnabled {
+		agent, agentErr := s.store.GetAgent(ctx, req.GetAgentUuid())
+		if agentErr == nil {
+			if err := s.authorizeTarget(identity, agent.TargetRef); err != nil {
+				return nil, err
+			}
+		} else if !errors.Is(agentErr, store.ErrNotFound) {
+			return nil, mapStoreError(agentErr)
+		}
 	}
 	report, err := s.store.GetAgentReport(ctx, req.GetAgentUuid())
 	if errors.Is(err, store.ErrNotFound) {
@@ -265,12 +318,20 @@ func (s *Server) GetAgentReport(ctx context.Context, req *pb.GetAgentReportReque
 }
 
 func (s *Server) GetSnapshot(ctx context.Context, req *pb.GetSnapshotRequest) (*pb.GetSnapshotResponse, error) {
-	if _, err := s.requireManagement(ctx); err != nil {
+	identity, err := s.requireManagement(ctx)
+	if err != nil {
 		return nil, err
 	}
 	clusterRef := store.EffectiveClusterRef(req.GetClusterRef())
 	if req.GetClusterRef() == "" {
 		return nil, invalidArgument("clusterRef is required")
+	}
+	if cluster, err := s.store.GetCluster(ctx, clusterRef); err == nil {
+		if err := s.authorizeTarget(identity, cluster.TargetRef); err != nil {
+			return nil, err
+		}
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return nil, mapStoreError(err)
 	}
 	data, err := loadClusterSnapshot(ctx, s.store, clusterRef)
 	if err != nil {
@@ -280,7 +341,8 @@ func (s *Server) GetSnapshot(ctx context.Context, req *pb.GetSnapshotRequest) (*
 }
 
 func (s *Server) ListAgentRegistrations(ctx context.Context, _ *pb.ListAgentRegistrationsRequest) (*pb.ListAgentRegistrationsResponse, error) {
-	if _, err := s.requireManagement(ctx); err != nil {
+	identity, err := s.requireManagement(ctx)
+	if err != nil {
 		return nil, err
 	}
 	agents, err := s.store.ListAgents(ctx)
@@ -289,6 +351,9 @@ func (s *Server) ListAgentRegistrations(ctx context.Context, _ *pb.ListAgentRegi
 	}
 	resp := &pb.ListAgentRegistrationsResponse{Agents: make([]*pb.AgentRegistration, 0, len(agents))}
 	for _, agent := range agents {
+		if !s.targetAllowed(identity, agent.TargetRef) {
+			continue
+		}
 		resp.Agents = append(resp.Agents, agentToProto(agent))
 	}
 	return resp, nil
@@ -313,6 +378,10 @@ func (s *Server) Enroll(ctx context.Context, req *pb.EnrollAgentRequest) (*pb.En
 	if err != nil {
 		return nil, err
 	}
+	fingerprint, err := peerFingerprint(ctx)
+	if err != nil {
+		return nil, err
+	}
 	if req.GetTargetRef() == "" || req.GetNodeName() == "" {
 		return nil, invalidArgument("targetRef and nodeName are required")
 	}
@@ -322,13 +391,14 @@ func (s *Server) Enroll(ctx context.Context, req *pb.EnrollAgentRequest) (*pb.En
 		}
 	}
 	candidate := store.AgentRegistration{
-		AgentUUID:    req.GetAgentUuid(),
-		TargetRef:    req.GetTargetRef(),
-		ClusterRef:   req.GetClusterRef(),
-		NodeName:     req.GetNodeName(),
-		AuthIdentity: identity,
-		Version:      req.GetVersion(),
-		Capabilities: append([]string(nil), req.GetCapabilities()...),
+		AgentUUID:       req.GetAgentUuid(),
+		TargetRef:       req.GetTargetRef(),
+		ClusterRef:      req.GetClusterRef(),
+		NodeName:        req.GetNodeName(),
+		AuthIdentity:    identity,
+		Version:         req.GetVersion(),
+		Capabilities:    append([]string(nil), req.GetCapabilities()...),
+		CertFingerprint: fingerprint,
 	}
 	if err := s.resolveRegistrationClusterRef(ctx, &candidate); err != nil {
 		return nil, err
@@ -352,7 +422,14 @@ func (s *Server) Enroll(ctx context.Context, req *pb.EnrollAgentRequest) (*pb.En
 		identityAgent = existing
 	}
 	agentUUID := candidate.AgentUUID
+	rotated := false
 	if identityAgent != nil {
+		if identityAgent.Revoked {
+			return nil, permissionDenied("agent registration for identity %q is revoked", identity)
+		}
+		if containsString(identityAgent.RevokedFingerprints, fingerprint) {
+			return nil, permissionDenied("certificate for identity %q is revoked", identity)
+		}
 		if identityAgent.TargetRef != candidate.TargetRef || identityAgent.ClusterRef != candidate.ClusterRef || identityAgent.NodeName != candidate.NodeName {
 			return nil, permissionDenied("mTLS identity is already registered with a different placement")
 		}
@@ -361,6 +438,13 @@ func (s *Server) Enroll(ctx context.Context, req *pb.EnrollAgentRequest) (*pb.En
 		}
 		agentUUID = identityAgent.AgentUUID
 		candidate.AgentUUID = agentUUID
+		candidate.RevokedFingerprints = append([]string(nil), identityAgent.RevokedFingerprints...)
+		if identityAgent.CertFingerprint != "" && identityAgent.CertFingerprint != fingerprint {
+			if !containsString(candidate.RevokedFingerprints, identityAgent.CertFingerprint) {
+				candidate.RevokedFingerprints = append(candidate.RevokedFingerprints, identityAgent.CertFingerprint)
+			}
+			rotated = true
+		}
 	}
 	if agentUUID == "" {
 		agentUUID = uuid.NewString()
@@ -371,6 +455,15 @@ func (s *Server) Enroll(ctx context.Context, req *pb.EnrollAgentRequest) (*pb.En
 		if existing.AuthIdentity != identity {
 			return nil, permissionDenied("agent %s is bound to a different mTLS identity", agentUUID)
 		}
+		if existing.Revoked {
+			return nil, permissionDenied("agent %s registration is revoked", agentUUID)
+		}
+		if containsString(existing.RevokedFingerprints, fingerprint) {
+			return nil, permissionDenied("certificate for agent %s is revoked", agentUUID)
+		}
+		if !rotated && existing.CertFingerprint != "" && existing.CertFingerprint != fingerprint {
+			return nil, permissionDenied("certificate for agent %s is revoked or rotated", agentUUID)
+		}
 		if existing.TargetRef != candidate.TargetRef || existing.ClusterRef != candidate.ClusterRef || existing.NodeName != candidate.NodeName {
 			return nil, permissionDenied("agent %s registration does not match the enrollment placement", agentUUID)
 		}
@@ -380,6 +473,9 @@ func (s *Server) Enroll(ctx context.Context, req *pb.EnrollAgentRequest) (*pb.En
 	result, err := store.UpsertAgent(ctx, s.store, candidate)
 	if err != nil {
 		return nil, mapStoreError(err)
+	}
+	if rotated {
+		s.logger.Info("agent certificate rotated", "agent_uuid", agentUUID, "identity", identity, "fingerprint", fingerprint)
 	}
 	s.logger.Info("agent enrolled", "agent_uuid", agentUUID, "target", candidate.TargetRef, "cluster", candidate.ClusterRef, "node", candidate.NodeName, "identity", identity)
 	return &pb.EnrollAgentResponse{AgentUuid: agentUUID, AuthIdentity: identity, Revision: result.Revision, ClusterRef: candidate.ClusterRef}, nil
@@ -452,6 +548,10 @@ func (s *Server) Stream(stream pb.AgentService_StreamServer) error {
 	if err != nil {
 		return err
 	}
+	fingerprint, err := peerFingerprint(ctx)
+	if err != nil {
+		return err
+	}
 	if hello.GetAgentUuid() == "" {
 		return invalidArgument("hello.agentUuid is required")
 	}
@@ -464,6 +564,12 @@ func (s *Server) Stream(stream pb.AgentService_StreamServer) error {
 	}
 	if reg.AuthIdentity != identity {
 		return permissionDenied("agent identity mismatch for %s", reg.AgentUUID)
+	}
+	if reg.Revoked {
+		return permissionDenied("agent %s registration is revoked", reg.AgentUUID)
+	}
+	if reg.CertFingerprint != "" && reg.CertFingerprint != fingerprint {
+		return permissionDenied("certificate for agent %s is revoked or rotated", reg.AgentUUID)
 	}
 	if err := s.validateRegistrationPlacement(ctx, reg); err != nil {
 		return err
@@ -479,6 +585,31 @@ func (s *Server) Stream(stream pb.AgentService_StreamServer) error {
 	sessionEpoch, err := s.store.NextAgentSession(ctx, reg.AgentUUID)
 	if err != nil {
 		return mapStoreError(err)
+	}
+	currentRevision, err := s.store.GetRevision(ctx)
+	if err != nil {
+		return unavailable(fmt.Errorf("failed to read configuration revision: %w", err))
+	}
+	if hello.GetLastAppliedRevision() > currentRevision {
+		message := fmt.Sprintf("restore reconciliation required: running revision %d ahead of Controller revision %d", hello.GetLastAppliedRevision(), currentRevision)
+		report := store.AgentReport{
+			AgentUUID:     reg.AgentUUID,
+			Revision:      hello.GetLastAppliedRevision(),
+			Status:        store.ApplyStatusFailed,
+			Error:         message,
+			LastHeartbeat: time.Now().UTC(),
+			SessionEpoch:  sessionEpoch,
+		}
+		if existing, reportErr := s.store.GetAgentReport(ctx, reg.AgentUUID); reportErr == nil {
+			report.LastSync = existing.LastSync
+		}
+		if _, reportErr := s.store.RecordAgentReport(ctx, report); reportErr != nil {
+			return mapStoreError(reportErr)
+		}
+		if err := stream.Send(controllerError("restore_reconciliation_required", message, true)); err != nil {
+			return err
+		}
+		return nil
 	}
 
 	// Subscribe before reading the initial snapshot so a commit racing with the
@@ -523,6 +654,9 @@ func (s *Server) Stream(stream pb.AgentService_StreamServer) error {
 			if !ok {
 				changes = nil
 				continue
+			}
+			if err := s.validateAgentCredential(ctx, reg.AgentUUID, fingerprint); err != nil {
+				return err
 			}
 			if event.Err != nil {
 				if errors.Is(event.Err, store.ErrHistoryLost) {
@@ -584,6 +718,9 @@ func (s *Server) Stream(stream pb.AgentService_StreamServer) error {
 			if msg == nil {
 				continue
 			}
+			if err := s.validateAgentCredential(ctx, reg.AgentUUID, fingerprint); err != nil {
+				return err
+			}
 			switch payload := msg.Payload.(type) {
 			case *pb.AgentMessage_ApplyResult:
 				if err := s.handleApplyResult(ctx, stream, reg, sessionEpoch, lastSentRevision, payload.ApplyResult); err != nil {
@@ -606,11 +743,33 @@ func (s *Server) Stream(stream pb.AgentService_StreamServer) error {
 	}
 }
 
+func (s *Server) validateAgentCredential(ctx context.Context, agentUUID, fingerprint string) error {
+	reg, err := s.store.GetAgent(ctx, agentUUID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return permissionDenied("agent %s is not enrolled", agentUUID)
+		}
+		return mapStoreError(err)
+	}
+	if reg.Revoked {
+		return permissionDenied("agent %s registration is revoked", agentUUID)
+	}
+	if reg.CertFingerprint != "" && reg.CertFingerprint != fingerprint {
+		return permissionDenied("certificate for agent %s is revoked or rotated", agentUUID)
+	}
+	return nil
+}
+
 func (s *Server) sendInitialConfiguration(ctx context.Context, stream pb.AgentService_StreamServer, reg *store.AgentRegistration, lastAppliedRevision int64) (int64, error) {
 	currentRevision, err := s.store.GetRevision(ctx)
 	if err != nil {
 		_ = stream.Send(controllerError("snapshot_read_failed", err.Error(), true))
 		return 0, unavailable(fmt.Errorf("failed to read configuration revision: %w", err))
+	}
+	if lastAppliedRevision > currentRevision {
+		message := fmt.Sprintf("restore reconciliation required: running revision %d ahead of Controller revision %d", lastAppliedRevision, currentRevision)
+		_ = stream.Send(controllerError("restore_reconciliation_required", message, true))
+		return 0, status.Error(codes.FailedPrecondition, message)
 	}
 	if lastAppliedRevision > 0 && lastAppliedRevision <= currentRevision {
 		delta, fallback, err := buildDelta(ctx, s.store, reg.ClusterRef, lastAppliedRevision, currentRevision)

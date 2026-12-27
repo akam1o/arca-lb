@@ -12,7 +12,7 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 export GOOS=linux GOARCH=amd64 CGO_ENABLED=0
-go build -trimpath -ldflags "-s -w" -o "$TMP/arcalb-controller-v2" "$ROOT/cmd/arcalb-controller-v2"
+go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o "$TMP/arcalb-controller-v2" "$ROOT/cmd/arcalb-controller-v2"
 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o "$TMP/arcalb-agent" "$ROOT/cmd/arcalb-agent"
 go build -trimpath -ldflags "-s -w" -o "$TMP/arcalbctl" "$ROOT/cmd/arcalbctl"
 

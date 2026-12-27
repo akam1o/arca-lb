@@ -114,7 +114,7 @@ func (r *RESTServer) Addr() string {
 	return r.listener.Addr().String()
 }
 
-type restIdentityHandler func(w http.ResponseWriter, r *http.Request, owner string)
+type restIdentityHandler func(w http.ResponseWriter, r *http.Request, identity, owner string)
 
 func (r *RESTServer) authenticate(next restIdentityHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
@@ -133,7 +133,7 @@ func (r *RESTServer) authenticate(next restIdentityHandler) http.HandlerFunc {
 				return
 			}
 		}
-		next(w, req, "rest:"+identity)
+		next(w, req, identity, "rest:"+identity)
 	}
 }
 
@@ -163,7 +163,7 @@ func (r *RESTServer) handleReady(w http.ResponseWriter, req *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ready"})
 }
 
-func (r *RESTServer) handleRevision(w http.ResponseWriter, req *http.Request, _ string) {
+func (r *RESTServer) handleRevision(w http.ResponseWriter, req *http.Request, _, _ string) {
 	ctx, cancel := context.WithTimeout(req.Context(), 10*time.Second)
 	defer cancel()
 	revision, err := r.server.store.GetRevision(ctx)
@@ -294,7 +294,35 @@ func (r *RESTServer) vipStoreFromRequest(parsed *restVIPRequest, namespace, name
 	return vip, nil
 }
 
-func (r *RESTServer) handleListVIPs(w http.ResponseWriter, req *http.Request, _ string) {
+func (r *RESTServer) vipTargetAllowed(ctx context.Context, identity string, vip store.VirtualIP) (bool, error) {
+	if !r.server.targetPolicyEnabled {
+		return true, nil
+	}
+	cluster, err := r.server.store.GetCluster(ctx, store.EffectiveClusterRef(vip.ClusterRef))
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return r.server.targetAllowed(identity, cluster.TargetRef), nil
+}
+
+func (r *RESTServer) authorizeVIPTarget(ctx context.Context, identity string, vip store.VirtualIP) error {
+	if !r.server.targetPolicyEnabled {
+		return nil
+	}
+	cluster, err := r.server.store.GetCluster(ctx, store.EffectiveClusterRef(vip.ClusterRef))
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return mapStoreError(err)
+	}
+	return r.server.authorizeTarget(identity, cluster.TargetRef)
+}
+
+func (r *RESTServer) handleListVIPs(w http.ResponseWriter, req *http.Request, identity, _ string) {
 	ctx, cancel := context.WithTimeout(req.Context(), 10*time.Second)
 	defer cancel()
 	vips, err := r.server.store.ListVIPs(ctx)
@@ -313,6 +341,14 @@ func (r *RESTServer) handleListVIPs(w http.ResponseWriter, req *http.Request, _ 
 		if clusterFilter != "" && store.EffectiveClusterRef(vip.ClusterRef) != clusterFilter {
 			continue
 		}
+		allowed, err := r.vipTargetAllowed(ctx, identity, vip)
+		if err != nil {
+			writeRESTStoreError(w, err)
+			return
+		}
+		if !allowed {
+			continue
+		}
 		resp, err := r.buildVIPResponse(ctx, vip, revision)
 		if err != nil {
 			writeRESTStoreError(w, err)
@@ -323,12 +359,16 @@ func (r *RESTServer) handleListVIPs(w http.ResponseWriter, req *http.Request, _ 
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "count": len(items), "revision": revision})
 }
 
-func (r *RESTServer) handleGetVIP(w http.ResponseWriter, req *http.Request, _ string) {
+func (r *RESTServer) handleGetVIP(w http.ResponseWriter, req *http.Request, identity, _ string) {
 	ctx, cancel := context.WithTimeout(req.Context(), 10*time.Second)
 	defer cancel()
 	vip, err := r.server.store.GetVIP(ctx, req.PathValue("namespace"), req.PathValue("name"))
 	if err != nil {
 		writeRESTStoreError(w, err)
+		return
+	}
+	if err := r.authorizeVIPTarget(ctx, identity, *vip); err != nil {
+		writeRESTRPCError(w, err)
 		return
 	}
 	revision, err := r.server.store.GetRevision(ctx)
@@ -344,12 +384,16 @@ func (r *RESTServer) handleGetVIP(w http.ResponseWriter, req *http.Request, _ st
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func (r *RESTServer) handleGetVIPStatus(w http.ResponseWriter, req *http.Request, _ string) {
+func (r *RESTServer) handleGetVIPStatus(w http.ResponseWriter, req *http.Request, identity, _ string) {
 	ctx, cancel := context.WithTimeout(req.Context(), 10*time.Second)
 	defer cancel()
 	vip, err := r.server.store.GetVIP(ctx, req.PathValue("namespace"), req.PathValue("name"))
 	if err != nil {
 		writeRESTStoreError(w, err)
+		return
+	}
+	if err := r.authorizeVIPTarget(ctx, identity, *vip); err != nil {
+		writeRESTRPCError(w, err)
 		return
 	}
 	revision, err := r.server.store.GetRevision(ctx)
@@ -373,7 +417,7 @@ func (r *RESTServer) handleGetVIPStatus(w http.ResponseWriter, req *http.Request
 	})
 }
 
-func (r *RESTServer) handleCreateVIP(w http.ResponseWriter, req *http.Request, owner string) {
+func (r *RESTServer) handleCreateVIP(w http.ResponseWriter, req *http.Request, identity, owner string) {
 	ctx, cancel := context.WithTimeout(req.Context(), 10*time.Second)
 	defer cancel()
 	parsed, ok := decodeRESTVIPRequest(w, req)
@@ -383,6 +427,10 @@ func (r *RESTServer) handleCreateVIP(w http.ResponseWriter, req *http.Request, o
 	vip, err := r.vipStoreFromRequest(parsed, "", "", owner)
 	if err != nil {
 		writeRESTError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := r.authorizeVIPTarget(ctx, identity, vip); err != nil {
+		writeRESTRPCError(w, err)
 		return
 	}
 	idempotencyKey := strings.TrimSpace(req.Header.Get("Idempotency-Key"))
@@ -421,7 +469,7 @@ func (r *RESTServer) handleCreateVIP(w http.ResponseWriter, req *http.Request, o
 			return
 		}
 		expected := revision
-		result, err = r.server.upsertVirtualIPOwned(ctx, vip, &expected, idempotencyKey)
+		result, err = r.server.upsertVirtualIPOwned(ctx, identity, vip, &expected, idempotencyKey)
 		if err == nil {
 			break
 		}
@@ -452,7 +500,7 @@ func (r *RESTServer) handleCreateVIP(w http.ResponseWriter, req *http.Request, o
 	writeJSON(w, code, resp)
 }
 
-func (r *RESTServer) handleUpdateVIP(w http.ResponseWriter, req *http.Request, owner string) {
+func (r *RESTServer) handleUpdateVIP(w http.ResponseWriter, req *http.Request, identity, owner string) {
 	ctx, cancel := context.WithTimeout(req.Context(), 10*time.Second)
 	defer cancel()
 	parsed, ok := decodeRESTVIPRequest(w, req)
@@ -475,6 +523,10 @@ func (r *RESTServer) handleUpdateVIP(w http.ResponseWriter, req *http.Request, o
 		writeRESTError(w, http.StatusForbidden, fmt.Sprintf("VirtualIP %s/%s is owned by %q, not %q", namespace, name, existing.Owner, owner))
 		return
 	}
+	if err := r.authorizeVIPTarget(ctx, identity, *existing); err != nil {
+		writeRESTRPCError(w, err)
+		return
+	}
 	if parsed.Metadata == nil || parsed.Metadata.Annotations == nil {
 		vip.Annotations = cloneStringMap(existing.Annotations)
 	}
@@ -495,7 +547,7 @@ func (r *RESTServer) handleUpdateVIP(w http.ResponseWriter, req *http.Request, o
 		expected = &parsedRev
 	}
 	idempotencyKey := strings.TrimSpace(req.Header.Get("Idempotency-Key"))
-	result, err := r.server.upsertVirtualIPOwned(ctx, vip, expected, idempotencyKey)
+	result, err := r.server.upsertVirtualIPOwned(ctx, identity, vip, expected, idempotencyKey)
 	if err != nil {
 		writeRESTRPCError(w, err)
 		return
@@ -513,7 +565,7 @@ func (r *RESTServer) handleUpdateVIP(w http.ResponseWriter, req *http.Request, o
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func (r *RESTServer) handleDeleteVIP(w http.ResponseWriter, req *http.Request, owner string) {
+func (r *RESTServer) handleDeleteVIP(w http.ResponseWriter, req *http.Request, identity, owner string) {
 	ctx, cancel := context.WithTimeout(req.Context(), 10*time.Second)
 	defer cancel()
 	namespace := req.PathValue("namespace")
@@ -531,6 +583,10 @@ func (r *RESTServer) handleDeleteVIP(w http.ResponseWriter, req *http.Request, o
 		writeRESTError(w, http.StatusForbidden, fmt.Sprintf("VirtualIP %s/%s is owned by %q, not %q", namespace, name, existing.Owner, owner))
 		return
 	}
+	if err := r.authorizeVIPTarget(ctx, identity, *existing); err != nil {
+		writeRESTRPCError(w, err)
+		return
+	}
 	var expected *int64
 	if ifMatch := strings.Trim(strings.TrimSpace(req.Header.Get("If-Match")), `"`); ifMatch != "" {
 		parsedRev, err := strconv.ParseInt(ifMatch, 10, 64)
@@ -541,7 +597,7 @@ func (r *RESTServer) handleDeleteVIP(w http.ResponseWriter, req *http.Request, o
 		expected = &parsedRev
 	}
 	idempotencyKey := strings.TrimSpace(req.Header.Get("Idempotency-Key"))
-	if _, err := r.server.deleteVirtualIPOwned(ctx, namespace, name, owner, expected, idempotencyKey); err != nil {
+	if _, err := r.server.deleteVirtualIPOwned(ctx, identity, namespace, name, owner, expected, idempotencyKey); err != nil {
 		writeRESTRPCError(w, err)
 		return
 	}

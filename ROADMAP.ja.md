@@ -138,15 +138,15 @@ P0 は最優先の作業とリリースの必須条件、P1 は本番運用に�
 
 ## v0.23.0：認証・認可、災害復旧、互換性とアップグレード
 
-- [ ] 各バックエンドのバックアップを別環境に復元する。配布再開前に所有元・登録情報・Revision と稼働中の設定の差異を照合し、古い設定の誤配布を防ぐ。復旧時間と失われ得る更新範囲を記録する。
+- [x] 各バックエンドのバックアップを別環境に復元する。配布再開前に所有元・登録情報・Revision と稼働中の設定の差異を照合し、古い設定の誤配布を防ぐ。復旧時間と失われ得る更新範囲を記録する。`ReconcileRestore` / `arcalbctl restore reconcile`、`forceSnapshot`/`minimumRevision` リビジョンフェンス、リストア済み Controller より進んだ Agent への古いスナップショット阻止、無効登録の整理、所有元/墓標保持を追加。`backup-restore-tests.sh` で etcd、MySQL、PostgreSQL を別環境へ復元し、古いスナップショットを阻止して照合後リビジョンへ etcd 4 秒、MySQL 8 秒、PostgreSQL 5 秒で復旧、失われた更新範囲 `(4,5]` を記録。[バックアップ、リストア、照合](docs/backup-restore.ja.md) を参照。
 
-- [ ] 展開先単位の認可と `LBCluster` の namespace・VIP 範囲制限を組み合わせ、他テナントの展開先への配置や Agent 登録の変更を拒否する。
-- [ ] 全展開方式で Agent の登録、証明書の更新・失効、ノード廃止を検証する。失効後の再接続、他クラスタへのなりすまし、権限外の設定参照・状態更新が拒否されることを確認する。
-- [ ] Operator・Controller・Agent の対応バージョン、更新順、混在可能な期間を定め、DaemonSet と systemd が混在する構成でも段階的な更新と切り戻しを試す。
+- [x] 展開先単位の認可と `LBCluster` の namespace・VIP 範囲制限を組み合わせ、他テナントの展開先への配置や Agent 登録の変更を拒否する。管理/REST 識別子向け `authorization.targetPolicies` を追加し、一覧の許可 target フィルタ、target・cluster・VIP・snapshot・Agent 登録/レポート・失効への検査を適用。`v023-security-tests.sh` で gRPC/REST のテナント分離を確認。
+- [x] 全展開方式で Agent の登録、証明書の更新・失効、ノード廃止を検証する。失効後の再接続、他クラスタへのなりすまし、権限外の設定参照・状態更新が拒否されることを確認する。リーフ証明書フィンガープリント、旧フィンガープリント失効を伴う自動更新、失効墓標（`RevokeAgentRegistration` / `arcalbctl agent revoke`）、既存ストリーム拒否を追加。単体テストと `v023-security-tests.sh` で Kubernetes/VM/BareMetal 経路の更新・旧証明書拒否・廃止を確認。
+- [x] Operator・Controller・Agent の対応バージョン、更新順、混在可能な期間を定め、DaemonSet と systemd が混在する構成でも段階的な更新と切り戻しを試す。N/N-1 対応と 7 日間スキュー期間を [互換性、バージョンスキュー、アップグレード方針](docs/compatibility.ja.md) に明記。`staged-upgrade-tests.sh` で Controller、systemd Agent、Helm DaemonSet Agent を v0.22.0 から v0.23.0-rc1 へ段階更新し、通信を維持して切り戻し。
 
-- [ ] [CRD 方針](docs/crd-validation.ja.md) に沿って `v1alpha1` を維持し、既存 manifest、既定値、Status、Helm values の互換性と廃止予告期間を明文化する。
-- [ ] v0.12.0 から各版へ順次 Helm 更新し、各段階で直前版への切り戻しを試す。CRD と既存 VIP の保持、通信影響、経路の過不足を記録する。
-- [ ] P1：OpenStack で [Octavia](docs/octavia-compatibility.ja.md) の Tempest を拡充・実行し、作成から削除、状態再同期まで確認する。[IPv6 / Dual Stack](docs/ipv6-dual-stack.ja.md) は別ラボで疎通と経路撤回を試す。未検証の組み合わせは対応表で明示し、正式サポートを保留する。
+- [x] [CRD 方針](docs/crd-validation.ja.md) に沿って `v1alpha1` を維持し、既存 manifest、既定値、Status、Helm values の互換性と廃止予告期間を明文化する。v0.23.0 でも served/storage `v1alpha1` を維持し、互換性と 2 マイナーリリースの廃止予告方針を文書化、`chart-test.sh` で旧 v0.12.0 Helm values のレンダリングを確認。
+- [x] v0.12.0 から各版へ順次 Helm 更新し、各段階で直前版への切り戻しを試す。CRD と既存 VIP の保持、通信影響、経路の過不足を記録する。`helm-upgrade-tests.sh` で既存 CRD/VIP 上に v0.12.0 を導入し、各リリースを v0.23.0-rc1 まで順次更新、各段階で直前リリースへ切り戻し（次段階用に再適用）、通信プローブ、CRD/VIP/LBCluster UID、VPP/FRR 経路、通信継続を確認（最大プローブギャップ 1420–1428 ms、準備完了後の欠落・古い経路なし）。
+- [ ] P1（保留）：OpenStack で [Octavia](docs/octavia-compatibility.ja.md) の Tempest を拡充・実行し、作成から削除、状態再同期まで確認する。[IPv6 / Dual Stack](docs/ipv6-dual-stack.ja.md) は別ラボで疎通と経路撤回を試す。未検証の組み合わせは対応表で明示し、正式サポートを保留する。v0.23.0 では Tempest と IPv6/デュアルスタックの組み合わせを対応表で未検証・正式サポート外と明記し、専用の OpenStack/IPv6 ラボ実行は保留。
 
 ## v1.0.0-rc.1：本番相当環境での判定
 

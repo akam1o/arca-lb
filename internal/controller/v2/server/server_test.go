@@ -33,13 +33,14 @@ import (
 )
 
 type testPKI struct {
-	caCert     *x509.Certificate
-	caKey      *ecdsa.PrivateKey
-	caPEM      []byte
-	serverCert tls.Certificate
-	serverFile string
-	keyFile    string
-	caFile     string
+	caCert           *x509.Certificate
+	caKey            *ecdsa.PrivateKey
+	caPEM            []byte
+	serverCert       tls.Certificate
+	serverFile       string
+	keyFile          string
+	caFile           string
+	clientTLSConfigs map[string]*tls.Config
 }
 
 func newTestPKI(t *testing.T) *testPKI {
@@ -102,17 +103,31 @@ func newTestPKI(t *testing.T) *testPKI {
 		t.Fatalf("write CA: %v", err)
 	}
 	return &testPKI{
-		caCert:     caCert,
-		caKey:      caKey,
-		caPEM:      caPEM,
-		serverCert: tls.Certificate{Certificate: [][]byte{serverDER}, PrivateKey: serverKey},
-		serverFile: serverFile,
-		keyFile:    keyFile,
-		caFile:     caFile,
+		caCert:           caCert,
+		caKey:            caKey,
+		caPEM:            caPEM,
+		serverCert:       tls.Certificate{Certificate: [][]byte{serverDER}, PrivateKey: serverKey},
+		serverFile:       serverFile,
+		keyFile:          keyFile,
+		caFile:           caFile,
+		clientTLSConfigs: make(map[string]*tls.Config),
 	}
 }
 
+// clientTLS returns one stable certificate per identity so reconnects reuse the
+// same credential, matching a real Agent certificate. Use newClientTLS to model
+// certificate rotation.
 func (p *testPKI) clientTLS(t *testing.T, identity string) *tls.Config {
+	t.Helper()
+	if cfg, ok := p.clientTLSConfigs[identity]; ok {
+		return cfg
+	}
+	cfg := p.newClientTLS(t, identity)
+	p.clientTLSConfigs[identity] = cfg
+	return cfg
+}
+
+func (p *testPKI) newClientTLS(t *testing.T, identity string) *tls.Config {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -751,10 +766,14 @@ func TestDeltaReconnectFallsBackOnHistoryLossAndPolicyChange(t *testing.T) {
 	if snapshot := recvMessage(t, afterPrune).GetSnapshot(); snapshot == nil || snapshot.Revision != 3 || len(snapshot.Vips) != 2 {
 		t.Fatalf("history-loss reconnect snapshot = %+v, want full revision 3", snapshot)
 	}
-	// Ahead/unknown base revision also falls back to full snapshot.
+	// A running revision ahead of the Controller (for example after restoring
+	// an older backup) must not receive a stale snapshot.
 	ahead := openStream(t, agentConn, agent.AgentUuid, 99)
-	if snapshot := recvMessage(t, ahead).GetSnapshot(); snapshot == nil || snapshot.Revision != 3 {
-		t.Fatalf("ahead-base reconnect snapshot = %+v", snapshot)
+	if errMsg := recvMessage(t, ahead).GetError(); errMsg == nil || errMsg.Code != "restore_reconciliation_required" || !errMsg.Retryable {
+		t.Fatalf("ahead-base reconnect message = %+v, want retryable restore_reconciliation_required", errMsg)
+	}
+	if _, err := ahead.Recv(); err == nil {
+		t.Fatal("ahead-base stream stayed open after restore reconciliation error")
 	}
 	// A cluster policy change also falls back to a full snapshot on the live stream.
 	clusters[0].Nodes = []string{"lb1", "lb2", "lb5"}

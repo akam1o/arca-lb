@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/hex"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -10,22 +12,47 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// peerIdentity extracts the authenticated client identity from the verified
-// mTLS certificate. URI SANs are preferred, followed by DNS SANs and CN.
-func peerIdentity(ctx context.Context) (string, error) {
+// peerCertificate extracts the verified client leaf certificate from gRPC mTLS.
+func peerCertificate(ctx context.Context) (*x509.Certificate, error) {
 	p, ok := peer.FromContext(ctx)
 	if !ok {
-		return "", status.Error(codes.Unauthenticated, "client certificate is required")
+		return nil, status.Error(codes.Unauthenticated, "client certificate is required")
 	}
 	tlsInfo, ok := p.AuthInfo.(credentials.TLSInfo)
 	if !ok || len(tlsInfo.State.VerifiedChains) == 0 || len(tlsInfo.State.VerifiedChains[0]) == 0 {
-		return "", status.Error(codes.Unauthenticated, "verified client certificate is required")
+		return nil, status.Error(codes.Unauthenticated, "verified client certificate is required")
 	}
-	identity := certificateIdentity(tlsInfo.State.VerifiedChains[0][0])
+	return tlsInfo.State.VerifiedChains[0][0], nil
+}
+
+// peerIdentity extracts the authenticated client identity from the verified
+// mTLS certificate. URI SANs are preferred, followed by DNS SANs and CN.
+func peerIdentity(ctx context.Context) (string, error) {
+	cert, err := peerCertificate(ctx)
+	if err != nil {
+		return "", err
+	}
+	identity := certificateIdentity(cert)
 	if identity == "" {
 		return "", status.Error(codes.Unauthenticated, "client certificate has no URI, DNS or common-name identity")
 	}
 	return identity, nil
+}
+
+func certificateFingerprint(cert *x509.Certificate) string {
+	if cert == nil {
+		return ""
+	}
+	sum := sha256.Sum256(cert.Raw)
+	return hex.EncodeToString(sum[:])
+}
+
+func peerFingerprint(ctx context.Context) (string, error) {
+	cert, err := peerCertificate(ctx)
+	if err != nil {
+		return "", err
+	}
+	return certificateFingerprint(cert), nil
 }
 
 func certificateIdentity(cert *x509.Certificate) string {
@@ -57,6 +84,38 @@ func (s *Server) requireManagement(ctx context.Context) (string, error) {
 
 func requirePeer(ctx context.Context) (string, error) {
 	return peerIdentity(ctx)
+}
+
+func (s *Server) targetAllowed(identity, target string) bool {
+	if !s.targetPolicyEnabled {
+		return true
+	}
+	allowed, ok := s.targetPolicies[identity]
+	if !ok {
+		return false
+	}
+	if _, all := allowed["*"]; all {
+		return true
+	}
+	_, ok = allowed[target]
+	return ok
+}
+
+func (s *Server) authorizeTarget(identity, target string) error {
+	if s.targetAllowed(identity, target) {
+		return nil
+	}
+	return permissionDenied("identity %q is not authorized for deployment target %q", identity, target)
+}
+
+func (s *Server) requireGlobalTargetAccess(identity string) error {
+	if !s.targetPolicyEnabled {
+		return nil
+	}
+	if _, ok := s.targetPolicies[identity]["*"]; ok {
+		return nil
+	}
+	return permissionDenied("identity %q is not authorized for global restore reconciliation", identity)
 }
 
 func invalidArgument(format string, args ...any) error {

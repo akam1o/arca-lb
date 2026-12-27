@@ -109,6 +109,7 @@ protobuf 定義は `api/proto/controller/v1/controller.proto`、生成パッケ�
 | `grpc.managementIdentities` | `ManagementService` を呼べる mTLS 識別子 |
 | `rest.listenAddress` | HTTPS REST 待ち受けアドレス。空で無効（例 `:9444`） |
 | `rest.allowedIdentities` | REST を許可するクライアント証明書識別子の任意リスト |
+| `authorization.targetPolicies` | 識別子ごとの展開先 target 認可リスト（任意） |
 | `storage.type` | `etcd`、`mysql`、`postgres` |
 | `storage.etcd.endpoints` | 専用 arca-lb etcd エンドポイント |
 | `storage.etcd.keyPrefix` | 既定 `/arca-lb/controller/v1` |
@@ -155,4 +156,5 @@ POSTGRES_DSN='postgres://arcalb:arcalb@127.0.0.1:15432/arcalb_test?sslmode=disab
 - v0.20 で管理 RPC（`UpsertLBCluster`、`DeleteLBCluster`、`ListLBClusters`、`UpsertVirtualIP`、`DeleteVirtualIP`、`ListVirtualIPs`）、`arcalbctl`、systemd パッケージを追加しました。[ベアメタル・VM への展開](./bare-metal-vm.ja.md) を参照してください。
 - v0.21 で複数 Kubernetes クラスタの横断管理、Agent のみの Helm 導入、Status 鮮度、削除反映を追加しました。[複数 Kubernetes クラスタの横断管理](./multi-k8s.ja.md) を参照してください。
 - v0.22 で認証付き Controller REST API（`rest.listenAddress`）と Kubernetes 不要の Octavia Controller モードを追加しました。[認証付き Controller REST API と Octavia 直接連携](./controller-rest.ja.md) を参照してください。
+- v0.23 で target 単位認可、Agent 証明書の更新・失効・ノード廃止、古いスナップショット防止付きリストア照合、バージョン/CRD 互換性方針を追加しました。[互換性、バージョンスキュー、アップグレード方針](./compatibility.ja.md)、[バックアップ、リストア、照合](./backup-restore.ja.md)、[Agent 登録、証明書更新、失効、ノード廃止](./agent-certificates.ja.md) を参照してください。
 - 専用 etcd のバックアップ・リストアと証明書ローテーション手順は v0.23 で拡充します。

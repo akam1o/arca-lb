@@ -259,6 +259,33 @@ VPP/FRR/BGP クリーンアップを検証します。終了時は `KEEP_LAB=1` 
 [認証付き Controller REST API と Octavia 直接連携](./controller-rest.ja.md) を
 参照してください。
 
+v0.23.0 のセキュリティ、バックアップ/リストア、アップグレード受け入れ試験
+（`ENABLE_MULTI_CLUSTER=1` ラボ、`VERSION=v0.23.0-rc1` パッケージ、段階更新用に
+ダウンロードした v0.22.0 パッケージ、`arcalb-cp` の Docker、ワークステーション
+の Helm/kubectl、`arcalb-cp` の `mysql:8.0.32`/`postgres:16-alpine`/etcd イメージ
+が必要）:
+
+```bash
+VERSION=v0.23.0-rc1 make packages
+./test/e2e/proxmox/v023-security-tests.sh
+./test/e2e/proxmox/backup-restore-tests.sh
+HELM_BIN=/path/to/helm ./test/e2e/proxmox/staged-upgrade-tests.sh
+HELM_BIN=/path/to/helm ./test/e2e/proxmox/helm-upgrade-tests.sh
+```
+
+- `v023-security-tests.sh` は gRPC/REST のテナント target 認可、同じ識別子での
+  証明書更新、旧証明書拒否、Agent 失効/ノード廃止、再接続拒否を確認します。
+- `backup-restore-tests.sh` は etcd、MySQL、PostgreSQL を別環境へバックアップ/
+  リストアし、リストア済みリビジョンより進んだ稼働中 Agent で古いスナップショット
+  防止を確認、`arcalbctl restore reconcile` を実行し、所有元/UUID 保持と復旧時間を
+  記録します。
+- `staged-upgrade-tests.sh` は `lb03`/`lb04` の systemd Agent とクラスタ A の Helm
+  Agent-only DaemonSet を混在させ、Controller と Agent を v0.22.0 から
+  v0.23.0-rc1 へ段階更新し、通信を維持して切り戻します。
+- `helm-upgrade-tests.sh` は既存 CRD/VIP 上に v0.12.0 を導入し、各リリースを
+  順次 v0.23.0-rc1 まで更新し、各段階で直前リリースへ切り戻しながら通信プローブ、
+  CRD/VIP 保持、経路を確認します。
+
 v0.12.0 の HA Operator フェイルオーバー（leader Lease の切替、VIP 通信継続、
 status reconcile）と Helm chart 検証は次で実行します。
 
@@ -334,6 +361,30 @@ Helm の導入/アップグレード/ロールバックは [インストール�
     ドライバー削除で Controller VIP と VPP/FRR/BGP 状態が 0–1 秒で除去され、
     クライアント通信は 2 秒以内に失敗。
 
+- v0.23.0 のセキュリティ・復旧試験が PASS:
+  - `v023-security-tests.sh`: tenant-a は gRPC/REST とも `vm-site` に制限され
+    （cluster/VIP/Agent 変更と他テナント参照を `PermissionDenied`/`403` で拒否）、
+    lb03 の証明書更新で UUID を保持しフィンガープリントを更新、旧証明書を拒否、
+    lb04 失効後の再接続を拒否、残存 Agent は正常継続。
+  - `backup-restore-tests.sh`: etcd、MySQL、PostgreSQL のバックアップを別環境へ
+    リストアし、稼働中 Agent がリビジョン 5、リストア済み Controller が
+    リビジョン 4 の状態で古いリビジョン 4 スナップショットを阻止・報告。
+    `restore reconcile` でリビジョン 6（`forceSnapshot=true`）へ進み、復旧時間は
+    リストア済み Controller 起動から Agent リビジョン 6 適用まで etcd 4 秒、
+    MySQL 8 秒、PostgreSQL 5 秒。失われた更新範囲は `(4,5]`。REST 所有元
+    （`rest:rest-client`）、アノテーション、Agent UUID、別所有元拒否を保持。
+  - `staged-upgrade-tests.sh`: lb03/lb04 の systemd Agent とクラスタ A の Helm
+    DaemonSet Agent を混在させ、v0.22.0 から v0.23.0-rc1 へ 4 段階（Controller、
+    lb03、DaemonSet、lb04）で更新し、k8s/VM の GRE4 通信を維持、その後
+    v0.22.0 へ切り戻しても通信を維持。
+  - `helm-upgrade-tests.sh`: 既存 CRD/VIP（VirtualIP UID
+    `4727669a-e569-4248-aed8-51abb68d9c13`、default LBCluster、`web-vip-gre4`）を
+    保持したまま、v0.12.0 から v0.13.0 … v0.22.0 を経て v0.23.0-rc1 まで順次
+    Helm 更新し、各段階で直前リリースへ切り戻し（次段階用に再適用）を実施。
+    全段階で CRD、VIP/LBCluster UID、lb01/lb02 の VPP エントリ、FRR 経路を保持。
+    0.2 秒間隔の通信プローブは各更新/切り戻しで 0–4 サンプル失敗、最大ギャップ
+    1420–1428 ms で、準備完了後に欠落・古い経路はなかった。
+
 ### ラボ削除
 
 ```bash
@@ -364,6 +415,10 @@ REMOVE_BRIDGE=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.s
 | `test/e2e/proxmox/multi-k8s-tests.sh` | v0.21.0 2 Kubernetes クラスタ、Agent のみの Helm、Status 鮮度、障害復旧収束検証 |
 | `test/e2e/proxmox/rest-octavia-tests.sh` | v0.22.0 認証付き REST API と Kubernetes 不要の Octavia Controller モード検証 |
 | `test/e2e/proxmox/octavia-controller-acceptance.py` | `rest-octavia-tests.sh` が使う Octavia ドライバー受け入れヘルパー |
+| `test/e2e/proxmox/v023-security-tests.sh` | v0.23.0 target 認可、証明書更新/失効、ノード廃止検証 |
+| `test/e2e/proxmox/backup-restore-tests.sh` | v0.23.0 etcd/MySQL/PostgreSQL バックアップ/リストア照合と古いスナップショット防止検証 |
+| `test/e2e/proxmox/staged-upgrade-tests.sh` | v0.23.0 DaemonSet/systemd 混在段階更新・切り戻し検証 |
+| `test/e2e/proxmox/helm-upgrade-tests.sh` | v0.23.0 v0.12.0 からの順次 Helm 更新、各段階切り戻し、通信プローブ検証 |
 | `test/helm/chart-test.sh` | Helm chart の lint/render/HA/セキュリティ検証 |
 | `test/e2e/proxmox/conn_probe.py` | 障害テスト用 keep-alive 接続プローブ |
 | `test/e2e/proxmox/destroy-lab.sh` | ラボ VM の削除 |

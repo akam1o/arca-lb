@@ -59,7 +59,11 @@ rest:
 ```
 
 The owner of a REST-managed VirtualIP is derived from the authenticated
-identity as `rest:<identity>` (for example `rest:octavia-driver`). Clients
+identity as `rest:<identity>` (for example `rest:octavia-driver`). REST
+identities are also subject to `authorization.targetPolicies`: when policies
+are configured, an identity may only create/update/delete/list VIPs on its
+authorized deployment targets (see [Agent Enrollment, Certificate Rotation,
+Revocation and Retirement](./agent-certificates.md)). Clients
 cannot choose another owner. Cross-owner updates and deletions are rejected
 with `403`, and gRPC management requests with the default `management` owner
 cannot modify REST- or Octavia-owned VirtualIPs either. Operator imports keep

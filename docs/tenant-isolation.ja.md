@@ -59,6 +59,39 @@ Agent/Operator ロールを付与しないでください。
    保存しますが、所有権の強制は Octavia API RBAC が担当します。信頼できない
    Octavia と単一の `driver_arca.namespace` を共有しないでください。
 
+## target 単位の認可（v0.23.0）
+
+Controller は target 単位の認可と LBCluster の namespace・VIP 範囲制限を
+組み合わせられます。管理/REST 識別子のポリシーを設定します。
+
+```yaml
+authorization:
+  targetPolicies:
+    - identity: operator
+      targets: ["*"]
+    - identity: tenant-a
+      targets: ["tokyo-k8s"]
+```
+
+`targetPolicies` が設定されている場合:
+
+- 識別子は許可された target に対してのみ target、LBCluster、VirtualIP、
+  snapshot、Agent 登録、失効を操作できます。`"*"` は全 target を許可します。
+  未記載の識別子は拒否されます。
+- `ListLBClusters`、`ListVirtualIPs`、`ListAgentRegistrations` は許可 target の
+  リソースだけを返し、REST の一覧/取得も同様にフィルタ/拒否されます。
+- LBCluster の namespace/VIP 範囲が有効でも、他テナントの target への配置は
+  `PermissionDenied` / `403` で拒否されます。
+- 他テナント target の Agent 登録・レポート変更は拒否されます。Agent 失効には
+  その Agent の target に対する認可が必要です。
+- target 認可に加えて LBCluster の `allowedNamespaces`、`vipRanges`、ノード
+  所属、クラスタ間アドレス競合検査も適用されます。
+
+`targetPolicies` が空の場合は従来の動作（すべての管理/REST 識別子が全 target
+を管理可能）を維持します。詳細は
+[Agent 登録、証明書更新、失効、ノード廃止](./agent-certificates.ja.md) を
+参照してください。
+
 ## 既知の制約
 
 - v0.12.0 には組み込み IPAM や namespace を跨ぐ VIP 重複の admission チェックは

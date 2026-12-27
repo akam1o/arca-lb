@@ -333,10 +333,25 @@ Kubernetes と同じ配置制約が適用されます。VIP の namespace は
   保持され、新しいバイナリとバージョンでサービスが再起動します。
   Active-Active Controller は 1 レプリカずつ更新できます。
 - **切り戻し:** 以前のパッケージアーカイブを展開し、その `install.sh` を
-  実行します。v0.20.x 内では設定形式とストレージスキーマの互換性が保たれます。
-  サービスを再起動し、`controller.version`/`agent.version` と Agent レポートの
-  リビジョンを確認します。Agent はステートレスなのでローカルデータ移行は不要で、
-  再接続して Controller の設定へ収束します。
+  実行します。対応する v0.22/v0.23 スキュー期間内では設定形式とストレージ
+  スキーマの互換性が保たれます。サービスを再起動し、
+  `controller.version`/`agent.version` と Agent レポートのリビジョンを確認
+  します。Agent はステートレスなのでローカルデータ移行は不要で、再接続して
+  Controller の設定へ収束します。[互換性、バージョンスキュー、アップグレード方針](./compatibility.ja.md)
+  を参照してください。
+- **証明書更新とノード廃止:** 同じ識別子の新しい証明書に置き換えて Agent を
+  再起動すると、Controller は UUID を維持し旧フィンガープリントを失効させ
+  ます。恒久廃止は `arcalbctl agent revoke --uuid <uuid> --reason retired` で
+  行います。[Agent 登録、証明書更新、失効、ノード廃止](./agent-certificates.ja.md)
+  を参照してください。
+- **リストアと照合:** 外部ストレージをネイティブツールでバックアップし、別
+  環境へリストアした後、配布再開前に `arcalbctl restore reconcile` を実行
+  します。リストア済みリビジョンより進んだ稼働中 Agent には古いスナップ
+  ショットを送らず、照合が強制全量スナップショット付きでリビジョンを進める
+  まで待機させます。[バックアップ、リストア、照合](./backup-restore.ja.md) を
+  参照してください。
+- **テナント target 認可:** `authorization.targetPolicies` で管理/REST 識別子を
+  LBCluster の namespace/VIP 範囲に加えて展開先 target 単位で制限できます。
 
 導入バージョンの確認:
 
@@ -356,6 +371,9 @@ systemctl show arcalb-controller -p ActiveState -p ExecMainStartTimestamp
   拒否、他クラスタのストリーム/レポート参照と状態書き込みの拒否、他クラスタへ
   メッセージを送らないクラスタ単位の差分。
 - `arcalbctl` の引数解析（IPv6 Backend を含む）、パッケージ組み立て、シェル構文。
+- 管理/REST 識別子の target 単位認可、Agent 証明書の更新・失効・ノード廃止、
+  古いスナップショット防止付きリストア照合（`v023_test.go` と Proxmox v0.23
+  テスト）。
 
 Proxmox ラボの完了確認では、Kubernetes 外の 2 VM（`arcalb-lb03`/`arcalb-lb04`、
 k3s agent 停止）で実 VPP 25.10、FRR 10.7、GRE4 Backend、クライアント通信を
@@ -371,5 +389,9 @@ k3s agent 停止）で実 VPP 25.10、FRR 10.7、GRE4 Backend、クライアン�
   ホスト自体の OS 再起動は実施しません。OS 再起動からの復旧は専用 VM の LB
   ノードで確認します。systemd unit とステートレス Agent の起動経路は両方で
   共通です。
-- 証明書の更新・失効、テナント単位の target 認可、DaemonSet と systemd が
-  混在する段階的更新は v0.23 で拡張します。
+- 対応する v0.22/v0.23 スキュー内のパッケージ更新を検証します。DaemonSet と
+  systemd が混在する段階的更新と切り戻しは `staged-upgrade-tests.sh` と
+  [互換性、バージョンスキュー、アップグレード方針](./compatibility.ja.md) で
+  扱います。
+- 物理ベアメタルホストは共有ラボホストのため、OS 再起動からの完全復旧は
+  引き続き専用 VM ノードで検証します。

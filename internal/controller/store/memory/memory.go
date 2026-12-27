@@ -212,9 +212,9 @@ func (s *Store) Commit(ctx context.Context, changes store.ChangeSet) (store.Comm
 		return store.CommitResult{}, fmt.Errorf("%w: expected revision %d, current %d", store.ErrConflict, *changes.ExpectedRevision, s.revision)
 	}
 
-	changed := false
-	configChanged := false
-	appliedConfig := store.ChangeSet{}
+	changed := changes.ForceSnapshot
+	configChanged := changes.ForceSnapshot
+	appliedConfig := store.ChangeSet{ForceSnapshot: changes.ForceSnapshot}
 	for _, target := range changes.TargetsPut {
 		existing, ok := s.targets[target.Name]
 		if !ok || !reflect.DeepEqual(existing, target) {
@@ -290,7 +290,11 @@ func (s *Store) Commit(ctx context.Context, changes store.ChangeSet) (store.Comm
 		}
 	}
 	if configChanged {
-		s.revision++
+		newRevision := s.revision + 1
+		if changes.MinimumRevision > newRevision {
+			newRevision = changes.MinimumRevision
+		}
+		s.revision = newRevision
 		s.changes[s.revision] = store.ChangeRecord{Revision: s.revision, Changes: appliedConfig, CreatedAt: time.Now().UTC()}
 		for ch := range s.watchers {
 			select {

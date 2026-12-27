@@ -227,5 +227,8 @@ Verified results:
 - One shared Secret cannot provide unique per-node identities for a multi-node
   DaemonSet; use node-local certificates (`certHostPath`) or external
   per-node provisioning.
-- Certificate rotation/revocation, tenant-level target authorization and
-  backup/restore are expanded in v0.23.
+- Certificate rotation/revocation and node retirement are documented in
+  [Agent Enrollment, Certificate Rotation, Revocation and Retirement](./agent-certificates.md);
+  tenant target authorization is configured with `authorization.targetPolicies`
+  ([Multi-Tenant Isolation Policy](./tenant-isolation.md)); backup/restore and
+  reconciliation are in [Backup, Restore and Reconciliation](./backup-restore.md).

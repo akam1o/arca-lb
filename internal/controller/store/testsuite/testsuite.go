@@ -291,6 +291,39 @@ func Run(t *testing.T, newStore Factory) {
 		}
 	})
 
+	t.Run("ForceSnapshotAndMinimumRevision", func(t *testing.T) {
+		ctx := context.Background()
+		st := newStore(t)
+		if _, err := store.UpsertTarget(ctx, st, store.DeploymentTarget{Name: "target-1", Type: store.TargetTypeVM}); err != nil {
+			t.Fatalf("target 1: %v", err)
+		}
+		if _, err := store.UpsertTarget(ctx, st, store.DeploymentTarget{Name: "target-2", Type: store.TargetTypeVM}); err != nil {
+			t.Fatalf("target 2: %v", err)
+		}
+		result, err := st.Commit(ctx, store.ChangeSet{ForceSnapshot: true, MinimumRevision: 5})
+		if err != nil || !result.Changed || result.Revision != 5 {
+			t.Fatalf("force snapshot commit = %+v err=%v, want changed revision 5", result, err)
+		}
+		rev, err := st.GetRevision(ctx)
+		if err != nil || rev != 5 {
+			t.Fatalf("revision after force snapshot = %d err=%v, want 5", rev, err)
+		}
+		records, err := st.ListChanges(ctx, 4, 10)
+		if err != nil || len(records) != 1 || records[0].Revision != 5 || !records[0].Changes.ForceSnapshot {
+			t.Fatalf("force snapshot history = %+v err=%v", records, err)
+		}
+		if _, err := st.ListChanges(ctx, 0, 10); !errors.Is(err, store.ErrHistoryLost) {
+			t.Fatalf("history before revision jump error = %v, want ErrHistoryLost", err)
+		}
+		if _, err := st.GetTarget(ctx, "target-1"); err != nil {
+			t.Fatalf("target-1 lost after force snapshot: %v", err)
+		}
+		next, err := store.UpsertTarget(ctx, st, store.DeploymentTarget{Name: "target-3", Type: store.TargetTypeVM})
+		if err != nil || next.Revision != 6 {
+			t.Fatalf("commit after force snapshot = %+v err=%v, want revision 6", next, err)
+		}
+	})
+
 	t.Run("SchemaMigrationIsIdempotentAndPreservesConfiguration", func(t *testing.T) {
 		st := newStore(t)
 		migrator, ok := st.(store.Migrator)

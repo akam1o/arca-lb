@@ -185,6 +185,7 @@ See `deploy/config/controller-v2.yaml`. Required settings:
 | `grpc.managementIdentities` | mTLS identities allowed to call `ManagementService` |
 | `rest.listenAddress` | HTTPS REST listen address; empty disables REST (example `:9444`) |
 | `rest.allowedIdentities` | Optional allowlist of client certificate identities for REST |
+| `authorization.targetPolicies` | Optional identity-to-deployment-target authorization allowlists |
 | `storage.type` | `etcd`, `mysql` or `postgres` |
 | `storage.etcd.endpoints` | Dedicated arca-lb etcd endpoints |
 | `storage.etcd.keyPrefix` | Default `/arca-lb/controller/v1` |
@@ -244,5 +245,6 @@ configuration and history persist across reconnects.
 - v0.20 adds direct management RPCs (`UpsertLBCluster`, `DeleteLBCluster`, `ListLBClusters`, `UpsertVirtualIP`, `DeleteVirtualIP`, `ListVirtualIPs`), the `arcalbctl` client and systemd packages; see [Bare Metal and VM Deployments](./bare-metal-vm.md).
 - v0.21 adds management of multiple independent Kubernetes clusters, Agent-only Helm installs, status freshness and deletion reconciliation; see [Management Across Kubernetes Clusters](./multi-k8s.md).
 - v0.22 adds the authenticated Controller REST API (`rest.listenAddress`) and direct Octavia Controller mode without Kubernetes; see [Authenticated Controller REST API and Direct Octavia Integration](./controller-rest.md).
+- v0.23 adds target-level authorization, Agent certificate rotation/revocation and retirement, restore reconciliation with stale-snapshot protection, and version/CRD compatibility policy; see [Compatibility, Version Skew and Upgrade Policy](./compatibility.md), [Backup, Restore and Reconciliation](./backup-restore.md) and [Agent Enrollment, Certificate Rotation, Revocation and Retirement](./agent-certificates.md).
 - Dedicated etcd backup/restore and certificate rotation procedures are
   expanded in v0.23.

@@ -137,3 +137,13 @@ CRITICAL/HIGH vulnerabilities.
 See [SECURITY.md](../SECURITY.md) for the private GitHub Security Advisory
 reporting channel, supported versions, response targets, disclosure process,
 and out-of-scope items.
+
+## Agent certificate rotation and revocation (v0.23.0)
+
+Agent registrations pin the leaf certificate SHA-256 fingerprint. Rotating a
+node certificate with the same identity updates the fingerprint and revokes the
+old one; revoking a registration creates a tombstone that rejects reconnects
+and active streams. Target-level authorization (`authorization.targetPolicies`)
+restricts management/REST identities to deployment targets. See
+[Agent Enrollment, Certificate Rotation, Revocation and Retirement](./agent-certificates.md)
+and [Backup, Restore and Reconciliation](./backup-restore.md).

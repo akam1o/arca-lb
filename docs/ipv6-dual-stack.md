@@ -64,6 +64,8 @@ loopback addresses and GRE6 tunnels configured.
 - Proxmox lab verification is IPv4-only. Before production IPv6 use, run the
   E2E smoke test on an IPv6-enabled lab (GRE6/NAT6 backend tunnels, IPv6
   loopback VIPs, IPv6 client route) and confirm FRR `ipv6 route` and VPP LB
-  IPv6 flows.
+  IPv6 flows. The v0.23.0 P1 IPv6/dual-stack connectivity and route-withdrawal
+  lab run is deferred; IPv6 data-plane combinations remain unverified and are
+  not officially supported until that run is recorded.
 - Octavia IPv6 support follows the same rules: GRE6/NAT6 require IPv6 VIP and
   member addresses; L3DSR/NAT4 require IPv4.

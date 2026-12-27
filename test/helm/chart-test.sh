@@ -62,6 +62,15 @@ if "$HELM_BIN" template arca-lb "$CHART" --namespace arca-lb-system --set operat
   rm -f "$OUT.ha"
 fi
 
+echo "==> helm template (legacy v0.12.0 values compatibility)"
+"$HELM_BIN" template arca-lb "$CHART" --namespace arca-lb-system \
+  -f "$ROOT/test/helm/legacy-values-v0.12.yaml" >"$OUT.legacy"
+grep -q 'image: ghcr.io/akam1o/arca-lb-operator:v0.12.0' "$OUT.legacy" || { echo "error: legacy operator image value not preserved" >&2; exit 1; }
+grep -q 'image: ghcr.io/akam1o/arca-lb-agent:v0.12.0' "$OUT.legacy" || { echo "error: legacy agent image value not preserved" >&2; exit 1; }
+grep -q 'name: arca-lb-agent-config' "$OUT.legacy" || { echo "error: legacy agent config missing" >&2; exit 1; }
+echo "    PASS: legacy v0.12.0 Helm values still render"
+rm -f "$OUT.legacy"
+
 echo "==> helm template (remote Agent-only, Controller source)"
 "$HELM_BIN" template arca-lb "$CHART" --namespace arca-lb-system \
   --set operator.enabled=false \

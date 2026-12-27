@@ -334,9 +334,24 @@ requests return `InvalidArgument`; deleting an in-use cluster returns
   version. Active-active Controllers can be upgraded one replica at a time.
 - **Rollback:** extract the previous package archive and run its `install.sh`.
   The same configuration format and storage schema remain compatible within
-  v0.20.x. Restart the service and verify `controller.version`/`agent.version`
-  and the Agent report revision. The Agent reconnects and reconciles against
-  the Controller; no local data migration is needed because it is stateless.
+  the supported v0.22/v0.23 skew window. Restart the service and verify
+  `controller.version`/`agent.version` and the Agent report revision. The Agent
+  reconnects and reconciles against the Controller; no local data migration is
+  needed because it is stateless. See [Compatibility, Version Skew and Upgrade Policy](./compatibility.md).
+- **Certificate rotation and node retirement:** replace the Agent certificate
+  with a new certificate using the same identity and restart the Agent; the
+  Controller keeps the UUID and revokes the previous fingerprint. Retire a node
+  permanently with `arcalbctl agent revoke --uuid <uuid> --reason retired`. See
+  [Agent Enrollment, Certificate Rotation, Revocation and Retirement](./agent-certificates.md).
+- **Restore and reconciliation:** back up external storage with its native
+  tools, restore into a separate environment, and run `arcalbctl restore
+  reconcile` before resuming distribution. A running Agent ahead of the restored
+  revision is blocked from receiving a stale snapshot until reconciliation
+  advances the revision with a forced full snapshot. See
+  [Backup, Restore and Reconciliation](./backup-restore.md).
+- **Tenant target authorization:** configure `authorization.targetPolicies` to
+  restrict management/REST identities to deployment targets in addition to
+  LBCluster namespace/VIP-range checks.
 
 Check installed versions:
 
@@ -358,7 +373,10 @@ Automated tests cover:
   explicit-UUID cross-cluster enrollment, cross-cluster stream/report reads and
   status writes, and cluster-scoped deltas with no messages for other clusters;
 - `arcalbctl` argument parsing (including IPv6 backends), package assembly and
-  shell syntax.
+  shell syntax;
+- target-level authorization for management and REST identities, Agent
+  certificate rotation/revocation/retirement, and restore reconciliation with
+  stale-snapshot protection (`v023_test.go` and the Proxmox v0.23 tests).
 
 The Proxmox lab acceptance run uses two VMs outside Kubernetes (`arcalb-lb03`/
 `arcalb-lb04`, k3s agent stopped) with real VPP 25.10, FRR 10.7, GRE4 backends
@@ -374,5 +392,8 @@ recorded in [E2E Verification Environment](./e2e-lab.md).
   reboot is not performed in the shared lab; full reboot recovery is verified on
   the dedicated VM LB nodes. The same systemd units and stateless Agent startup
   path are used on both.
-- Certificate rotation/revocation, tenant-level target authorization and staged
-  upgrades with mixed DaemonSet/systemd Agents are expanded in v0.23.
+- Package upgrades within the supported v0.22/v0.23 skew are tested; mixed
+  DaemonSet/systemd staged upgrades and rollback are covered by
+  `staged-upgrade-tests.sh` and [Compatibility, Version Skew and Upgrade Policy](./compatibility.md).
+- The physical bare-metal host is a shared lab host; full OS reboot recovery
+  remains verified on dedicated VM nodes.

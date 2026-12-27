@@ -45,3 +45,15 @@ the Agent unit grants only `CAP_DAC_OVERRIDE` (for root/vpp/frr sockets) and
 Startup order is external storage, then Controller, then VPP/FRR, then Agent.
 See `docs/bare-metal-vm.md` in the arca-lb repository for full prerequisites,
 `arcalbctl` examples, upgrade/rollback and verification procedures.
+
+v0.23.0 operational commands:
+
+- Rotate an Agent certificate by replacing its certificate/key with a new
+  certificate using the same identity and restarting `arcalb-agent`; the
+  Controller keeps the UUID and rejects the previous fingerprint.
+- Retire a node credential permanently with
+  `arcalbctl agent revoke --uuid <agent-uuid> --reason "node retired"`.
+- Back up external storage with its native tools, restore into a separate
+  environment, and run `arcalbctl restore reconcile` before resuming
+  distribution. See `docs/backup-restore.md`, `docs/agent-certificates.md` and
+  `docs/compatibility.md`.

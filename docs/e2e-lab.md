@@ -268,6 +268,35 @@ member set and health monitor, and deletes the VIP with VPP/FRR/BGP cleanup.
 It restores `k3s-agent` on `lb03`/`lb04` on exit unless `KEEP_LAB=1`. See
 [Authenticated Controller REST API and Direct Octavia Integration](./controller-rest.md).
 
+For v0.23.0 security, backup/restore and upgrade acceptance (requires
+`ENABLE_MULTI_CLUSTER=1` lab, packages `VERSION=v0.23.0-rc1`, downloaded
+v0.22.0 packages for staged upgrade, Docker on `arcalb-cp`, Helm/kubectl on the
+workstation, and `mysql:8.0.32`/`postgres:16-alpine`/`etcd` images on
+`arcalb-cp`):
+
+```bash
+VERSION=v0.23.0-rc1 make packages
+./test/e2e/proxmox/v023-security-tests.sh
+./test/e2e/proxmox/backup-restore-tests.sh
+HELM_BIN=/path/to/helm ./test/e2e/proxmox/staged-upgrade-tests.sh
+HELM_BIN=/path/to/helm ./test/e2e/proxmox/helm-upgrade-tests.sh
+```
+
+- `v023-security-tests.sh` verifies tenant target authorization for gRPC and
+  REST, certificate rotation with the same identity, old-certificate rejection,
+  Agent revocation/retirement and reconnect rejection.
+- `backup-restore-tests.sh` backs up and restores etcd, MySQL and PostgreSQL
+  into separate environments while an Agent is running ahead of the restored
+  revision, verifies stale-snapshot blocking, runs `arcalbctl restore
+  reconcile`, checks ownership/UUID preservation and records recovery time.
+- `staged-upgrade-tests.sh` mixes systemd Agents on `lb03`/`lb04` with a Helm
+  Agent-only DaemonSet on cluster A, upgrades Controller and Agents one stage at
+  a time from v0.22.0 to v0.23.0-rc1, and rolls back with traffic preserved.
+- `helm-upgrade-tests.sh` installs v0.12.0 over the existing CRDs/VIPs and
+  sequentially upgrades through each release to v0.23.0-rc1, rolling back to the
+  previous release at every step while probing traffic and checking CRD/VIP
+  retention and routes.
+
 For v0.12.0 HA Operator failover (leader Lease handoff, VIP traffic continuity,
 and status reconciliation) and Helm chart validation:
 
@@ -381,6 +410,34 @@ and [Security Hardening](./security.md) for the hardened Agent verification.
     Controller VIP, VPP/FRR/BGP state in 0–1 s, and client traffic failed
     within 2 s.
 
+- v0.23.0 security and recovery tests passed:
+  - `v023-security-tests.sh`: tenant-a was restricted to `vm-site` for gRPC and
+    REST (cluster/VIP/Agent changes and cross-tenant reads rejected with
+    `PermissionDenied`/`403`); lb03 certificate rotation kept the same UUID,
+    changed the fingerprint and rejected the old certificate; lb04 revocation
+    rejected reconnect and the remaining Agent stayed healthy.
+  - `backup-restore-tests.sh`: etcd, MySQL and PostgreSQL backups were restored
+    into separate environments with a running Agent at revision 5 while the
+    restored Controller was at revision 4. The stale revision-4 snapshot was
+    blocked and reported; `restore reconcile` produced revision 6 with
+    `forceSnapshot=true`; recovery from restored Controller start to Agent
+    revision 6 was 4 s (etcd), 8 s (MySQL), 5 s (PostgreSQL); lost update window
+    was `(4,5]`; REST ownership (`rest:rest-client`), annotations, Agent UUID
+    and cross-owner rejection were preserved.
+  - `staged-upgrade-tests.sh`: mixed systemd Agents on lb03/lb04 and Helm
+    DaemonSet Agents on cluster A upgraded in four stages from v0.22.0 to
+    v0.23.0-rc1 (Controller, lb03, DaemonSet, lb04) with k8s and VM GRE4 traffic
+    preserved, then rolled back to v0.22.0 with traffic preserved.
+  - `helm-upgrade-tests.sh`: existing CRD/VIPs (VirtualIP UID
+    `4727669a-e569-4248-aed8-51abb68d9c13`, default LBCluster and
+    `web-vip-gre4`) were retained while Helm upgraded sequentially from v0.12.0
+    through v0.13.0 … v0.22.0 to v0.23.0-rc1 and rolled back to the previous
+    release at every step (and re-applied the new release for the next step).
+    CRDs, VIP/LBCluster UIDs, VPP entries on lb01/lb02 and FRR routes were
+    retained at every step. The 0.2 s traffic probe recorded 0–4 failed samples
+    per rollout/rollback with maximum gap 1420–1428 ms; after readiness there
+    were no missing or stale routes.
+
 ### Destroy the lab
 
 ```bash
@@ -411,6 +468,10 @@ REMOVE_BRIDGE=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.s
 | `test/e2e/proxmox/multi-k8s-tests.sh` | v0.21.0 two Kubernetes clusters, Agent-only Helm, status freshness and outage reconciliation |
 | `test/e2e/proxmox/rest-octavia-tests.sh` | v0.22.0 authenticated REST API and direct Octavia Controller mode without Kubernetes |
 | `test/e2e/proxmox/octavia-controller-acceptance.py` | Octavia driver acceptance helper used by `rest-octavia-tests.sh` |
+| `test/e2e/proxmox/v023-security-tests.sh` | v0.23.0 target authorization, certificate rotation/revocation and node retirement |
+| `test/e2e/proxmox/backup-restore-tests.sh` | v0.23.0 etcd/MySQL/PostgreSQL backup/restore reconciliation and stale-snapshot protection |
+| `test/e2e/proxmox/staged-upgrade-tests.sh` | v0.23.0 mixed DaemonSet/systemd staged upgrade and rollback |
+| `test/e2e/proxmox/helm-upgrade-tests.sh` | v0.23.0 sequential Helm upgrade from v0.12.0 with per-step rollback and traffic probe |
 | `test/helm/chart-test.sh` | Helm chart lint/render/HA/security validation |
 | `test/e2e/proxmox/conn_probe.py` | Keep-alive connection probe used by failure tests |
 | `test/e2e/proxmox/destroy-lab.sh` | Destroy lab VMs |

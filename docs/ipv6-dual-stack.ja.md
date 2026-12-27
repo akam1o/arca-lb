@@ -62,6 +62,7 @@ GRE6 トンネルが必要です。
   Kubernetes API 接続はクラスタの IP ファミリを使用）。
 - Proxmox ラボ検証は IPv4 のみです。本番 IPv6 利用前に IPv6 対応ラボ（GRE6/NAT6
   backend トンネル、IPv6 loopback VIP、IPv6 client route）で E2E smoke test を
-  実施し、FRR `ipv6 route` と VPP LB IPv6 フローを確認してください。
+  実施し、FRR `ipv6 route` と VPP LB IPv6 フローを確認してください。 v0.23.0 の P1 IPv6/デュアルスタック疎通・経路撤回ラボ実行は保留で、
+  結果を記録するまで IPv6 データプレーンの組み合わせは未検証・正式サポート外です。
 - Octavia の IPv6 対応も同じ規則です。GRE6/NAT6 は IPv6 VIP/member を要求し、
   L3DSR/NAT4 は IPv4 を要求します。

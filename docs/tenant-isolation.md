@@ -62,10 +62,45 @@ not grant access to `config/rbac/role.yaml` Agent/Operator roles.
    ownership. Do not share a single `driver_arca.namespace` across untrusted
    Octavia deployments without separate API-level project isolation.
 
+## Target-level authorization (v0.23.0)
+
+The Controller can combine target-level authorization with LBCluster namespace
+and VIP-range restrictions. Configure management/REST identity policies:
+
+```yaml
+authorization:
+  targetPolicies:
+    - identity: operator
+      targets: ["*"]
+    - identity: tenant-a
+      targets: ["tokyo-k8s"]
+```
+
+When `targetPolicies` is configured:
+
+- An identity may only create/update/delete targets, LBClusters, VirtualIPs,
+  snapshots, Agent registrations and revocations for its listed targets;
+  wildcard `"*"` grants all targets. Unlisted identities are denied.
+- `ListLBClusters`, `ListVirtualIPs` and `ListAgentRegistrations` return only
+  resources on authorized targets, and REST list/get operations are filtered
+  or rejected the same way.
+- Placement on another tenant's target is rejected with `PermissionDenied` /
+  `403` even when the LBCluster namespace/VIP range would otherwise be valid.
+- Changing Agent registrations or reports on another tenant's target is
+  rejected. Revoking an Agent requires authorization for that Agent's target.
+- LBCluster `allowedNamespaces`, `vipRanges`, node membership and cross-cluster
+  address conflict checks remain enforced in addition to target authorization.
+
+When `targetPolicies` is empty, the legacy behavior (all management/REST
+identities may manage all targets) is preserved. See
+[Agent Enrollment, Certificate Rotation, Revocation and Retirement](./agent-certificates.md).
+
 ## Known limitations
 
 - No built-in IPAM or cross-namespace VIP uniqueness admission check in
-  v0.12.0; operators must enforce disjoint address pools.
+  v0.12.0; operators must enforce disjoint address pools. Target-level
+  authorization in v0.23.0 restricts which identities may manage which
+  targets, while LBCluster namespace/VIP ranges restrict placement.
 - Agent runs as a privileged node-level DaemonSet (without Linux capabilities
   as of v0.12.0) and can observe all namespaces it watches.
 - FRR BGP and VPP LB state are shared per node; a misbehaving tenant VIP can

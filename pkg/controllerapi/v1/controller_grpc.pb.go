@@ -31,6 +31,8 @@ const (
 	ManagementService_UpsertVirtualIP_FullMethodName         = "/arcalb.controller.v1.ManagementService/UpsertVirtualIP"
 	ManagementService_DeleteVirtualIP_FullMethodName         = "/arcalb.controller.v1.ManagementService/DeleteVirtualIP"
 	ManagementService_ListVirtualIPs_FullMethodName          = "/arcalb.controller.v1.ManagementService/ListVirtualIPs"
+	ManagementService_RevokeAgentRegistration_FullMethodName = "/arcalb.controller.v1.ManagementService/RevokeAgentRegistration"
+	ManagementService_ReconcileRestore_FullMethodName        = "/arcalb.controller.v1.ManagementService/ReconcileRestore"
 )
 
 // ManagementServiceClient is the client API for ManagementService service.
@@ -49,6 +51,8 @@ type ManagementServiceClient interface {
 	UpsertVirtualIP(ctx context.Context, in *UpsertVirtualIPRequest, opts ...grpc.CallOption) (*UpsertVirtualIPResponse, error)
 	DeleteVirtualIP(ctx context.Context, in *DeleteVirtualIPRequest, opts ...grpc.CallOption) (*DeleteVirtualIPResponse, error)
 	ListVirtualIPs(ctx context.Context, in *ListVirtualIPsRequest, opts ...grpc.CallOption) (*ListVirtualIPsResponse, error)
+	RevokeAgentRegistration(ctx context.Context, in *RevokeAgentRegistrationRequest, opts ...grpc.CallOption) (*RevokeAgentRegistrationResponse, error)
+	ReconcileRestore(ctx context.Context, in *ReconcileRestoreRequest, opts ...grpc.CallOption) (*ReconcileRestoreResponse, error)
 }
 
 type managementServiceClient struct {
@@ -179,6 +183,26 @@ func (c *managementServiceClient) ListVirtualIPs(ctx context.Context, in *ListVi
 	return out, nil
 }
 
+func (c *managementServiceClient) RevokeAgentRegistration(ctx context.Context, in *RevokeAgentRegistrationRequest, opts ...grpc.CallOption) (*RevokeAgentRegistrationResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RevokeAgentRegistrationResponse)
+	err := c.cc.Invoke(ctx, ManagementService_RevokeAgentRegistration_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *managementServiceClient) ReconcileRestore(ctx context.Context, in *ReconcileRestoreRequest, opts ...grpc.CallOption) (*ReconcileRestoreResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReconcileRestoreResponse)
+	err := c.cc.Invoke(ctx, ManagementService_ReconcileRestore_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ManagementServiceServer is the server API for ManagementService service.
 // All implementations must embed UnimplementedManagementServiceServer
 // for forward compatibility.
@@ -195,6 +219,8 @@ type ManagementServiceServer interface {
 	UpsertVirtualIP(context.Context, *UpsertVirtualIPRequest) (*UpsertVirtualIPResponse, error)
 	DeleteVirtualIP(context.Context, *DeleteVirtualIPRequest) (*DeleteVirtualIPResponse, error)
 	ListVirtualIPs(context.Context, *ListVirtualIPsRequest) (*ListVirtualIPsResponse, error)
+	RevokeAgentRegistration(context.Context, *RevokeAgentRegistrationRequest) (*RevokeAgentRegistrationResponse, error)
+	ReconcileRestore(context.Context, *ReconcileRestoreRequest) (*ReconcileRestoreResponse, error)
 	mustEmbedUnimplementedManagementServiceServer()
 }
 
@@ -240,6 +266,12 @@ func (UnimplementedManagementServiceServer) DeleteVirtualIP(context.Context, *De
 }
 func (UnimplementedManagementServiceServer) ListVirtualIPs(context.Context, *ListVirtualIPsRequest) (*ListVirtualIPsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListVirtualIPs not implemented")
+}
+func (UnimplementedManagementServiceServer) RevokeAgentRegistration(context.Context, *RevokeAgentRegistrationRequest) (*RevokeAgentRegistrationResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method RevokeAgentRegistration not implemented")
+}
+func (UnimplementedManagementServiceServer) ReconcileRestore(context.Context, *ReconcileRestoreRequest) (*ReconcileRestoreResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ReconcileRestore not implemented")
 }
 func (UnimplementedManagementServiceServer) mustEmbedUnimplementedManagementServiceServer() {}
 func (UnimplementedManagementServiceServer) testEmbeddedByValue()                           {}
@@ -478,6 +510,42 @@ func _ManagementService_ListVirtualIPs_Handler(srv interface{}, ctx context.Cont
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ManagementService_RevokeAgentRegistration_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RevokeAgentRegistrationRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ManagementServiceServer).RevokeAgentRegistration(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ManagementService_RevokeAgentRegistration_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ManagementServiceServer).RevokeAgentRegistration(ctx, req.(*RevokeAgentRegistrationRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ManagementService_ReconcileRestore_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReconcileRestoreRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ManagementServiceServer).ReconcileRestore(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ManagementService_ReconcileRestore_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ManagementServiceServer).ReconcileRestore(ctx, req.(*ReconcileRestoreRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // ManagementService_ServiceDesc is the grpc.ServiceDesc for ManagementService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -532,6 +600,14 @@ var ManagementService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListVirtualIPs",
 			Handler:    _ManagementService_ListVirtualIPs_Handler,
+		},
+		{
+			MethodName: "RevokeAgentRegistration",
+			Handler:    _ManagementService_RevokeAgentRegistration_Handler,
+		},
+		{
+			MethodName: "ReconcileRestore",
+			Handler:    _ManagementService_ReconcileRestore_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

@@ -40,6 +40,9 @@ func buildDelta(ctx context.Context, st store.Store, clusterRef string, baseRevi
 		}
 		expected++
 		changes := record.Changes
+		if changes.ForceSnapshot {
+			return nil, true, nil
+		}
 		if len(changes.TargetsPut) > 0 || len(changes.TargetsDelete) > 0 ||
 			len(changes.ClustersPut) > 0 || len(changes.ClustersDelete) > 0 {
 			return nil, true, nil

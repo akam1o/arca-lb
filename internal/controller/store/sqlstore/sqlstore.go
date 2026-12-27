@@ -469,8 +469,8 @@ func (s *Store) Commit(ctx context.Context, changes store.ChangeSet) (store.Comm
 	}
 
 	mutations := make([]sqlMutation, 0)
-	appliedConfig := store.ChangeSet{}
-	configChanged := false
+	appliedConfig := store.ChangeSet{ForceSnapshot: changes.ForceSnapshot}
+	configChanged := changes.ForceSnapshot
 
 	readExisting := func(table string, keyCols []string, keyVals []any) (string, bool, error) {
 		where := make([]string, 0, len(keyCols))
@@ -616,10 +616,13 @@ func (s *Store) Commit(ctx context.Context, changes store.ChangeSet) (store.Comm
 		}
 	}
 
-	changed := len(mutations) > 0
+	changed := len(mutations) > 0 || configChanged
 	newRev := currentRev
 	if configChanged {
 		newRev = currentRev + 1
+		if changes.MinimumRevision > newRev {
+			newRev = changes.MinimumRevision
+		}
 		if _, err := tx.ExecContext(ctx, s.rebind("UPDATE controller_revision SET revision = ? WHERE id = 1"), newRev); err != nil {
 			return store.CommitResult{}, fmt.Errorf("failed to update revision: %w", err)
 		}

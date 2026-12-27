@@ -75,3 +75,59 @@ func TestLoadControllerExampleConfig(t *testing.T) {
 		t.Fatalf("example controller config = grpc=%+v storage=%+v", cfg.GRPC, cfg.Storage)
 	}
 }
+
+func TestLoadConfigAuthorizationPolicies(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "controller.yaml")
+	data := []byte(`grpc:
+  listenAddress: ":9444"
+  certFile: server.crt
+  keyFile: server.key
+  clientCAFile: ca.crt
+  managementIdentities: [operator, tenant-a]
+authorization:
+  targetPolicies:
+    - identity: operator
+      targets: ["*"]
+    - identity: tenant-a
+      targets: [tokyo-k8s]
+storage:
+  type: etcd
+  etcd:
+    endpoints: ["http://127.0.0.1:2379"]
+`)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if len(cfg.Authorization.TargetPolicies) != 2 || cfg.Authorization.TargetPolicies[1].Identity != "tenant-a" || cfg.Authorization.TargetPolicies[1].Targets[0] != "tokyo-k8s" {
+		t.Fatalf("authorization policies = %+v", cfg.Authorization.TargetPolicies)
+	}
+	for name, content := range map[string]string{
+		"duplicate": `grpc: {listenAddress: ":9444", certFile: s.crt, keyFile: s.key, clientCAFile: ca.crt}
+authorization:
+  targetPolicies:
+    - identity: operator
+      targets: ["*"]
+    - identity: operator
+      targets: [target-a]
+storage: {type: etcd, etcd: {endpoints: ["http://127.0.0.1:2379"]}}`,
+		"empty-targets": `grpc: {listenAddress: ":9444", certFile: s.crt, keyFile: s.key, clientCAFile: ca.crt}
+authorization:
+  targetPolicies:
+    - identity: operator
+      targets: []
+storage: {type: etcd, etcd: {endpoints: ["http://127.0.0.1:2379"]}}`,
+	} {
+		bad := filepath.Join(dir, name+".yaml")
+		if err := os.WriteFile(bad, []byte(content), 0600); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		if _, err := LoadConfig(bad); err == nil {
+			t.Fatalf("LoadConfig accepted invalid authorization policy %s", name)
+		}
+	}
+}

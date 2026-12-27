@@ -21,6 +21,7 @@
 - **可観測性**: OpenTelemetry トレース/メトリクス、Prometheus エンドポイント、構造化ログ
 - **OpenStack Octavia 連携**: Octavia プロバイダードライバーによる OpenStack LBaaS API 統合（Kubernetes 不要の Controller REST モードを含む）
 - **認証付き Controller REST API**: mTLS で VirtualIP 管理を中央 Controller に直接実行
+- **セキュリティと復旧**: target 単位認可、Agent 証明書の更新・失効、バックエンドのバックアップ/リストア照合、バージョン/CRD 互換性方針
 
 ## アーキテクチャ
 
@@ -201,6 +202,9 @@ make clean         # ビルド成果物を削除
 - [ベアメタル・VM への展開](docs/bare-metal-vm.ja.md) - v0.20 systemd パッケージ、外部ストレージ、ノード認可、Kubernetes なしの管理
 - [複数 Kubernetes クラスタの横断管理](docs/multi-k8s.ja.md) - v0.21 中央 Controller、Agent のみの Helm 導入、Status 鮮度、障害復旧収束
 - [認証付き Controller REST API と Octavia 直接連携](docs/controller-rest.ja.md) - v0.22 mTLS REST API、所有元/冪等性、Kubernetes 不要の Octavia Controller モード
+- [互換性、バージョンスキュー、アップグレード方針](docs/compatibility.ja.md) - v0.23 対応バージョン、更新順、CRD v1alpha1、廃止予告方針
+- [バックアップ、リストア、照合](docs/backup-restore.ja.md) - v0.23 バックエンドのバックアップ/リストア、古いスナップショット防止、照合手順
+- [Agent 登録、証明書更新、失効、ノード廃止](docs/agent-certificates.ja.md) - v0.23 証明書更新/失効、target 認可
 - [可観測性と運用手順](docs/observability.ja.md) - メトリクス、アラート、ダッシュボード、復旧手順、診断
 - [性能とスケーラビリティの検証](docs/performance.ja.md) - 負荷試験手順、実測値、ボトルネック、検証済み範囲
 - [セキュリティ強化](docs/security.ja.md) - RBAC、コンテナ強化、NetworkPolicy、SBOM、署名済みイメージ

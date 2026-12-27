@@ -31,7 +31,10 @@ status 不一致からの復旧、Tempest 統合テスト手順、導入・ア�
 
 | オプション | 既定値 | 意味 |
 | --- | --- | --- |
-| `driver_arca.kubernetes_config` | `""`（in-cluster） | kubeconfig パス |
+| `driver_arca.connection_mode` | `kubernetes` | `kubernetes` CRD モードまたは `controller` 直接 REST モード（v0.22.0 以降） |
+| `driver_arca.kubernetes_config` | `""`（in-cluster） | kubeconfig パス（Kubernetes モード） |
+| `driver_arca.controller_endpoint` | `""` | Controller REST エンドポイント（Controller モード） |
+| `driver_arca.controller_ca_file` / `controller_cert_file` / `controller_key_file` | `""` | Controller 相互 TLS ファイル（Controller モード） |
 | `driver_arca.namespace` | `arca-lb-system` | VirtualIP を作成する namespace |
 | `driver_arca.default_encap_type` | `L3DSR` | flavor 未指定時の encapType |
 | `driver_arca.default_dscp` | `10` | L3DSR の既定 DSCP |
@@ -129,3 +132,7 @@ driver 単体テストは CI で実行されます。前提・テスト選択・
 3. 新 driver が旧 driver の知らない annotation/field を書き込んだ場合でも VirtualIP は
    有効な Kubernetes オブジェクトなので削除せず、旧 driver または手動で reconcile します。
    CRD 互換性を確認してから arca-lb Kubernetes コンポーネントをロールバックします。
+
+v0.23.0 の P1 OpenStack Tempest 実行と IPv6/デュアルスタックのラボ実行は
+未実施（保留）で、専用ラボの結果を記録するまで対応表では正式サポート外と
+明記します。

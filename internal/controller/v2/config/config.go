@@ -15,11 +15,27 @@ import (
 
 // Config is the Controller configuration.
 type Config struct {
-	GRPC            GRPCConfig    `yaml:"grpc"`
-	REST            RESTConfig    `yaml:"rest"`
-	Storage         StorageConfig `yaml:"storage"`
-	StatusFreshness time.Duration `yaml:"statusFreshness"`
-	Log             LogConfig     `yaml:"log"`
+	GRPC            GRPCConfig          `yaml:"grpc"`
+	REST            RESTConfig          `yaml:"rest"`
+	Authorization   AuthorizationConfig `yaml:"authorization"`
+	Storage         StorageConfig       `yaml:"storage"`
+	StatusFreshness time.Duration       `yaml:"statusFreshness"`
+	Log             LogConfig           `yaml:"log"`
+}
+
+// AuthorizationConfig optionally restricts management and REST identities to
+// specific deployment targets. When TargetPolicies is empty, existing
+// deployments keep the legacy behavior (all management identities can manage
+// all targets).
+type AuthorizationConfig struct {
+	TargetPolicies []TargetPolicy `yaml:"targetPolicies"`
+}
+
+// TargetPolicy allows one authenticated management/REST identity to manage
+// the listed deployment targets. Use "*" in Targets to allow every target.
+type TargetPolicy struct {
+	Identity string   `yaml:"identity"`
+	Targets  []string `yaml:"targets"`
 }
 
 // RESTConfig configures the authenticated HTTPS management API. An empty
@@ -249,6 +265,25 @@ func (c *Config) Validate() error {
 	}
 	if c.StatusFreshness <= 0 {
 		return fmt.Errorf("statusFreshness must be positive")
+	}
+	seenPolicies := make(map[string]struct{}, len(c.Authorization.TargetPolicies))
+	for i, policy := range c.Authorization.TargetPolicies {
+		identity := strings.TrimSpace(policy.Identity)
+		if identity == "" {
+			return fmt.Errorf("authorization.targetPolicies[%d].identity is required", i)
+		}
+		if _, dup := seenPolicies[identity]; dup {
+			return fmt.Errorf("authorization.targetPolicies contains duplicate identity %q", identity)
+		}
+		seenPolicies[identity] = struct{}{}
+		if len(policy.Targets) == 0 {
+			return fmt.Errorf("authorization.targetPolicies[%d].targets must not be empty", i)
+		}
+		for j, target := range policy.Targets {
+			if strings.TrimSpace(target) == "" {
+				return fmt.Errorf("authorization.targetPolicies[%d].targets[%d] must not be empty", i, j)
+			}
+		}
 	}
 	switch c.Storage.Type {
 	case "etcd":

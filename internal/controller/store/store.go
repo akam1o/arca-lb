@@ -99,6 +99,7 @@ type AgentReport struct {
 	Status        ApplyStatus `json:"status"`
 	Error         string      `json:"error,omitempty"`
 	LastHeartbeat time.Time   `json:"lastHeartbeat"`
+	LastSync      time.Time   `json:"lastSync,omitempty"`
 	SessionEpoch  int64       `json:"sessionEpoch,omitempty"`
 }
 

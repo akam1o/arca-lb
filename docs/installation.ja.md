@@ -109,6 +109,8 @@ leader election 有効、preferred pod anti-affinity）と強化 Agent（`privil
 read-only root filesystem、全 capability drop）を提供します。Operator 用
 NetworkPolicy は `networkPolicy.enabled=true` と環境別 CIDR で有効化できます。
 
+中央 Controller が管理するリモート Kubernetes クラスタには、`operator.enabled=false`、`agent.source=controller`、`--skip-crds` で Agent のみを導入できます。詳細は [複数 Kubernetes クラスタの横断管理](./multi-k8s.ja.md) を参照してください。
+
 ローカル検証:
 
 ```bash

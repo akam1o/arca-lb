@@ -1,3 +1,4 @@
+{{- if .Values.agent.enabled }}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -17,6 +18,9 @@ spec:
         {{- include "arca-lb.labels" . | nindent 8 }}
     spec:
       serviceAccountName: arca-lb-agent
+      {{- if eq .Values.agent.source "controller" }}
+      automountServiceAccountToken: false
+      {{- end }}
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
       {{- with .Values.agent.nodeSelector }}
@@ -95,6 +99,11 @@ spec:
             - name: config
               mountPath: /etc/arca-lb
               readOnly: true
+            {{- if eq .Values.agent.source "controller" }}
+            - name: controller-certs
+              mountPath: /etc/arca-lb/agent-certs
+              readOnly: true
+            {{- end }}
             - name: vpp-socket
               mountPath: /run/vpp
             - name: frr-runtime
@@ -107,6 +116,18 @@ spec:
         - name: config
           configMap:
             name: arca-lb-agent-config
+        {{- if eq .Values.agent.source "controller" }}
+        - name: controller-certs
+          {{- if .Values.agent.controller.existingSecret }}
+          secret:
+            secretName: {{ .Values.agent.controller.existingSecret }}
+            defaultMode: 0400
+          {{- else }}
+          hostPath:
+            path: {{ .Values.agent.controller.certHostPath | default "/etc/arca-lb/agent-certs" }}
+            type: Directory
+          {{- end }}
+        {{- end }}
         - name: vpp-socket
           hostPath:
             path: /run/vpp
@@ -121,3 +142,4 @@ spec:
             type: DirectoryOrCreate
         - name: tmp
           emptyDir: {}
+{{- end }}

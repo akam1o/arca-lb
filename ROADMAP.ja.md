@@ -127,9 +127,9 @@ P0 は最優先の作業とリリースの必須条件、P1 は本番運用に�
 
 ## v0.21.0：複数 Kubernetes クラスタの横断管理
 
-- [ ] 外部 Kubernetes ごとに `DeploymentTarget` を登録し、Helm で Agent のみを導入する。1 展開先に複数の LB クラスタを配置し、別の展開先にも同名ノードを用意して、設定・経路・Status の分離を検証する。
-- [ ] 管理回線の切断中は最終同期時刻と状態の鮮度を表示する。再接続時は最新の設定と照合し、切断中に削除された VIP の経路と VPP 設定も取り除く。
-- [ ] **完了条件：** 1 つの管理プレーンから独立した 2 つの外部 Kubernetes を管理する。片方の管理回線を切断しても既存通信と他方の設定更新が継続し、再接続後に手動操作なしで収束することを実証する。
+- [x] 外部 Kubernetes ごとに `DeploymentTarget` を登録し、Helm で Agent のみを導入する。1 展開先に複数の LB クラスタを配置し、別の展開先にも同名ノードを用意して、設定・経路・Status の分離を検証する。Helm チャートは `operator.enabled=false`、`agent.source=controller`、`--skip-crds`、ノード固有証明書、クラスタ自動解決に対応。ノード重複検証を target 単位にし、ラボで 2 k3s クラスタ・3 LBCluster・同名ノード再利用を確認。
+- [x] 管理回線の切断中は最終同期時刻と状態の鮮度を表示する。再接続時は最新の設定と照合し、切断中に削除された VIP の経路と VPP 設定も取り除く。レポートに `lastSyncUnixNano`・`fresh`・`statusAgeSeconds`、Controller に `statusFreshness`、Agent `/status` に connected/最終同期/鮮度を追加し、差分・全量スナップショットによる削除反映を実装。[複数 Kubernetes クラスタの横断管理](docs/multi-k8s.ja.md) を参照。
+- [x] **完了条件：** 1 つの管理プレーンから独立した 2 つの外部 Kubernetes を管理する。片方の管理回線を切断しても既存通信と他方の設定更新が継続し、再接続後に手動操作なしで収束することを実証する。`multi-k8s-tests.sh` で `tokyo-k8s`/`osaka-k8s` の Agent のみの Helm 導入、クラスタ B 遮断中のクラスタ A 更新 1 秒、B 転送継続と Status stale 0–5 秒、再接続後の障害中削除 VIP 除去 0–1 秒（合計収束 5 秒）を確認。
 
 ## v0.22.0：OpenStack 連携と REST API
 

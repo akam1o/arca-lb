@@ -15,9 +15,10 @@ import (
 
 // Config is the Controller configuration.
 type Config struct {
-	GRPC    GRPCConfig    `yaml:"grpc"`
-	Storage StorageConfig `yaml:"storage"`
-	Log     LogConfig     `yaml:"log"`
+	GRPC            GRPCConfig    `yaml:"grpc"`
+	Storage         StorageConfig `yaml:"storage"`
+	StatusFreshness time.Duration `yaml:"statusFreshness"`
+	Log             LogConfig     `yaml:"log"`
 }
 
 // GRPCConfig configures the Controller's mTLS gRPC listener.
@@ -143,6 +144,9 @@ func (c *Config) applyDefaults() {
 	if c.Storage.Postgres.WatchPollInterval == 0 {
 		c.Storage.Postgres.WatchPollInterval = 100 * time.Millisecond
 	}
+	if c.StatusFreshness == 0 {
+		c.StatusFreshness = 30 * time.Second
+	}
 	if c.Log.Level == "" {
 		c.Log.Level = "info"
 	}
@@ -233,6 +237,9 @@ func (c *Config) Validate() error {
 	}
 	if c.GRPC.ClientCAFile == "" {
 		return fmt.Errorf("grpc.clientCAFile is required for Agent mTLS authentication")
+	}
+	if c.StatusFreshness <= 0 {
+		return fmt.Errorf("statusFreshness must be positive")
 	}
 	switch c.Storage.Type {
 	case "etcd":

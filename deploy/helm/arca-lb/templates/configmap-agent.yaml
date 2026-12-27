@@ -1,3 +1,26 @@
+{{- if .Values.agent.enabled }}
+{{- $cfg := deepCopy .Values.agent.config }}
+{{- $agent := index $cfg "agent" | default dict }}
+{{- $_ := set $cfg "agent" $agent }}
+{{- $_ := set $agent "source" .Values.agent.source }}
+{{- if eq .Values.agent.source "controller" }}
+{{- $controller := dict
+  "endpoint" (required "agent.controller.endpoint is required when agent.source=controller" .Values.agent.controller.endpoint)
+  "certFile" "/etc/arca-lb/agent-certs/client.crt"
+  "keyFile" "/etc/arca-lb/agent-certs/client.key"
+  "caFile" "/etc/arca-lb/agent-certs/ca.crt"
+  "targetRef" (required "agent.controller.targetRef is required when agent.source=controller" .Values.agent.controller.targetRef)
+  "version" (default .Chart.AppVersion .Values.agent.controller.version)
+  "heartbeatInterval" .Values.agent.controller.heartbeatInterval
+  "statusFreshness" .Values.agent.controller.statusFreshness
+  "reconnectMin" .Values.agent.controller.reconnectMin
+  "reconnectMax" .Values.agent.controller.reconnectMax
+}}
+{{- if .Values.agent.controller.clusterRef }}
+{{- $_ := set $controller "clusterRef" .Values.agent.controller.clusterRef }}
+{{- end }}
+{{- $_ := set $cfg "controller" $controller }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -8,4 +31,5 @@ metadata:
     {{- include "arca-lb.labels" . | nindent 4 }}
 data:
   agent.yaml: |
-{{ .Values.agent.config | toYaml | indent 4 }}
+{{ $cfg | toYaml | indent 4 }}
+{{- end }}

@@ -62,4 +62,43 @@ if "$HELM_BIN" template arca-lb "$CHART" --namespace arca-lb-system --set operat
   rm -f "$OUT.ha"
 fi
 
+echo "==> helm template (remote Agent-only, Controller source)"
+"$HELM_BIN" template arca-lb "$CHART" --namespace arca-lb-system \
+  --set operator.enabled=false \
+  --set agent.source=controller \
+  --set agent.controller.endpoint=controller.example.test:9443 \
+  --set agent.controller.targetRef=tokyo-k8s >"$OUT.remote"
+if grep -Eq '^kind: Deployment$' "$OUT.remote"; then
+  echo "error: Agent-only render includes Operator Deployment" >&2
+  exit 1
+fi
+if grep -Eq '^kind: ClusterRole$' "$OUT.remote"; then
+  echo "error: Controller-source Agent render includes Kubernetes ClusterRole" >&2
+  exit 1
+fi
+if grep -Eq '^kind: PodDisruptionBudget$' "$OUT.remote"; then
+  echo "error: Agent-only render includes Operator PodDisruptionBudget" >&2
+  exit 1
+fi
+for pattern in \
+  '^kind: DaemonSet$' \
+  '^kind: ConfigMap$' \
+  'name: arca-lb-agent-config' \
+  'source: controller' \
+  'targetRef: tokyo-k8s' \
+  'endpoint: controller.example.test:9443' \
+  'certFile: /etc/arca-lb/agent-certs/client.crt' \
+  'statusFreshness: 30s' \
+  'path: /etc/arca-lb/agent-certs' \
+  'type: Directory' \
+  'automountServiceAccountToken: false' \
+  'mountPath: /etc/arca-lb/agent-certs'; do
+  if ! grep -Eq "$pattern" "$OUT.remote"; then
+    echo "error: Agent-only render missing: $pattern" >&2
+    exit 1
+  fi
+done
+echo "    PASS: Agent-only Controller-source render has no Operator or Kubernetes RBAC"
+rm -f "$OUT.remote"
+
 echo "helm chart validation passed"

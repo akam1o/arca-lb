@@ -49,6 +49,7 @@ type ControllerSettings struct {
 	Version           string        `yaml:"version"`
 	Capabilities      []string      `yaml:"capabilities"`
 	HeartbeatInterval time.Duration `yaml:"heartbeatInterval"`
+	StatusFreshness   time.Duration `yaml:"statusFreshness"`
 	ReconnectMin      time.Duration `yaml:"reconnectMin"`
 	ReconnectMax      time.Duration `yaml:"reconnectMax"`
 }
@@ -283,6 +284,9 @@ func applyV2Defaults(cfg *V2Config) {
 	if cfg.Controller.HeartbeatInterval == 0 {
 		cfg.Controller.HeartbeatInterval = 10 * time.Second
 	}
+	if cfg.Controller.StatusFreshness == 0 {
+		cfg.Controller.StatusFreshness = 30 * time.Second
+	}
 	if cfg.Controller.ReconnectMin == 0 {
 		cfg.Controller.ReconnectMin = time.Second
 	}
@@ -386,11 +390,11 @@ func validateV2(cfg *V2Config) error {
 		if cfg.Controller.TargetRef == "" {
 			return fmt.Errorf("controller.targetRef is required when agent.source is controller")
 		}
-		if cfg.Controller.ClusterRef == "" {
-			return fmt.Errorf("controller.clusterRef is required when agent.source is controller")
-		}
 		if cfg.Controller.HeartbeatInterval <= 0 {
 			return fmt.Errorf("controller.heartbeatInterval must be positive")
+		}
+		if cfg.Controller.StatusFreshness <= 0 {
+			return fmt.Errorf("controller.statusFreshness must be positive")
 		}
 		if cfg.Controller.ReconnectMin <= 0 || cfg.Controller.ReconnectMax <= 0 {
 			return fmt.Errorf("controller.reconnectMin and controller.reconnectMax must be positive")

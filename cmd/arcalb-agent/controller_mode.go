@@ -115,6 +115,7 @@ func runControllerMode(parent context.Context, cfg *agentconfig.V2Config, logger
 		Version:           cfg.Controller.Version,
 		Capabilities:      cfg.Controller.Capabilities,
 		HeartbeatInterval: cfg.Controller.HeartbeatInterval,
+		StatusFreshness:   cfg.Controller.StatusFreshness,
 		ReconnectMin:      cfg.Controller.ReconnectMin,
 		ReconnectMax:      cfg.Controller.ReconnectMax,
 	}, applier, logger)
@@ -129,6 +130,7 @@ func runControllerMode(parent context.Context, cfg *agentconfig.V2Config, logger
 	}()
 
 	healthState := newAgentHTTPHealthState()
+	healthState.SetStatusProvider(func() stateless.SyncStatus { return client.Status(time.Now()) })
 	metricsServer := newAgentHTTPServer(cfg.Metrics, logger, healthState)
 	metricsErrCh := startAgentHTTPServer(metricsServer, cfg.Metrics, logger)
 	defer func() {

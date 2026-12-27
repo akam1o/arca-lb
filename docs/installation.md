@@ -115,6 +115,10 @@ anti-affinity) and a hardened Agent (`privileged: false`, read-only root
 filesystem, all capabilities dropped). Optional Operator NetworkPolicy can be
 enabled with `networkPolicy.enabled=true` and environment-specific CIDRs.
 
+For a remote Kubernetes cluster managed by a central Controller, install only
+the Agent with `operator.enabled=false`, `agent.source=controller` and
+`--skip-crds`; see [Management Across Kubernetes Clusters](./multi-k8s.md).
+
 Validate the chart locally:
 
 ```bash

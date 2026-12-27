@@ -240,5 +240,6 @@ configuration and history persist across reconnects.
   [Stateless Controller-Stream Agent](./stateless-agent.md).
 - v0.19 adds active-active Controllers, session epochs and delta synchronization; see [Controller Availability and Delta Synchronization](./controller-availability.md).
 - v0.20 adds direct management RPCs (`UpsertLBCluster`, `DeleteLBCluster`, `ListLBClusters`, `UpsertVirtualIP`, `DeleteVirtualIP`, `ListVirtualIPs`), the `arcalbctl` client and systemd packages; see [Bare Metal and VM Deployments](./bare-metal-vm.md).
+- v0.21 adds management of multiple independent Kubernetes clusters, Agent-only Helm installs, status freshness and deletion reconciliation; see [Management Across Kubernetes Clusters](./multi-k8s.md).
 - Dedicated etcd backup/restore and certificate rotation procedures are
   expanded in v0.23.

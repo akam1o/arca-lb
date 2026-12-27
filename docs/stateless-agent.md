@@ -37,7 +37,15 @@ The Agent certificate identity (URI SAN preferred, then DNS SAN, then CN) is
 bound to the immutable Agent UUID. `controller.agentUUID` is optional; when
 empty, enrollment is idempotent by certificate identity and placement, and the
 Controller reuses the existing UUID. Identically named nodes on different
-targets get separate UUIDs, snapshots and status reports.
+targets get separate UUIDs, snapshots and status reports. `controller.clusterRef`
+may be left empty to resolve the unique `LBCluster` on `controller.targetRef`
+that contains `controller.nodeName`; this is used by Agent-only Helm installs
+across Kubernetes clusters. See [Management Across Kubernetes Clusters](./multi-k8s.md).
+
+`GET /status` exposes `connected`, `status_fresh`, `last_sync_time`,
+`last_controller_contact_time` and `applied_revision`; `statusFreshness` in the
+Agent configuration (default `30s`) controls freshness while `/readyz` stays
+ready so forwarding continues during a management outage.
 
 ## Snapshot application, ACK/NACK and rollback
 

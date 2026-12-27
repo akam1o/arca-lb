@@ -32,6 +32,7 @@ import (
 	"github.com/akam1o/arca-lb/internal/agent/registration"
 	agentrollout "github.com/akam1o/arca-lb/internal/agent/rollout"
 	"github.com/akam1o/arca-lb/internal/agent/routing"
+	"github.com/akam1o/arca-lb/internal/agent/stateless"
 	agentstatus "github.com/akam1o/arca-lb/internal/agent/status"
 	"github.com/akam1o/arca-lb/internal/agent/store"
 	"github.com/akam1o/arca-lb/internal/agent/watcher"
@@ -389,7 +390,19 @@ func newAgentHTTPServer(cfg agentconfig.MetricsSettings, logger *slog.Logger, he
 }
 
 type agentHTTPHealthState struct {
-	ready atomic.Bool
+	ready          atomic.Bool
+	statusProvider func() stateless.SyncStatus
+}
+
+type agentHTTPStatusResponse struct {
+	Ready                         bool   `json:"ready"`
+	Connected                     bool   `json:"connected"`
+	StatusFresh                   bool   `json:"status_fresh"`
+	LastSyncTime                  string `json:"last_sync_time,omitempty"`
+	LastSyncUnixNano              int64  `json:"last_sync_unix_nano,omitempty"`
+	LastControllerContactTime     string `json:"last_controller_contact_time,omitempty"`
+	LastControllerContactUnixNano int64  `json:"last_controller_contact_unix_nano,omitempty"`
+	AppliedRevision               int64  `json:"applied_revision"`
 }
 
 func newAgentHTTPHealthState() *agentHTTPHealthState {
@@ -402,6 +415,12 @@ func (s *agentHTTPHealthState) SetReady(ready bool) {
 
 func (s *agentHTTPHealthState) Ready() bool {
 	return s != nil && s.ready.Load()
+}
+
+func (s *agentHTTPHealthState) SetStatusProvider(provider func() stateless.SyncStatus) {
+	if s != nil {
+		s.statusProvider = provider
+	}
 }
 
 func newAgentHTTPMux(cfg agentconfig.MetricsSettings, logger *slog.Logger, healthState *agentHTTPHealthState) http.Handler {
@@ -428,6 +447,29 @@ func newAgentHTTPMux(cfg agentconfig.MetricsSettings, logger *slog.Logger, healt
 		w.WriteHeader(http.StatusOK)
 		if _, err := w.Write([]byte("ok")); err != nil {
 			logger.Error("failed to write readiness response", "error", err)
+		}
+	})
+	mux.HandleFunc("/status", func(w http.ResponseWriter, _ *http.Request) {
+		resp := agentHTTPStatusResponse{Ready: healthState.Ready()}
+		if healthState != nil && healthState.statusProvider != nil {
+			status := healthState.statusProvider()
+			resp.Connected = status.Connected
+			resp.StatusFresh = status.Fresh
+			resp.AppliedRevision = status.AppliedRevision
+			if !status.LastSync.IsZero() {
+				resp.LastSyncTime = status.LastSync.UTC().Format(time.RFC3339Nano)
+				resp.LastSyncUnixNano = status.LastSync.UnixNano()
+			}
+			if !status.LastContact.IsZero() {
+				resp.LastControllerContactTime = status.LastContact.UTC().Format(time.RFC3339Nano)
+				resp.LastControllerContactUnixNano = status.LastContact.UnixNano()
+			}
+		} else {
+			resp.StatusFresh = resp.Ready
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(resp); err != nil {
+			logger.Error("failed to write status response", "error", err)
 		}
 	})
 	return mux

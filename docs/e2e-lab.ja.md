@@ -219,6 +219,24 @@ Agent/Controller パッケージの更新・切り戻しを確認します。終
 停止し `k3s-agent` を復元します（`KEEP_LAB=1` で保持）。詳細は
 [ベアメタル・VM への展開](./bare-metal-vm.ja.md) を参照してください。
 
+v0.21.0 の独立した 2 Kubernetes クラスタ横断管理（`ENABLE_MULTI_CLUSTER=1`、
+`VERSION=v0.21.0` のパッケージ、ワークステーションの Helm/kubectl、`arcalb-cp`
+の Docker が必要）:
+
+```bash
+VERSION=v0.21.0 make packages
+HELM_BIN=/path/to/helm ./test/e2e/proxmox/multi-k8s-tests.sh
+```
+
+スクリプトは `arcalb-cp` で Agent イメージをビルドし、`lb03`/`lb04` に独立した
+k3s クラスタ（Kubernetes ノード名 `arcalb-lb01`/`arcalb-lb02`）を作成、`pve01`
+の中央 Controller パッケージと `arcalb-cp` の外部 etcd を起動し、両クラスタに
+Agent のみを Helm で導入します。1 target 上の複数 LBCluster、別 target の同名
+ノード再利用、管理回線遮断中の Status 鮮度、クラスタ B 遮断中のクラスタ A 更新、
+再接続後の削除反映を検証します。終了時はクラスタ A の CRD ソース構成を復元し
+`lb03`/`lb04` を再参加させます（`KEEP_LAB=1` で保持）。詳細は
+[複数 Kubernetes クラスタの横断管理](./multi-k8s.ja.md) を参照してください。
+
 v0.12.0 の HA Operator フェイルオーバー（leader Lease の切替、VIP 通信継続、
 status reconcile）と Helm chart 検証は次で実行します。
 
@@ -270,6 +288,10 @@ Helm の導入/アップグレード/ロールバックは [インストール�
   - OS 再起動: `lb03` は 9 秒、`lb04` は 8 秒で新しい boot ID で復帰。両 Agent は revision 12 を 1 秒で適用し、VPP は 3–4 秒で VIP を復元、FRR 経路とクライアント HTTP も復旧。
   - Agent パッケージ `v0.20.0-rc1 → v0.20.0 → v0.20.0-rc1` と Controller パッケージ更新・切り戻しで、設定・UUID・revision 12・通信を保持し、登録バージョンがパッケージバージョンに更新されることを確認。物理 `pve01` の Agent 更新・切り戻しも PASS。
   - 共有 Proxmox ホスト `pve01` の OS 再起動は実施せず、物理ホストではパッケージ/systemd/コントロールプレーン経路を、VPP/FRR を含む OS 再起動復旧は専用 VM LB ノードで確認。
+- v0.21.0 の `multi-k8s-tests.sh` が PASS。独立した 2 つの k3s クラスタ（`tokyo-k8s`: `arcalb-cp`/lb01/lb02、`osaka-k8s`: lb03/lb04、ノード名 `arcalb-lb01`/`arcalb-lb02`）、`pve01` の中央 Controller、`arcalb-cp` の外部 etcd（Docker）で検証:
+  - Agent のみの Helm リリース（`operator.enabled=false`、source `controller`）が targetRef + ノード名から 3 つの LBCluster を自動解決し、revision 8 を 0–1 秒で適用。ノードごとの VPP/BGP 状態はクラスタ・target 間で分離され、tokyo/osaka VIP への GRE4 通信も成功。
+  - `lb03`/`lb04` → `pve01:9443` を遮断すると Agent `/status` は即座に `connected=false`、4–5 秒で `status_fresh=false`、Controller レポートは 0–3 秒で stale、クラスタ B の転送は継続。クラスタ A の VIP 更新は 1 秒で適用され通信継続、osaka VIP 削除は保留され旧 VIP が転送継続。
+  - 回線復旧後、osaka の両 Agent が 0–1 秒で revision 10 に収束しレポートが fresh、VPP/FRR/BGP 状態を 0–1 秒で削除、削除 VIP への通信が失敗、`lastSyncUnixNano` が進み、再接続収束は合計 5 秒。
 
 ### ラボ削除
 
@@ -298,6 +320,7 @@ REMOVE_BRIDGE=1 ssh root@192.168.1.11 'bash -s' < test/e2e/proxmox/destroy-lab.s
 | `test/e2e/proxmox/restart-recovery-tests.sh` | v0.14.0 Agent 再起動時の古い経路/VPP クリーンアップ時間計測 |
 | `test/e2e/proxmox/multi-cluster-tests.sh` | v0.15.0 複数 LB クラスタの配置・分離・移行・障害復旧検証 |
 | `test/e2e/proxmox/baremetal-vm-tests.sh` | v0.20.0 ベアメタル/VM の systemd パッケージ、CRUD、認可、再起動、更新・切り戻し検証 |
+| `test/e2e/proxmox/multi-k8s-tests.sh` | v0.21.0 2 Kubernetes クラスタ、Agent のみの Helm、Status 鮮度、障害復旧収束検証 |
 | `test/helm/chart-test.sh` | Helm chart の lint/render/HA/セキュリティ検証 |
 | `test/e2e/proxmox/conn_probe.py` | 障害テスト用 keep-alive 接続プローブ |
 | `test/e2e/proxmox/destroy-lab.sh` | ラボ VM の削除 |

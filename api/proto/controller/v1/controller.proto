@@ -101,6 +101,9 @@ message AgentReport {
   ApplyStatus status = 3;
   string error = 4;
   int64 last_heartbeat_unix_nano = 5;
+  int64 last_sync_unix_nano = 6;
+  bool fresh = 7;
+  int64 status_age_seconds = 8;
 }
 
 // ConfigSnapshot is the complete committed configuration visible to one Agent.
@@ -244,6 +247,7 @@ message EnrollAgentResponse {
   string agent_uuid = 1;
   string auth_identity = 2;
   int64 revision = 3;
+  string cluster_ref = 4;
 }
 
 message AgentHello {

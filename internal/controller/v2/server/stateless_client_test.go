@@ -312,3 +312,154 @@ func TestStatelessClientRetriesAfterApplyFailure(t *testing.T) {
 		t.Fatalf("last good count = %d, want 1", applier.LastGoodCount())
 	}
 }
+
+func TestStatelessClientAutoResolvesClusterAndReportsStatus(t *testing.T) {
+	pki := newTestPKI(t)
+	st := memory.New()
+	tc := startTestController(t, pki, st)
+	mgmt := pb.NewManagementServiceClient(tc.dial(t, "operator"))
+	importInitial(t, mgmt, testVIP("default", "web", "public", "10.80.0.100"))
+
+	certFile, keyFile := pki.clientFiles(t, "spiffe://arca/agent/lb1")
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	applier := stateless.NewApplier(dataplane.NewNoop(), routing.NewNoop(), nil, logger)
+	client, err := stateless.NewClient(stateless.ClientConfig{
+		Endpoint: tc.addr, CertFile: certFile, KeyFile: keyFile, CAFile: pki.caFile,
+		TargetRef: "k8s-a", NodeName: "lb1", Version: "0.21.0",
+		Capabilities:      []string{"controller-source", "full-snapshot", "ack-nack", "stateless"},
+		HeartbeatInterval: 20 * time.Millisecond, StatusFreshness: 200 * time.Millisecond,
+		ReconnectMin: 10 * time.Millisecond, ReconnectMax: 30 * time.Millisecond,
+	}, applier, logger)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	defer func() { _ = client.Close() }()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	synced := make(chan int64, 4)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = client.Run(ctx, func() { synced <- client.LastAppliedRevision() })
+	}()
+	select {
+	case rev := <-synced:
+		if rev != 1 {
+			t.Fatalf("applied revision = %d, want 1", rev)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for auto-resolved snapshot")
+	}
+	agents, err := mgmt.ListAgentRegistrations(context.Background(), &pb.ListAgentRegistrationsRequest{})
+	if err != nil || len(agents.GetAgents()) != 1 || agents.GetAgents()[0].GetClusterRef() != "public" {
+		t.Fatalf("auto-resolved registration = %+v err=%v, want cluster public", agents, err)
+	}
+	status := client.Status(time.Now())
+	if !status.Connected || !status.Fresh || status.AppliedRevision != 1 || status.LastSync.IsZero() || status.LastContact.IsZero() {
+		t.Fatalf("client status = %+v, want connected/fresh revision 1 with timestamps", status)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("client did not stop")
+	}
+	if status := client.Status(time.Now()); status.Connected {
+		t.Fatalf("client status after shutdown = %+v, want disconnected", status)
+	}
+}
+
+func TestStatelessClientReconnectRemovesVIPDeletedDuringOutage(t *testing.T) {
+	for _, historyLoss := range []bool{false, true} {
+		name := "delta"
+		if historyLoss {
+			name = "snapshot"
+		}
+		t.Run(name, func(t *testing.T) {
+			pki := newTestPKI(t)
+			st := memory.New()
+			first := startTestController(t, pki, st)
+			mgmt := pb.NewManagementServiceClient(first.dial(t, "operator"))
+			importInitial(t, mgmt, testVIP("default", "web", "public", "10.80.0.100"))
+
+			certFile, keyFile := pki.clientFiles(t, "spiffe://arca/agent/lb1")
+			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+			dp := dataplane.NewNoop()
+			router := routing.NewNoop()
+			applier := stateless.NewApplier(dp, router, nil, logger)
+			client, err := stateless.NewClient(stateless.ClientConfig{
+				Endpoint: first.addr, CertFile: certFile, KeyFile: keyFile, CAFile: pki.caFile,
+				TargetRef: "k8s-a", ClusterRef: "public", NodeName: "lb1", Version: "0.21.0",
+				Capabilities:      []string{"controller-source", "full-snapshot", "ack-nack", "stateless"},
+				HeartbeatInterval: 20 * time.Millisecond, StatusFreshness: 500 * time.Millisecond,
+				ReconnectMin: 10 * time.Millisecond, ReconnectMax: 30 * time.Millisecond,
+			}, applier, logger)
+			if err != nil {
+				t.Fatalf("NewClient: %v", err)
+			}
+			defer func() { _ = client.Close() }()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			synced := make(chan int64, 4)
+			go func() { _ = client.Run(ctx, func() { synced <- client.LastAppliedRevision() }) }()
+			select {
+			case rev := <-synced:
+				if rev != 1 {
+					t.Fatalf("first revision = %d, want 1", rev)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("timed out waiting for initial snapshot")
+			}
+			state, err := dp.GetState(context.Background())
+			if err != nil || len(state.VIPs) != 1 || !router.IsAnnounced("10.80.0.100") {
+				t.Fatalf("initial dataplane state = %+v err=%v announced=%v", state, err, router.IsAnnounced("10.80.0.100"))
+			}
+
+			// Management outage: delete the VIP while the Agent cannot reach
+			// the Controller. The running Agent keeps forwarding the old VIP.
+			endpoint := first.addr
+			first.stop()
+			time.Sleep(80 * time.Millisecond)
+			if state, err := dp.GetState(context.Background()); err != nil || len(state.VIPs) != 1 || !router.IsAnnounced("10.80.0.100") {
+				t.Fatalf("state lost during outage: %+v err=%v announced=%v", state, err, router.IsAnnounced("10.80.0.100"))
+			}
+			if _, err := st.Commit(context.Background(), store.ChangeSet{
+				VIPsDelete: []store.VIPKey{{Namespace: "default", Name: "web"}},
+			}); err != nil {
+				t.Fatalf("delete VIP during outage: %v", err)
+			}
+			if historyLoss {
+				if err := st.PruneChanges(context.Background(), 2); err != nil {
+					t.Fatalf("PruneChanges: %v", err)
+				}
+			}
+
+			restarted := startTestControllerOn(t, pki, st, endpoint)
+			_ = restarted
+			reconnectStart := time.Now()
+			select {
+			case rev := <-synced:
+				if rev != 2 {
+					t.Fatalf("post-reconnect revision = %d, want 2", rev)
+				}
+				t.Logf("%s convergence after reconnect: %s", name, time.Since(reconnectStart))
+			case <-time.After(3 * time.Second):
+				t.Fatal("timed out waiting for reconnect convergence")
+			}
+			state, err = dp.GetState(context.Background())
+			if err != nil || len(state.VIPs) != 0 {
+				t.Fatalf("dataplane state after reconnect = %+v err=%v, want empty", state, err)
+			}
+			if router.IsAnnounced("10.80.0.100") {
+				t.Fatal("route remained announced after VIP deletion converged")
+			}
+			if applier.LastGoodCount() != 0 {
+				t.Fatalf("last good VIP count = %d, want 0", applier.LastGoodCount())
+			}
+			status := client.Status(time.Now())
+			if !status.Connected || !status.Fresh || status.AppliedRevision != 2 || time.Since(status.LastSync) > time.Second {
+				t.Fatalf("client status after reconnect = %+v", status)
+			}
+		})
+	}
+}

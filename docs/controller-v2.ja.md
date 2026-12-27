@@ -151,4 +151,5 @@ POSTGRES_DSN='postgres://arcalb:arcalb@127.0.0.1:15432/arcalb_test?sslmode=disab
 - v0.18 でステートレスな Controller ストリーム Agent ソース（`agent.source: controller`）を追加しました。段階移行のため CRD watch ソースも利用できます。[ステートレス Controller ストリーム Agent](./stateless-agent.ja.md) を参照してください。
 - v0.19 で Active-Active Controller、セッション epoch、差分同期を追加しました。[Controller 高可用性と差分同期](./controller-availability.ja.md) を参照してください。
 - v0.20 で管理 RPC（`UpsertLBCluster`、`DeleteLBCluster`、`ListLBClusters`、`UpsertVirtualIP`、`DeleteVirtualIP`、`ListVirtualIPs`）、`arcalbctl`、systemd パッケージを追加しました。[ベアメタル・VM への展開](./bare-metal-vm.ja.md) を参照してください。
+- v0.21 で複数 Kubernetes クラスタの横断管理、Agent のみの Helm 導入、Status 鮮度、削除反映を追加しました。[複数 Kubernetes クラスタの横断管理](./multi-k8s.ja.md) を参照してください。
 - 専用 etcd のバックアップ・リストアと証明書ローテーション手順は v0.23 で拡充します。

@@ -14,11 +14,14 @@ controller:
   keyFile: /etc/arca-lb/agent/client.key
   caFile: /etc/arca-lb/agent/ca.crt
   targetRef: baremetal-site
+  # Optional: leave empty to resolve the unique LBCluster on targetRef that
+  # contains nodeName. Set explicitly when a node could be ambiguous.
   clusterRef: default
   nodeName: lb01
   version: "0.20.0"
   capabilities: [controller-source, full-snapshot, ack-nack, stateless]
   heartbeatInterval: 10s
+  statusFreshness: 30s
   reconnectMin: 1s
   reconnectMax: 30s
 

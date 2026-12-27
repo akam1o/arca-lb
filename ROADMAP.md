@@ -127,9 +127,9 @@ P0 covers top priorities and mandatory release criteria. P1 covers production re
 
 ## v0.21.0: Management across Kubernetes clusters
 
-- [ ] Register a `DeploymentTarget` per remote Kubernetes cluster and install only the Agent via Helm. Place multiple LB clusters on one target and reuse node names on another. Verify isolation of configuration, routes and status.
-- [ ] Show last synchronization time and status freshness during management outages. On reconnection, reconcile against current configuration and remove routes and VPP entries for VIPs deleted during the outage.
-- [ ] **Acceptance:** Manage two independent remote Kubernetes clusters from one control plane. Disconnect one management link, verify continued traffic there and successful updates in the other cluster, then confirm automatic convergence after reconnection.
+- [x] Register a `DeploymentTarget` per remote Kubernetes cluster and install only the Agent via Helm. Place multiple LB clusters on one target and reuse node names on another. Verify isolation of configuration, routes and status. The Helm chart supports `operator.enabled=false`, `agent.source=controller`, `--skip-crds`, node-local certificates and optional cluster auto-resolution; node-overlap validation is scoped by target; lab verified two k3s clusters, three LBClusters and reused node names.
+- [x] Show last synchronization time and status freshness during management outages. On reconnection, reconcile against current configuration and remove routes and VPP entries for VIPs deleted during the outage. Added `lastSyncUnixNano`, `fresh`, `statusAgeSeconds` to reports, Controller `statusFreshness`, Agent `/status` with connected/last-sync/freshness fields, and delta/full-snapshot deletion reconciliation; see [Management Across Kubernetes Clusters](docs/multi-k8s.md).
+- [x] **Acceptance:** Manage two independent remote Kubernetes clusters from one control plane. Disconnect one management link, verify continued traffic there and successful updates in the other cluster, then confirm automatic convergence after reconnection. `multi-k8s-tests.sh` verified Agent-only Helm installs on `tokyo-k8s`/`osaka-k8s`, cluster A update in 1 s during cluster B isolation, stale status in 0–5 s while B forwarding continued, and automatic removal of the VIP deleted during the outage in 0–1 s after reconnect (5 s total convergence).
 
 ## v0.22.0: OpenStack integration and REST API
 

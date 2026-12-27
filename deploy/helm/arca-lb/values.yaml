@@ -5,6 +5,7 @@ nameOverride: ""
 fullnameOverride: ""
 
 operator:
+  enabled: true
   image:
     repository: ghcr.io/akam1o/arca-lb-operator
     tag: ""
@@ -34,6 +35,10 @@ operator:
   affinity: {}
 
 agent:
+  enabled: true
+  # "kubernetes" uses the CRD watch source; "controller" is the stateless
+  # Controller-stream source for remote clusters managed by a central Controller.
+  source: kubernetes
   image:
     repository: ghcr.io/akam1o/arca-lb-agent
     tag: ""
@@ -53,6 +58,24 @@ agent:
   capabilitiesAdd:
     - DAC_OVERRIDE
     - NET_RAW
+  # Controller-source settings. Certificates can be mounted from a Secret
+  # (existingSecret, keys ca.crt/client.crt/client.key) or from a node-local
+  # directory (certHostPath, default /etc/arca-lb/agent-certs). Use node-local
+  # per-node certificates for multi-node clusters because each Agent identity
+  # is bound to one node/registration. Leave clusterRef empty to resolve the
+  # unique LBCluster on targetRef that contains this node's Kubernetes node
+  # name.
+  controller:
+    endpoint: ""
+    existingSecret: ""
+    certHostPath: /etc/arca-lb/agent-certs
+    targetRef: ""
+    clusterRef: ""
+    version: ""
+    heartbeatInterval: 10s
+    statusFreshness: 30s
+    reconnectMin: 1s
+    reconnectMax: 30s
   # ConfigMap values rendered into /etc/arca-lb/agent.yaml
   config:
     agent:

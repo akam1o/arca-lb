@@ -94,6 +94,19 @@ func TestOverlappingClusters(t *testing.T) {
 	if overlaps["c"] != "" {
 		t.Fatalf("unexpected overlap for c: %#v", overlaps)
 	}
+
+	// The same node name is allowed on different DeploymentTargets.
+	a := activeCluster("a", []string{"lb01"}, nil, nil)
+	a.Spec.TargetRef = "tokyo-k8s"
+	b := activeCluster("b", []string{"lb01"}, nil, nil)
+	b.Spec.TargetRef = "osaka-k8s"
+	if got := OverlappingClusters([]v1alpha1.LBCluster{a, b}); len(got) != 0 {
+		t.Fatalf("cross-target overlaps = %#v, want none", got)
+	}
+	b.Spec.TargetRef = "tokyo-k8s"
+	if got := OverlappingClusters([]v1alpha1.LBCluster{a, b}); got["a"] == "" || got["b"] == "" {
+		t.Fatalf("same-target overlaps = %#v, want both a and b", got)
+	}
 }
 
 func TestValidateSpec(t *testing.T) {

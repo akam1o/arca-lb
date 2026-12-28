@@ -1,4 +1,4 @@
-# 可観測性と運用手順 (v0.10.0)
+# 可観測性と運用手順
 
 [English](./observability.md) | [日本語](./observability.ja.md)
 
@@ -385,14 +385,17 @@ Prometheus の設定に合わせて正規表現を調整してください。
   --controller-ca /path/ca.crt /tmp/arcalb-systemd.tar.gz
 ```
 
-Kubernetes バンドルはノード/Pod 状態、Operator/Agent workload 定義を含みます。
+Kubernetes バンドルには以下が含まれます。
+
+- ノード/Pod 状態、Operator/Agent workload 定義
+- 全 VirtualIP の spec/status と `kubectl describe` 出力（Conditions/Events）
+- VirtualIP および全 namespace の Kubernetes Events
+- Operator/Agent のログ（current/previous）
+- Agent Pod 内で `wget` が利用可能な場合の `/metrics` スナップショット
+
 systemd バンドルはユニット状態、journal、マスクした設定、Agent `/status`・メトリクス、
-Controller メトリクス、VPP/FRR 状態、config validate、doctor、VIP status を収集します。
+Controller メトリクス、VPP/FRR 状態、`config validate`、`doctor`、VIP status を収集します。
 詳細は [CLI 診断・設定検証・計画停止](./planned-shutdown.ja.md) を参照してください。
-- 全 VirtualIP の spec/status と `kubectl describe` 出力（Conditions/Events）;
-- VirtualIP および全 namespace の Kubernetes Events;
-- Operator/Agent のログ（current/previous）;
-- Agent Pod 内で `wget` が利用可能な場合の `/metrics` スナップショット。
 
 ノード単位のデータプレーン問題では、各 LB ノードでも以下を収集します。
 

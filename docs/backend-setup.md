@@ -1,10 +1,12 @@
 # Backend Server Setup Guide
 
+[English](./backend-setup.md) | [日本語](./backend-setup.ja.md)
+
 This document explains how to configure backend servers for arca-lb.
 
 ## Overview
 
-arca-lb supports multiple encapsulation methods. Backend configuration depends on the VirtualIP CRD `spec.encapType` setting:
+arca-lb supports multiple encapsulation methods. Backend configuration depends on the VirtualIP `encapType` setting (configured via CRD, Controller REST API, or `arcalbctl`):
 
 - **GRE4/GRE6**: Uses GRE encapsulation. Configure one GRE tunnel per LB node on the backend (see below) and adjust MTU.
 - **DSCP (L3DSR)**: Direct Server Return using DSCP marking. The LB rewrites the destination to the real server IP and sets DSCP; the backend must rewrite the destination back to the VIP (DSCP-to-VIP mapping) so replies use the VIP as source. Disable ARP responses and RP filtering as described below.

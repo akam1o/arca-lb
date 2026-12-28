@@ -1,5 +1,7 @@
 # arca-lb Development Environment
 
+[English](./development.md) | [日本語](./development.ja.md)
+
 This document explains how to set up the development environment for arca-lb.
 
 ## Requirements
@@ -14,9 +16,9 @@ This document explains how to set up the development environment for arca-lb.
 
 ### Optional
 
-- **golangci-lint**: Code quality checks
+- **golangci-lint**: Code quality checks (`make lint` automatically runs `golangci-lint/v2` via `go run`)
 - **controller-gen**: CRD and DeepCopy code generation
-- **protoc**: Protocol Buffers compiler (for v1 gRPC code generation)
+- **protoc**: Protocol Buffers compiler (for Controller v2 and legacy v1 gRPC code generation)
 - **Docker**: 20.10+ (for container images)
 - **kind**: Local K8s cluster for testing
 - **VPP**: 25.10 (matching `go.fd.io/govpp v0.13.0` binapi) and **FRR** 10.x (with `mgmtd`) for the real data-plane lab
@@ -48,15 +50,9 @@ go install sigs.k8s.io/controller-tools/cmd/controller-gen@latest
 
 #### golangci-lint
 
-```bash
-# macOS
-brew install golangci-lint
+`make lint` runs the pinned `golangci-lint/v2` version (`v2.16.0`) automatically via `go run`, so no separate installation is required.
 
-# Linux
-curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | sh -s -- -b $(go env GOPATH)/bin v1.55.2
-```
-
-#### protoc (v1 only)
+#### protoc
 
 ```bash
 # macOS
@@ -117,26 +113,24 @@ make generate
 kubectl apply -f config/crd/bases/
 ```
 
-### 3. Update Protocol Buffers (v1 only)
+### 3. Update Protocol Buffers
 
 ```bash
-# Edit proto files
-# api/proto/*.proto
+# Edit proto files:
+#   api/proto/controller/v1/controller.proto (Controller v2)
+#   api/proto/*.proto (legacy v1)
 
-# Generate code
+# Generate Go and gRPC code
 make proto
 ```
 
 ### 4. Build and test
 
 ```bash
-# Build v2 only
+# Build binaries (arcalb-controller-v2, arcalb-operator, arcalb-agent, arcalbctl)
 make build
 
-# Build operator and agent
-make build
-
-# Test
+# Run unit tests with race detector
 make test
 
 # Coverage report
@@ -147,11 +141,17 @@ go tool cover -html=coverage.out
 ### 5. Run locally
 
 ```bash
+# Run Controller v2
+./bin/arcalb-controller-v2 --config deploy/config/controller-v2.yaml
+
 # Run the Operator (connects to current kubeconfig context)
 ./bin/arcalb-operator --metrics-bind-address=:8080
 
 # Run the Agent (with noop data plane for testing)
 ./bin/arcalb-agent --config deploy/config/agent.yaml
+
+# Validate configs with arcalbctl
+./bin/arcalbctl config validate --controller-config deploy/config/controller-v2.yaml
 ```
 
 ## Debugging
@@ -290,15 +290,18 @@ go tool cover -html=coverage.out
 ## Key Makefile Targets
 
 ```bash
-make help          # Show all targets
-make build         # Build Operator + Agent
-make test          # Run tests with race detector
-make lint          # Run golangci-lint
-make manifests     # Generate CRD manifests
-make generate      # Generate DeepCopy methods
-make fmt           # Format code
-make vet           # Run go vet
-make clean         # Remove build artifacts
+make help             # Show all targets
+make build            # Build Controller v2, Operator, Agent, and arcalbctl
+make test             # Run tests with race detector
+make lint             # Run golangci-lint v2
+make manifests        # Generate CRD manifests
+make generate         # Generate DeepCopy methods
+make verify-generate  # Verify generated CRD/DeepCopy files are up to date
+make proto            # Generate Protocol Buffers / gRPC code
+make packages         # Build bare-metal/VM systemd packages (linux/amd64)
+make fmt              # Format code
+make vet              # Run go vet
+make clean            # Remove build artifacts
 ```
 
 ## Release
@@ -325,7 +328,8 @@ git push origin v1.0.0
 ### Build Docker images
 
 ```bash
-make docker
+make docker  # Operator and Agent images
+docker build -f deploy/docker/Dockerfile.controller -t arcalb-controller:latest .
 ```
 
 ## Troubleshooting

@@ -1,8 +1,10 @@
 # OpenStack Octavia Integration
 
+[English](./octavia.md) | [日本語](./octavia.ja.md)
+
 This document explains how to integrate arca-lb with OpenStack Octavia as a provider driver.
 
-For operational checks, `RouteAdvertised` / route ERROR troubleshooting, and recovery procedures, see the [Octavia Operations Guide](./octavia-operations.md).
+For operational checks, `RouteAdvertised` / route ERROR troubleshooting, and recovery procedures, see the [Octavia Operations Guide](./octavia-operations.md). For the API compatibility matrix, idempotency, and upgrade procedures, see [Octavia Provider Driver Compatibility and Operations](./octavia-compatibility.md).
 
 ## Overview
 

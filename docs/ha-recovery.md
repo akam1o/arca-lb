@@ -1,4 +1,4 @@
-# High Availability and Recovery Verification (v0.9.0)
+# High Availability and Recovery Verification
 
 [English](./ha-recovery.md) | [日本語](./ha-recovery.ja.md)
 

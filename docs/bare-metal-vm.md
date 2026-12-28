@@ -1,4 +1,4 @@
-# Bare Metal and VM Deployments (v0.20.0)
+# Bare Metal and VM Deployments
 
 [English](./bare-metal-vm.md) | [日本語](./bare-metal-vm.ja.md)
 
@@ -169,7 +169,8 @@ and health-check result before announcing routes.
 ## Install the Controller
 
 ```bash
-tar -xzf arcalb-controller-v0.20.0-linux-amd64.tar.gz -C /tmp/arcalb-controller
+mkdir -p /tmp/arcalb-controller
+tar -xzf arcalb-controller-v1.0.0-linux-amd64.tar.gz -C /tmp/arcalb-controller
 sudo /tmp/arcalb-controller/install.sh --no-start
 sudoedit /etc/arca-lb/controller.yaml
 sudo systemctl enable --now arcalb-controller
@@ -222,7 +223,8 @@ ss -ltnp | grep 9443
 On each bare-metal or VM LB node:
 
 ```bash
-tar -xzf arcalb-agent-v0.20.0-linux-amd64.tar.gz -C /tmp/arcalb-agent
+mkdir -p /tmp/arcalb-agent
+tar -xzf arcalb-agent-v1.0.0-linux-amd64.tar.gz -C /tmp/arcalb-agent
 sudo /tmp/arcalb-agent/install.sh --no-start
 sudoedit /etc/arca-lb/agent.yaml
 sudo systemctl enable --now arcalb-agent
@@ -392,8 +394,6 @@ recorded in [E2E Verification Environment](./e2e-lab.md).
   reboot is not performed in the shared lab; full reboot recovery is verified on
   the dedicated VM LB nodes. The same systemd units and stateless Agent startup
   path are used on both.
-- Package upgrades within the supported v0.22/v0.23 skew are tested; mixed
+- Package upgrades within the supported N/N-1 version skew window are tested; mixed
   DaemonSet/systemd staged upgrades and rollback are covered by
-  `staged-upgrade-tests.sh` and [Compatibility, Version Skew and Upgrade Policy](./compatibility.md).
-- The physical bare-metal host is a shared lab host; full OS reboot recovery
-  remains verified on dedicated VM nodes.
+  `staged-upgrade-tests.sh` and [Compatibility, Version Skew and Support Matrix](./compatibility.md).

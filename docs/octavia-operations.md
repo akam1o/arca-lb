@@ -1,6 +1,8 @@
 # Octavia Operations Guide
 
-This document covers operational checks, troubleshooting, and recovery for the OpenStack Octavia arca provider driver. For installation and setup, see [OpenStack Octavia Integration](./octavia.md).
+[English](./octavia-operations.md) | [日本語](./octavia-operations.ja.md)
+
+This document covers operational checks, troubleshooting, and recovery for the OpenStack Octavia arca provider driver. For installation and setup, see [OpenStack Octavia Integration](./octavia.md); for the API compatibility matrix and upgrade guidance, see [Octavia Provider Driver Compatibility and Operations](./octavia-compatibility.md).
 
 ## Reading Status
 

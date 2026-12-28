@@ -1,4 +1,4 @@
-# ベアメタル・VM への展開（v0.20.0）
+# ベアメタル・VM への展開
 
 [English](./bare-metal-vm.md) | [日本語](./bare-metal-vm.ja.md)
 
@@ -169,7 +169,8 @@ Agent 起動時に Controller が不通でも、Agent は既存の VPP/FRR 状�
 ## Controller の導入
 
 ```bash
-tar -xzf arcalb-controller-v0.20.0-linux-amd64.tar.gz -C /tmp/arcalb-controller
+mkdir -p /tmp/arcalb-controller
+tar -xzf arcalb-controller-v1.0.0-linux-amd64.tar.gz -C /tmp/arcalb-controller
 sudo /tmp/arcalb-controller/install.sh --no-start
 sudoedit /etc/arca-lb/controller.yaml
 sudo systemctl enable --now arcalb-controller
@@ -222,7 +223,8 @@ ss -ltnp | grep 9443
 各ベアメタル/VM LB ノードで:
 
 ```bash
-tar -xzf arcalb-agent-v0.20.0-linux-amd64.tar.gz -C /tmp/arcalb-agent
+mkdir -p /tmp/arcalb-agent
+tar -xzf arcalb-agent-v1.0.0-linux-amd64.tar.gz -C /tmp/arcalb-agent
 sudo /tmp/arcalb-agent/install.sh --no-start
 sudoedit /etc/arca-lb/agent.yaml
 sudo systemctl enable --now arcalb-agent
@@ -389,9 +391,7 @@ k3s agent 停止）で実 VPP 25.10、FRR 10.7、GRE4 Backend、クライアン�
   ホスト自体の OS 再起動は実施しません。OS 再起動からの復旧は専用 VM の LB
   ノードで確認します。systemd unit とステートレス Agent の起動経路は両方で
   共通です。
-- 対応する v0.22/v0.23 スキュー内のパッケージ更新を検証します。DaemonSet と
+- 対応する N/N-1 バージョンスキュー内のパッケージ更新を検証しています。DaemonSet と
   systemd が混在する段階的更新と切り戻しは `staged-upgrade-tests.sh` と
-  [互換性、バージョンスキュー、アップグレード方針](./compatibility.ja.md) で
+  [互換性、バージョンスキュー、サポート対応表](./compatibility.ja.md) で
   扱います。
-- 物理ベアメタルホストは共有ラボホストのため、OS 再起動からの完全復旧は
-  引き続き専用 VM ノードで検証します。

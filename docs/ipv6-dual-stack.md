@@ -1,4 +1,4 @@
-# IPv6 and Dual-Stack Support (v0.12.0)
+# IPv6 and Dual-Stack Support
 
 [English](./ipv6-dual-stack.md) | [日本語](./ipv6-dual-stack.ja.md)
 

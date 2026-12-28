@@ -1,6 +1,50 @@
 # arca-lb トラブルシューティング
 
-このドキュメントでは、arca-lb の一般的な問題とその解決方法を説明します。
+[English](./troubleshooting.md) | [日本語](./troubleshooting.ja.md)
+
+このドキュメントでは、Controller モード、Kubernetes Direct モード、VPP、FRR、およびバックエンドにおける一般的な問題と解決方法を説明します。
+
+## Controller v2 と CLI 診断
+
+Controller モード（systemd または Kubernetes）では、まず組み込みの診断コマンドで状態を確認してください。
+
+```bash
+# 起動・再起動前に Controller / Agent の YAML 設定を検証
+arcalbctl config validate --controller-config /etc/arca-lb/controller.yaml
+arcalbctl config validate --agent-config /etc/arca-lb/agent.yaml
+
+# Controller 到達性、ストレージ、証明書、Agent 同期状態を点検
+arcalbctl --endpoint 127.0.0.1:9443 \
+  --cert /etc/arca-lb/controller/operator.crt \
+  --key /etc/arca-lb/controller/operator.key \
+  --ca /etc/arca-lb/controller/ca.crt \
+  doctor
+
+# VIP の集約ステータスと Agent ごとの同期状態を確認
+arcalbctl --endpoint 127.0.0.1:9443 \
+  --cert /etc/arca-lb/controller/operator.crt \
+  --key /etc/arca-lb/controller/operator.key \
+  --ca /etc/arca-lb/controller/ca.crt \
+  vip list --status
+```
+
+障害調査やバグ報告向けに診断バンドルを収集する場合は、リポジトリ内の `scripts/collect-diagnostics.sh`（Kubernetes / systemd / 混在構成に対応）を使用してください。詳細は [CLI 診断・設定検証・計画停止](./planned-shutdown.ja.md) を参照してください。
+
+### Controller v2・Agent ストリームの問題
+
+1. **Agent の登録失敗、または `Unauthenticated` / `PermissionDenied` でストリームが切断される**
+   - Agent クライアント証明書が `grpc.clientCAFile` で署名されており、失効していないことを確認します。
+   - 証明書の SAN/SPIFFE 識別子が登録済み `AgentRegistration` および `authorization.targetPolicies` と一致していることを確認します。
+   - 詳細は [Agent 登録、証明書更新、失効、ノード廃止](./agent-certificates.ja.md) を参照してください。
+
+2. **Controller がストレージエラーを返す、または VIP 更新が失敗する**
+   - 専用 etcd、PostgreSQL、または MySQL への接続性と TLS 資格情報を確認します。
+   - Controller ログ（systemd では `journalctl -u arcalb-controller -f`、Kubernetes では `kubectl logs`）を確認します。
+   - バックアップからのリストア直後は [バックアップ、リストア、照合](./backup-restore.ja.md) の照合手順に従ってください。
+
+3. **Agent が `NACK` を返す、またはステータスが stale になる**
+   - `arcalbctl vip list --status` と Agent の `/status`（`curl http://127.0.0.1:9090/status`）で、失敗したリビジョンとエラー内容を確認します。
+   - ステートレス Agent は新しいリビジョンの適用に失敗しても直前の正常設定をメモリ上に維持します。VPP/FRR や VIP 設定の原因を解消すれば、次の同期で収束します。
 
 ## Operator の問題 (v2)
 
@@ -84,8 +128,8 @@
    - `dataplane.vpp.connect_timeout` と `reconnect_interval` を確認。Agent は `connect_timeout` まで初回 VPP 接続をリトライします。
 
 4. **権限の問題**
-   - Agent は VPP ソケットへのアクセスが必要。
-   - Pod が適切な権限で実行されているか確認。
+   - Agent は `/run/vpp/api.sock` と（FRR 有効時は）`/run/frr` への読み書き権限が必要です。
+   - 強化された Agent は非特権（`privileged: false`、全 capability drop）で動作するため、`privileged: true` にするのではなく、ソケットの所有者・グループ権限と hostPath マウントを確認してください。
 
 ### VIP が VPP に適用されない
 
@@ -172,21 +216,29 @@
 
 ## ログの確認
 
+### Controller v2 ログ（systemd）
+
+```bash
+journalctl -u arcalb-controller -f
+```
+
 ### Operator ログ
 
 ```bash
 # Operator ログのストリーミング
 kubectl logs -f -l app.kubernetes.io/name=arca-lb-operator
-
-# 詳細レベルを上げる
-kubectl logs -f -l app.kubernetes.io/name=arca-lb-operator -- --zap-log-level=debug
 ```
+
+Operator のログ詳細度を上げる場合は、Deployment マニフェストまたは Helm values のコンテナ `args` に `--zap-log-level=debug` を指定してください。
 
 ### Agent ログ (v2)
 
 ```bash
 # Agent ログ（Kubernetes）
 kubectl logs -f -l app.kubernetes.io/name=arca-lb-agent
+
+# Agent ログ（systemd）
+journalctl -u arcalb-agent -f
 
 # スタンドアロン Agent
 sudo ./bin/arcalb-agent --config deploy/config/agent.example.yaml

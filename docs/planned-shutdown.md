@@ -1,4 +1,4 @@
-# CLI Diagnostics, Configuration Validation and Planned Shutdowns (v0.26.0)
+# CLI Diagnostics, Configuration Validation and Planned Shutdowns
 
 [English](./planned-shutdown.md) | [日本語](./planned-shutdown.ja.md)
 

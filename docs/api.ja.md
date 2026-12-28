@@ -1,6 +1,8 @@
 # arca-lb API リファレンス
 
-このドキュメントは arca-lb の API リファレンスです。
+[English](./api.md) | [日本語](./api.ja.md)
+
+このドキュメントは arca-lb の API リファレンスです（`VirtualIP` / `LBCluster` CRD、Controller HTTPS REST API、Controller gRPC API）。
 
 ## VirtualIP CRD API (v2)
 
@@ -240,7 +242,7 @@ Condition の変化は Operator から reason `<ConditionType>Changed` の Event
 
 `kubectl get lbcluster` は `Active`、`Ready`、`Nodes`、`VIPs`、`Failed`、`Age` を表示します。
 
-### バリデーションルール
+### LBCluster バリデーションルール
 
 - `spec.targetRef` は指定時、有効な DNS ラベルで不変です。
 - `spec.nodes` は非空・重複なしで、他の `LBCluster` とノードが重複してはいけません。
@@ -248,7 +250,7 @@ Condition の変化は Operator から reason `<ConditionType>Changed` の Event
 - `spec.vipRanges` は有効な CIDR プレフィックスで重複してはいけません。
 - `VirtualIP.spec.clusterRef` は不変で、存在して active なクラスタを参照し、namespace/範囲/競合ルールを満たす必要があります。
 
-### バリデーションルール
+### VirtualIP バリデーションルール
 
 CRD スキーマと任意の Admission Webhook が以下を検証します：
 
@@ -393,7 +395,9 @@ spec:
     - address: 10.0.4.2
 ```
 
-中央 Controller は、Kubernetes なしで VirtualIP を管理する認証付き HTTPS REST API も提供します。Controller のクライアント CA による相互 TLS を使用し、クライアント証明書識別子からリソース所有元（`rest:<identity>`）を導出し、配置・所有元・リビジョン・冪等性を Operator インポートおよび gRPC 管理と共有します。
+## Controller HTTPS REST API
+
+中央 Controller（`arcalb-controller-v2`）は、Kubernetes なしで VirtualIP を管理する認証付き HTTPS REST API も提供します。Controller のクライアント CA による相互 TLS を使用し、クライアント証明書識別子からリソース所有元（`rest:<identity>`）を導出し、配置・所有元・リビジョン・冪等性を Operator インポートおよび gRPC 管理と共有します。
 
 | メソッド | パス | 用途 |
 | --- | --- | --- |
@@ -406,3 +410,12 @@ spec:
 | `GET` | `/api/v1/vips/{namespace}/{name}/status` | Agent 状態の集約 |
 
 リクエスト/レスポンス形式、状態 Condition、エラー対応、Octavia Controller モード、検証の詳細は [認証付き Controller REST API と Octavia 直接連携](./controller-rest.ja.md) を参照してください。
+
+## Controller gRPC API
+
+Controller v2 は `api/proto/controller/v1/controller.proto` に定義された 2 つの mTLS gRPC サービスを提供します。
+
+- **`ManagementService`**: Operator や `arcalbctl` が `DeploymentTarget`、`LBCluster`、`VirtualIP`、`AgentRegistration` を管理し、集約ステータスを取得するために使用します。
+- **`AgentService`**: ステートレス Agent（`agent.source: controller`）が登録（Enroll）、双方向スナップショット/差分ストリーム、ACK/NACK 報告、ハートビート送信に使用します。
+
+プロトコルの詳細は [Controller、ストレージインターフェース、専用 etcd](./controller-v2.ja.md) および [Controller 高可用性と差分同期](./controller-availability.ja.md) を参照してください。

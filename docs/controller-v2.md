@@ -1,4 +1,4 @@
-# Controller, Storage Interface and Dedicated etcd (v0.16.0)
+# Controller, Storage Interface and Dedicated etcd
 
 [English](./controller-v2.md) | [日本語](./controller-v2.ja.md)
 
@@ -31,9 +31,10 @@ Operator / admin ── mTLS ManagementService ──┐
   etcd implementation (`internal/controller/store/etcd`) uses a dedicated
   arca-lb etcd cluster and key prefix. It never accesses Kubernetes' internal
   etcd.
-- Existing Operator/Agent CRD watches remain the supported production path in
-  v0.16. v0.18 migrates Agents to Controller distribution and removes the local
-  Agent database.
+- In v1.0.0, Controller mode with stateless Agents (`agent.source: controller`)
+  is recommended for new installations, while Kubernetes Direct CRD watch
+  (`agent.source: kubernetes`) remains supported for single-cluster upgrades
+  and compatibility. See [Stateless Controller-Stream Agent](./stateless-agent.md).
 
 ## Storage API
 

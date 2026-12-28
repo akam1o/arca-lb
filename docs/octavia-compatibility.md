@@ -1,4 +1,4 @@
-# Octavia Provider Driver Compatibility and Operations (v0.12.0)
+# Octavia Provider Driver Compatibility and Operations
 
 [English](./octavia-compatibility.md) | [日本語](./octavia-compatibility.ja.md)
 
@@ -23,7 +23,7 @@ integration test setup, and installation/upgrade/rollback procedures. See
 | Member (`address`, `protocol_port`, `weight`, `monitor_address`, `monitor_port`, `admin_state_up`) | Yes | `backends[]` entries; weight metadata; monitor address/port | `protocol_port` must equal listener port; `weight=0` drains; backup members rejected |
 | HealthMonitor (HTTP/HTTPS/TCP/PING/TLS-HELLO) | Yes | `spec.healthCheck` | UDP-CONNECT rejected; mixed member probe ports rejected; expected_codes ranges parsed |
 | L7Policy / L7Rule | No | — | Rejected/unsupported (L4 only) |
-| AvailabilityZone / Flavor metadata | Partial | `encap_type`, `dscp` metadata only | Unknown metadata/availability-zone metadata rejected |
+| AvailabilityZone / Flavor metadata | Partial | `encap_type`, `dscp`, `cluster_ref` metadata | Unknown metadata/availability-zone metadata rejected |
 | IPv6 VIP/backends | Yes for GRE6/NAT6 | VirtualIP address family validation | L3DSR/NAT4 require IPv4 |
 | `provisioning_status` | Yes | `ACTIVE`/`ERROR`/`DELETED` status updates | Reflects VirtualIP readiness and operation results |
 | `operating_status` | Yes | `ONLINE`/`DEGRADED`/`OFFLINE`/`ERROR`/`DRAINING` | Derived from Ready/Serving/RouteAdvertised/DataPlaneReady/health |
@@ -36,7 +36,9 @@ integration test setup, and installation/upgrade/rollback procedures. See
 | `driver_arca.kubernetes_config` | `""` (in-cluster) | Kubeconfig path (Kubernetes mode) |
 | `driver_arca.controller_endpoint` | `""` | Controller REST endpoint (Controller mode) |
 | `driver_arca.controller_ca_file` / `controller_cert_file` / `controller_key_file` | `""` | Controller mTLS files (Controller mode) |
+| `driver_arca.controller_timeout` | `10` | Controller REST API request timeout (seconds) |
 | `driver_arca.namespace` | `arca-lb-system` | Namespace for VirtualIP resources |
+| `driver_arca.default_cluster_ref` | `default` | Default `LBCluster` when flavor omits `cluster_ref` |
 | `driver_arca.default_encap_type` | `L3DSR` | Default encapType when flavor omits it |
 | `driver_arca.default_dscp` | `10` | Default DSCP for L3DSR |
 | `driver_arca.status_sync_interval` | `10` | Periodic status resync interval (seconds) |

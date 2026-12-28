@@ -1,4 +1,4 @@
-# Multi-Tenant Isolation Policy (v0.12.0)
+# Multi-Tenant Isolation Policy
 
 [English](./tenant-isolation.md) | [日本語](./tenant-isolation.ja.md)
 

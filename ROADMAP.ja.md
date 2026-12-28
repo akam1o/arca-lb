@@ -16,7 +16,7 @@ v1.5 までは各構成で 10 分（600 秒）の負荷試験を行い、長時�
 - **管理インターフェース：** Kubernetes は任意です。Operator は CRD の変更を Controller に同期し、適用結果を Status に反映します。Octavia Driver と REST API も同じ検証を通し、作成元以外からの変更・削除を拒否します。
 - **Agent：** Kubernetes では DaemonSet、ベアメタル・VM では systemd で動作します。接続先と認証情報は外部から供給し、適用設定・Revision・Backend の正常性はメモリだけに保持します。管理回線断中も稼働中の Agent が VPP・FRR とヘルスチェックを制御します。
 
-### v1.0.0 の目標構成
+### v1.0.0 の構成
 
 ```mermaid
 flowchart TB
@@ -34,7 +34,7 @@ flowchart TB
     B --> V2["ローカル VPP / FRR"]
 ```
 
-### 複数 Kubernetes の配置モデル（v1.0.0 案）
+### 複数 Kubernetes の配置モデル（v1.0.0）
 
 中央の Controller が全展開先を管理します。外部 Kubernetes には Agent のみを配置でき、ベアメタル・VM だけで構成する場合は管理側も Kubernetes なしで運用できます。
 
@@ -51,7 +51,7 @@ flowchart TB
 
 矢印は所属関係、点線は VIP の配置指定を表します。各 `LBCluster` は `spec.targetRef` で 1 つの展開先を参照します。運用上は `展開先/LBクラスタ/ノード名` で表示し、認証と状態管理には不変の Agent UUID を使います。
 
-### v1.0.0 で目指す設定配布の流れ
+### v1.0.0 の設定配布フロー
 
 ```mermaid
 sequenceDiagram

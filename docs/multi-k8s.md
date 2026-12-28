@@ -1,4 +1,4 @@
-# Management Across Kubernetes Clusters (v0.21.0)
+# Management Across Kubernetes Clusters
 
 [English](./multi-k8s.md) | [日本語](./multi-k8s.ja.md)
 
@@ -37,14 +37,15 @@ The chart `deploy/helm/arca-lb` supports installing only the Agent for the
 Controller source:
 
 ```bash
-helm install arca-lb-agent deploy/helm/arca-lb \
+helm install arca-lb-agent oci://ghcr.io/akam1o/charts/arca-lb \
+  --version 1.0.0 \
   --namespace arcalb-remote --create-namespace \
   --skip-crds \
   --set operator.enabled=false \
   --set agent.source=controller \
   --set agent.controller.endpoint=controller.example.test:9443 \
   --set agent.controller.targetRef=tokyo-k8s \
-  --set agent.image.tag=v0.21.0
+  --set agent.image.tag=v1.0.0
 ```
 
 What this renders:

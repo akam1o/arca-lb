@@ -1,4 +1,4 @@
-# Agent 登録、証明書更新、失効、ノード廃止（v0.23.0）
+# Agent 登録、証明書更新、失効、ノード廃止
 
 [English](./agent-certificates.md) | [日本語](./agent-certificates.ja.md)
 

@@ -1,4 +1,4 @@
-# CRD バージョンと検証責務の評価 (v0.12.0)
+# CRD バージョンと検証責務の評価
 
 [English](./crd-validation.md) | [日本語](./crd-validation.ja.md)
 

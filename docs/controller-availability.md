@@ -1,4 +1,4 @@
-# Controller Availability and Delta Synchronization (v0.19.0)
+# Controller Availability and Delta Synchronization
 
 [English](./controller-availability.md) | [日本語](./controller-availability.ja.md)
 
@@ -81,7 +81,7 @@ Tests cover:
 
 ## Limitations
 
-- Delta history is retained in storage until pruned; retention/compaction
-  policy tuning and backup/restore are expanded in v0.23.
+- Delta history is retained in storage until pruned; for backup, restore, and
+  reconciliation procedures see [Backup, Restore and Reconciliation](./backup-restore.md).
 - Active-active Controllers rely on the shared storage backend for serialization;
   split-brain storage is out of scope.

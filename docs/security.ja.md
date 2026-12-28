@@ -1,4 +1,4 @@
-# セキュリティ強化 (v0.12.0)
+# セキュリティ強化
 
 [English](./security.md) | [日本語](./security.ja.md)
 
@@ -70,7 +70,7 @@ Pod レベルの `seccompProfile: RuntimeDefault` と `/tmp` 用の書き込み�
 - `/run/vpp`（VPP API/CLI ソケット。VPP 再起動でソケット inode が再作成される
   ためディレクトリ mount）
 - `/run/frr`（FRR `vtysh` ソケット）
-- `/var/lib/arca-lb`（bbolt ローカル状態）
+- `/var/lib/arca-lb`（bbolt ローカル状態。Kubernetes Direct モードのみで使用し、ステートレスな `agent.source: controller` 構成では使用しません）
 
 Agent イメージには FRR クライアントツール（`vtysh`）と `iputils` を含みますが、
 VPP/FRR デーモンは含みません。

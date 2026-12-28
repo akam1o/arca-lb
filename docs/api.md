@@ -1,6 +1,8 @@
 # arca-lb API Reference
 
-This document is the API reference for arca-lb.
+[English](./api.md) | [日本語](./api.ja.md)
+
+This document is the API reference for arca-lb (`VirtualIP` and `LBCluster` CRDs, Controller HTTPS REST API, and Controller gRPC API).
 
 ## VirtualIP CRD API (v2)
 
@@ -244,7 +246,7 @@ activation gating, migration and Octavia placement.
 `kubectl get lbcluster` prints `Active`, `Ready`, `Nodes`, `VIPs`, `Failed`, and
 `Age`.
 
-### Validation Rules
+### LBCluster Validation Rules
 
 - `spec.targetRef`, when set, must be a valid DNS label and is immutable.
 - `spec.nodes` must be non-empty and unique; node membership must not overlap
@@ -254,7 +256,7 @@ activation gating, migration and Octavia placement.
 - `VirtualIP.spec.clusterRef` is immutable and must reference an existing,
   active cluster; placement must satisfy namespace/range/conflict rules.
 
-### Validation Rules
+### VirtualIP Validation Rules
 
 The CRD schema and optional admission webhook enforce:
 
@@ -399,7 +401,9 @@ spec:
     - address: 10.0.4.2
 ```
 
-The central Controller also exposes an authenticated HTTPS REST API for
+## Controller HTTPS REST API
+
+The central Controller (`arcalb-controller-v2`) exposes an authenticated HTTPS REST API for
 VirtualIP management without Kubernetes. It uses mutual TLS with the
 Controller client CA, derives resource ownership from the client certificate
 identity (`rest:<identity>`), and shares placement, ownership, revisioning and
@@ -416,3 +420,12 @@ idempotency with Operator imports and gRPC management.
 | `GET` | `/api/v1/vips/{namespace}/{name}/status` | Aggregated Agent status |
 
 See [Authenticated Controller REST API and Direct Octavia Integration](./controller-rest.md) for the complete request/response schema, status conditions, error mapping, Octavia Controller mode and verification.
+
+## Controller gRPC API
+
+Controller v2 also serves two mTLS gRPC services defined in `api/proto/controller/v1/controller.proto`:
+
+- **`ManagementService`**: Used by the Operator and `arcalbctl` to manage `DeploymentTarget`, `LBCluster`, `VirtualIP`, and `AgentRegistration` resources and query aggregated Agent status.
+- **`AgentService`**: Used by stateless Agents (`agent.source: controller`) for enrollment, bidirectional snapshot/delta streaming, ACK/NACK reporting, and heartbeats.
+
+See [Controller, Storage Interface and Dedicated etcd](./controller-v2.md) and [Controller Availability and Delta Synchronization](./controller-availability.md) for protocol details.

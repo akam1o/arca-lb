@@ -1,4 +1,4 @@
-# IPv6 と Dual Stack の対応範囲 (v0.12.0)
+# IPv6 と Dual Stack の対応範囲
 
 [English](./ipv6-dual-stack.md) | [日本語](./ipv6-dual-stack.ja.md)
 

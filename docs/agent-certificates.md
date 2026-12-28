@@ -1,4 +1,4 @@
-# Agent Enrollment, Certificate Rotation, Revocation and Retirement (v0.23.0)
+# Agent Enrollment, Certificate Rotation, Revocation and Retirement
 
 [English](./agent-certificates.md) | [日本語](./agent-certificates.ja.md)
 

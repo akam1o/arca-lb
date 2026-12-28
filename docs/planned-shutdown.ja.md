@@ -1,4 +1,4 @@
-# CLI 診断・設定検証・計画停止（v0.26.0）
+# CLI 診断・設定検証・計画停止
 
 [English](./planned-shutdown.md) | [日本語](./planned-shutdown.ja.md)
 

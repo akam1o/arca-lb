@@ -1,4 +1,4 @@
-# 認証付き Controller REST API と Octavia 直接連携（v0.22.0）
+# 認証付き Controller REST API と Octavia 直接連携
 
 [English](./controller-rest.md) | [日本語](./controller-rest.ja.md)
 

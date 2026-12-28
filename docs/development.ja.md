@@ -1,5 +1,7 @@
 # arca-lb 開発環境セットアップ
 
+[English](./development.md) | [日本語](./development.ja.md)
+
 このドキュメントでは、arca-lb の開発環境のセットアップ方法を説明します。
 
 ## 必要要件
@@ -14,9 +16,9 @@
 
 ### オプション
 
-- **golangci-lint**: コード品質チェック用
+- **golangci-lint**: コード品質チェック用（`make lint` は `go run` で `golangci-lint/v2` を自動実行）
 - **controller-gen**: CRD および DeepCopy コード生成用
-- **protoc**: Protocol Buffers コンパイラ（v1 gRPC コード生成用）
+- **protoc**: Protocol Buffers コンパイラ（Controller v2 および旧 v1 gRPC コード生成用）
 - **Docker**: 20.10 以上（コンテナイメージ用）
 - **kind**: テスト用ローカル K8s クラスター
 - **VPP**: 25.10（`go.fd.io/govpp v0.13.0` の binapi と一致）および **FRR** 10.x（`mgmtd` 付き）: 実データプレーンラボ用
@@ -48,15 +50,9 @@ go install sigs.k8s.io/controller-tools/cmd/controller-gen@latest
 
 #### golangci-lint
 
-```bash
-# macOS
-brew install golangci-lint
+`make lint` は `go run` 経由で固定バージョンの `golangci-lint/v2`（`v2.16.0`）を自動実行するため、個別の事前インストールは不要です。
 
-# Linux
-curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | sh -s -- -b $(go env GOPATH)/bin v1.55.2
-```
-
-#### protoc（v1 のみ）
+#### protoc
 
 ```bash
 # macOS
@@ -117,11 +113,12 @@ make generate
 kubectl apply -f config/crd/bases/
 ```
 
-### 3. Protocol Buffers の変更（v1 のみ）
+### 3. Protocol Buffers の変更
 
 ```bash
-# proto ファイルを編集
-# api/proto/*.proto
+# proto ファイルを編集:
+#   api/proto/controller/v1/controller.proto (Controller v2)
+#   api/proto/*.proto (旧 v1)
 
 # コード生成
 make proto
@@ -130,13 +127,10 @@ make proto
 ### 4. ビルドとテスト
 
 ```bash
-# v2 のみビルド
+# バイナリのビルド（arcalb-controller-v2, arcalb-operator, arcalb-agent, arcalbctl）
 make build
 
-# Operator と Agent をビルド
-make build
-
-# テスト
+# レースディテクター付きユニットテスト
 make test
 
 # カバレッジレポート
@@ -147,11 +141,17 @@ go tool cover -html=coverage.out
 ### 5. ローカル実行
 
 ```bash
+# Controller v2 の実行
+./bin/arcalb-controller-v2 --config deploy/config/controller-v2.yaml
+
 # Operator の実行（現在の kubeconfig コンテキストに接続）
 ./bin/arcalb-operator --metrics-bind-address=:8080
 
 # Agent の実行（テスト用 noop データプレーン）
 ./bin/arcalb-agent --config deploy/config/agent.yaml
+
+# arcalbctl による設定検証
+./bin/arcalbctl config validate --controller-config deploy/config/controller-v2.yaml
 ```
 
 ## デバッグ
@@ -289,15 +289,18 @@ go tool cover -html=coverage.out
 ## 主な Makefile ターゲット
 
 ```bash
-make help          # すべてのターゲットを表示
-make build         # Operator + Agent をビルド
-make test          # レースディテクター付きテスト実行
-make lint          # golangci-lint を実行
-make manifests     # CRD マニフェスト生成
-make generate      # DeepCopy メソッド生成
-make fmt           # コードフォーマット
-make vet           # go vet を実行
-make clean         # ビルド成果物を削除
+make help             # すべてのターゲットを表示
+make build            # Controller v2, Operator, Agent, arcalbctl をビルド
+make test             # レースディテクター付きテスト実行
+make lint             # golangci-lint v2 を実行
+make manifests        # CRD マニフェスト生成
+make generate         # DeepCopy メソッド生成
+make verify-generate  # 生成済み CRD/DeepCopy の差分チェック
+make proto            # Protocol Buffers / gRPC コード生成
+make packages         # ベアメタル・VM 向け systemd パッケージをビルド (linux/amd64)
+make fmt              # コードフォーマット
+make vet              # go vet を実行
+make clean            # ビルド成果物を削除
 ```
 
 ## リリース
@@ -322,7 +325,8 @@ git push origin v1.0.0
 ### Docker イメージのビルド
 
 ```bash
-make docker
+make docker  # Operator と Agent イメージ
+docker build -f deploy/docker/Dockerfile.controller -t arcalb-controller:latest .
 ```
 
 ## トラブルシューティング

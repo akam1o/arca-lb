@@ -1,6 +1,8 @@
 # Octavia 運用ガイド
 
-本ドキュメントは、OpenStack Octavia の arca provider driver を運用する際の状態確認、障害切り分け、復旧手順をまとめたものです。導入手順は [OpenStack Octavia 連携](./octavia.ja.md) を参照してください。
+[English](./octavia-operations.md) | [日本語](./octavia-operations.ja.md)
+
+本ドキュメントは、OpenStack Octavia の arca provider driver を運用する際の状態確認、障害切り分け、復旧手順をまとめたものです。導入手順は [OpenStack Octavia 連携](./octavia.ja.md) を、API 互換性一覧やアップグレード手順は [Octavia Provider Driver 互換性と運用](./octavia-compatibility.ja.md) を参照してください。
 
 ## 状態の見方
 

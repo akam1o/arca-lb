@@ -1,4 +1,4 @@
-# Controller、ストレージインターフェース、専用 etcd（v0.16.0）
+# Controller、ストレージインターフェース、専用 etcd
 
 [English](./controller-v2.md) | [日本語](./controller-v2.ja.md)
 
@@ -21,7 +21,7 @@ Operator / 管理クライアント ── mTLS ManagementService ──┐
 
 - Controller は配置検証、リビジョン付き設定、Agent 登録・認証、スナップショット配信、ACK/NACK、ハートビート状態を管理します。
 - ストレージは `internal/controller/store.Store` 経由でのみアクセスします。etcd 実装（`internal/controller/store/etcd`）は専用 arca-lb etcd クラスタとキープレフィックスを使い、Kubernetes 内部の etcd にはアクセスしません。
-- v0.16 では既存の Operator/Agent の CRD watch 経路が引き続き本番サポート対象です。v0.18 で Agent を Controller 配信へ移行し、Agent のローカル DB を廃止します。
+- v1.0.0 では新規導入にステートレス Agent（`agent.source: controller`）による Controller モードを推奨しており、既存の単一クラスタ向けには Kubernetes Direct の CRD watch（`agent.source: kubernetes`）も引き続きサポートしています。詳細は [ステートレス Controller ストリーム Agent](./stateless-agent.ja.md) を参照してください。
 
 ## ストレージ API
 

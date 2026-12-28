@@ -1,100 +1,69 @@
-# arca-lb インストール手順
+# arca-lb インストールガイド
 
-このドキュメントでは、arca-lb のインストール手順を説明します。
+[English](./installation.md) | [日本語](./installation.ja.md)
+
+このドキュメントでは、ベアメタル・VM および Kubernetes 環境における arca-lb v1.0.0 のインストール、アップグレード、ロールバック手順の概要を説明します。
+
+成果物の署名・チェックサム検証から初回 VIP 作成、通信確認、削除までを一通り試す場合は、以下のクイックスタートから始めてください。
+
+- [systemd クイックスタート](./quickstart-systemd.ja.md)（ベアメタル・VM 向け Controller v2 + systemd Agent、新規導入の推奨構成）
+- [Kubernetes クイックスタート](./quickstart-kubernetes.ja.md)（Kubernetes 向け Helm OCI 導入）
 
 ## 必要要件
 
-### Operator
+### Controller v2（Controller モード）
 
-- **Kubernetes**: 1.28 以上（クラスター）
-- **kubectl**: 対象クラスターに設定済み
-- **controller-gen**: CRD 生成用（開発時のみ）
+- **ストレージバックエンド**: 専用 etcd 3.5.x、PostgreSQL 16、または MySQL 8.0
+- **TLS/mTLS 証明書**: CA、Controller サーバー証明書、管理クライアント証明書、Agent ごとのクライアント証明書（詳細は [Agent 証明書管理](./agent-certificates.ja.md) を参照）
 
-### Agent
+### Agent（LB ノード）
 
-- **Kubernetes**: 1.28 以上（VirtualIP CRD の監視用）
-- **VPP**: 25.10（推奨、実行時。`govpp v0.13.0` の binapi は VPP 25.10 向けに生成されています）
-- **FRRouting**: 10.x（`mgmtd` 付き。ノード上の実行時、BGP 経路広報を使用する場合。Agent イメージ内の FRR クライアントツールと互換なホスト FRR が必要です）
+- **VPP**: 25.10（`govpp v0.13.0` の binapi と一致）
+- **FRRouting**: 10.x（`mgmtd` 付き。BGP 経路広報を使う場合に必要、ルーティング無効時は任意）
+- **バックエンドサーバー**: L3DSR または GRE4 向けの設定済み（詳細は [バックエンドサーバー設定ガイド](./backend-setup.ja.md) を参照）
 
-### ビルドツール
+### Kubernetes（Operator / DaemonSet 構成）
 
-- **Go**: 1.27.5 以上（ソースからビルドする場合）
-- **Docker**: 20.10 以上（オプション、コンテナイメージ用）
+- **Kubernetes**: 1.28 以上と `kubectl`
+- **Helm**: 3.19 以上（Helm OCI 導入時）
+
+### ソースからのビルド
+
+- **Go**: 1.27.5 以上
+- **Docker**: 20.10 以上（任意、コンテナイメージビルド時）
 
 ## インストール方法
 
-### 方法 1: Kubernetes (推奨)
+### 方法 1: ベアメタル・VM 向け systemd パッケージ（Controller モード、推奨）
 
-#### 1. バイナリのビルド（またはビルド済みイメージを使用）
+GitHub Releases から署名済みの v1.0.0 systemd パッケージ（`arcalb-controller-v1.0.0-linux-amd64.tar.gz` と `arcalb-agent-v1.0.0-linux-amd64.tar.gz`）をダウンロードして検証するか、リポジトリから `VERSION=v1.0.0 make packages` でビルドします。
 
-```bash
-git clone https://github.com/akam1o/arca-lb.git
-cd arca-lb
-make build
-```
-
-#### 2. CRD の生成とインストール
+各アーカイブにはバイナリ、systemd ユニットファイル、設定例、`install.sh` が含まれています。
 
 ```bash
-make manifests
-kubectl apply -f config/crd/bases/
+# Controller ホスト
+mkdir -p /tmp/arcalb-controller
+tar -xzf arcalb-controller-v1.0.0-linux-amd64.tar.gz -C /tmp/arcalb-controller
+sudo /tmp/arcalb-controller/install.sh
+
+# LB ノード (Agent)
+mkdir -p /tmp/arcalb-agent
+tar -xzf arcalb-agent-v1.0.0-linux-amd64.tar.gz -C /tmp/arcalb-agent
+sudo /tmp/arcalb-agent/install.sh
 ```
 
-CRD が登録されたことを確認：
+サービス起動前に設定ファイルを検証します。
 
 ```bash
-kubectl get crd virtualips.arca.io
+arcalbctl config validate --controller-config /etc/arca-lb/controller.yaml
+arcalbctl config validate --agent-config /etc/arca-lb/agent.yaml
 ```
 
-#### 3. Operator のデプロイ
+ストレージ（etcd / PostgreSQL / MySQL）・証明書・target 認可・動作確認の詳細は [systemd クイックスタート](./quickstart-systemd.ja.md) と [ベアメタル・VM への展開](./bare-metal-vm.ja.md) を参照してください。
 
-```bash
-kubectl apply -f config/rbac/
-kubectl apply -f config/manager/
-```
+### 方法 2: Kubernetes 向け Helm OCI Chart（Kubernetes での推奨）
 
-Operator が稼働していることを確認：
-
-```bash
-kubectl get pods -n arca-lb-system -l app.kubernetes.io/name=arca-lb-operator
-```
-
-#### 4. Agent のデプロイ (DaemonSet)
-
-Agent DaemonSet を適用する前に、すべての LB ノードへ FRR をインストールして起動してください。DaemonSet はノードの `/run/frr` をマウントし、`vtysh` 経由で VIP の static route を追加・削除します。BGP peer と static route の再配送は、ノード上の FRR 設定で行います。
-
-```bash
-kubectl apply -f config/agent/
-```
-
-同梱の `config/agent/daemonset.yaml` は本番向けマニフェストであり、ノードローカル FRR を必須とします。開発用途や経路広報を意図的に無効化したデータプレーンのみの検証では、代わりに no-FRR マニフェストを使用してください。
-
-```bash
-kubectl apply -f config/agent-no-frr/
-```
-
-各 LB ノードで Agent が稼働していることを確認：
-
-```bash
-kubectl get pods -n arca-lb-system -l app.kubernetes.io/name=arca-lb-agent
-```
-
-#### 5. VirtualIP の作成
-
-```bash
-kubectl apply -f config/samples/virtualip_sample.yaml
-```
-
-確認：
-
-```bash
-kubectl get vip
-```
-
-### 方法 1b: Helm Chart（HA Operator、推奨）
-
-Chart は GHCR OCI（`oci://ghcr.io/akam1o/charts/arca-lb`）で公開し、
-`deploy/helm/arca-lb/` にも配置しています。
+Helm Chart は GHCR OCI（`oci://ghcr.io/akam1o/charts/arca-lb`）で公開しており、リポジトリ内の `deploy/helm/arca-lb/` にも配置しています。
 
 ```bash
 helm install arca-lb oci://ghcr.io/akam1o/charts/arca-lb \
@@ -104,50 +73,55 @@ helm install arca-lb oci://ghcr.io/akam1o/charts/arca-lb \
   --set agent.image.tag=v1.0.0
 ```
 
-成果物の署名/チェックサム検証から初回 VIP 作成、通信確認、削除までの手順は
-[Kubernetes クイックスタート](./quickstart-kubernetes.ja.md) と
-[systemd クイックスタート](./quickstart-systemd.ja.md) を参照してください。
+Chart は `VirtualIP` / `LBCluster` の両 CRD（`crds/arca.io_virtualips.yaml`、`crds/arca.io_lbclusters.yaml`）、RBAC、ServiceAccount、Agent ConfigMap/DaemonSet、Operator Deployment、Operator PodDisruptionBudget（`minAvailable: 1`）を導入します。既定値では高可用 Operator（`replicas: 2`、Leader Election 有効、preferred pod anti-affinity）と非特権の強化 Agent（`privileged: false`、読み取り専用ルート FS、全 capability drop）が構成されます。
 
-chart は VirtualIP CRD（`crds/arca.io_virtualips.yaml`）、RBAC、ServiceAccount、
-Agent ConfigMap/DaemonSet、Operator Deployment、Operator PodDisruptionBudget
-（`minAvailable: 1`）を導入します。既定値は高可用 Operator（`replicas: 2`、
-leader election 有効、preferred pod anti-affinity）と強化 Agent（`privileged: false`、
-read-only root filesystem、全 capability drop）を提供します。Operator 用
-NetworkPolicy は `networkPolicy.enabled=true` と環境別 CIDR で有効化できます。
+- **Kubernetes での Controller モード**: Operator に `--controller-endpoint` を設定し、Agent に `agent.source=controller` を指定して中央 Controller v2 に接続します。詳細は [Kubernetes クイックスタート](./quickstart-kubernetes.ja.md#新規導入で推奨する-controller-モード) を参照してください。
+- **リモート Kubernetes クラスタ（Agent のみ）**: `operator.enabled=false`、`agent.source=controller`、`--skip-crds` で Agent のみを導入します。詳細は [複数 Kubernetes クラスタの横断管理](./multi-k8s.ja.md) を参照してください。
+- **NetworkPolicy**: 任意の Operator 用 NetworkPolicy は `networkPolicy.enabled=true` と環境別 CIDR で有効化できます。
 
-中央 Controller が管理するリモート Kubernetes クラスタには、`operator.enabled=false`、`agent.source=controller`、`--skip-crds` で Agent のみを導入できます。詳細は [複数 Kubernetes クラスタの横断管理](./multi-k8s.ja.md) を参照してください。
-
-ローカル検証:
+リポジトリのクローン環境で Chart を検証するには次を実行します。
 
 ```bash
 ./test/helm/chart-test.sh
 ```
 
-同等の HA Operator 構成（2 replica + leader election）は Proxmox ラボの
-`test/e2e/proxmox/ha-operator-tests.sh` で検証しました。leader Operator Pod を
-削除すると leader Lease が standby に移動し、VIP 通信を継続したまま約 15 秒で
-status reconcile が復旧しました。
+### 方法 3: Kubernetes 生マニフェスト（開発・カスタム構成向け）
 
-### 方法 2: Docker イメージのビルド
-
-#### 1. イメージのビルド
+ローカル開発や Helm を使わない GitOps パイプライン向けの手順です。
 
 ```bash
-make docker
+kubectl apply -f config/crd/bases/
+kubectl apply -f config/rbac/
+kubectl apply -f config/manager/
+kubectl apply -f config/agent/
 ```
 
-または、個別にビルド：
+`config/agent/` を適用する前に、すべての LB ノードへ FRR をインストールして起動してください（DaemonSet は `/run/frr` をマウントし `vtysh` を実行します）。FRR なしでデータプレーンのみを検証する場合は、代わりに `config/agent-no-frr/` を適用します。
 
 ```bash
+kubectl apply -f config/agent-no-frr/
+```
+
+CRD と Pod の確認：
+
+```bash
+kubectl get crd virtualips.arca.io lbclusters.arca.io
+kubectl get pods -n arca-lb-system
+```
+
+### 方法 4: ソースから Docker イメージをビルド
+
+署名済み公式イメージは GHCR（`ghcr.io/akam1o/arca-lb-controller`、`ghcr.io/akam1o/arca-lb-operator`、`ghcr.io/akam1o/arca-lb-agent`）で公開しています。ソースからローカルビルドする場合は次を実行します。
+
+```bash
+docker build -f deploy/docker/Dockerfile.controller -t arcalb-controller:latest .
 docker build -f deploy/docker/Dockerfile.operator -t arcalb-operator:latest .
 docker build -f deploy/docker/Dockerfile.agent -t arcalb-agent:latest .
 ```
 
-#### 2. レジストリにプッシュしてマニフェストを更新
+`make docker` は Operator と Agent のイメージをまとめてビルドします。
 
-`config/manager/` と `config/agent/` のマニフェストを、ご自身のイメージレジストリを参照するように編集してください。
-
-Agent イメージには既定の設定ファイルを含めていません。Kubernetes マニフェスト外で実行する場合は、設定ファイルをマウントして明示的に渡してください：
+Agent イメージには既定の設定ファイルを含めていません。Kubernetes マニフェスト外で起動する場合は、設定ファイルをマウントして `--config` で明示指定してください。
 
 ```bash
 docker run --rm \
@@ -156,115 +130,92 @@ docker run --rm \
   --config=/etc/arca-lb/agent.yaml
 ```
 
-### 方法 3: Kubernetes 外で Agent を実行
+### 方法 5: kubeconfig を使って Kubernetes 外で Agent を実行（Kubernetes Direct）
 
-Agent は kubeconfig ファイルを使用して、クラスター外から K8s API Server に接続できます：
+ベアメタル・VM ノードには systemd による Controller モード（方法 1）を推奨します。単体 Agent から kubeconfig 経由で Kubernetes API Server に直接接続する必要がある場合は、次のように起動します。
 
 ```bash
 ./bin/arcalb-agent --config /path/to/agent.yaml
 ```
 
-kubeconfig を指定する Agent 設定：
-
 ```yaml
+agent:
+  source: kubernetes
 kubernetes:
   kubeconfig: "/path/to/kubeconfig"
   namespace: "default"
 ```
 
-**注意**: VPP ソケットへのアクセスに特権が必要な場合、Agent は `sudo` が必要です。
-
-## 初期設定
-
-### Agent の設定
-
-1. 設定ファイルのコピー
-
-```bash
-cp deploy/config/agent.example.yaml deploy/config/agent.yaml
-```
-
-2. 設定ファイルの編集
-
-`deploy/config/agent.yaml` を編集して、データプレーン（VPP ソケットパス）、ルーティング（FRR 設定）、Kubernetes 接続設定を指定します。完全なリファレンスは[設定ガイド](./configuration.ja.md)を参照してください。
-
 ## 動作確認
 
-### Operator の確認
+### Controller モード（systemd / 中央 Controller）
+
+```bash
+arcalbctl --endpoint 127.0.0.1:9443 \
+  --cert /etc/arca-lb/controller/operator.crt \
+  --key /etc/arca-lb/controller/operator.key \
+  --ca /etc/arca-lb/controller/ca.crt \
+  doctor
+arcalbctl --endpoint 127.0.0.1:9443 \
+  --cert /etc/arca-lb/controller/operator.crt \
+  --key /etc/arca-lb/controller/operator.key \
+  --ca /etc/arca-lb/controller/ca.crt \
+  vip list --status
+```
+
+### Kubernetes
 
 ```bash
 kubectl logs -n arca-lb-system -l app.kubernetes.io/name=arca-lb-operator --tail=20
-```
-
-### Agent の確認
-
-```bash
 kubectl logs -n arca-lb-system -l app.kubernetes.io/name=arca-lb-agent --tail=20
 ```
 
-メトリクスが有効な場合：
+Agent メトリクスが有効な場合：
 
 ```bash
-# Agent のメトリクスポートにポートフォワード
 kubectl port-forward -n arca-lb-system ds/arca-lb-agent 9090:9090
 curl http://localhost:9090/metrics
 ```
 
-### VirtualIP の作成と確認
+サンプル `VirtualIP` の作成と確認：
 
 ```bash
-# VIP の作成
-kubectl apply -f - <<EOF
-apiVersion: arca.io/v1alpha1
-kind: VirtualIP
-metadata:
-  name: test-vip
-spec:
-  address: 203.0.113.100
-  port: 80
-  protocol: TCP
-  encapType: L3DSR
-  dscp: 10
-  backends:
-    - address: 10.0.1.1
-      weight: 1
-EOF
-
-# ステータスの確認
-kubectl get vip test-vip -o yaml
-
-# クリーンアップ
-kubectl delete vip test-vip
+kubectl apply -f config/samples/virtualip_sample.yaml
+kubectl get vip
 ```
 
 ## アップグレードとロールバック
 
+[互換性、バージョンスキュー、サポート対応表](./compatibility.ja.md) に定めるローリング更新順（**Controller → Operator → Agent → Octavia**）と N/N-1 スキュー範囲に従ってください。更新前に Controller ストレージをバックアップしてください（[バックアップ、リストア、照合](./backup-restore.ja.md) を参照）。
+
 ### Helm によるアップグレード
 
-1. リリースノートを確認し、先に CRD を更新します（Helm は `crds/` 配下を自動更新
-   しません）。
+1. リリースノートを確認し、先に CRD を更新します（Helm は `crds/` 配下を自動更新しません）。
 
    ```bash
    kubectl apply -f deploy/helm/arca-lb/crds/
    ```
 
-2. 新しいイメージタグで release を upgrade します。
+2. 対象バージョンへ Helm リリースをアップグレードします。
 
    ```bash
-   helm upgrade arca-lb deploy/helm/arca-lb \
+   helm upgrade arca-lb oci://ghcr.io/akam1o/charts/arca-lb \
+     --version 1.0.0 \
      --namespace arca-lb-system \
-     --set operator.image.tag=v0.12.0 \
-     --set agent.image.tag=v0.12.0 \
+     --set operator.image.tag=v1.0.0 \
+     --set agent.image.tag=v1.0.0 \
      --wait
    ```
 
-3. Operator/Agent の rollout、VIP の status/conditions、通信を確認します。Operator の
-   ローリング更新は PDB と leader election で保護され、Agent DaemonSet の rollout は
-   Agent Pod 入れ替え後も VPP 状態を維持します。
+3. Operator/Agent の rollout、VIP の status/conditions、通信を確認します。Operator のローリング更新は PDB と Leader Election で保護され、Agent DaemonSet の rollout は Pod 入れ替え後も VPP 状態を維持します。
 
-### Manifest によるアップグレード
+### systemd パッケージのアップグレード
 
-RBAC、CRD、Operator、Agent の順に更新 manifest を適用し、rollout を待ちます。
+Controller ホストを 1 台ずつ更新し、続けて Agent ホストを 1 台ずつ更新します。ノードごとに `arcalbctl doctor` と通信を確認してください。段階更新の詳細手順は [ベアメタル・VM への展開](./bare-metal-vm.ja.md) を参照してください。
+
+### マニフェストによるアップグレード
+
+RBAC、CRD、Operator、Agent の順に更新マニフェストを適用し、rollout の完了を待ちます。
 
 ```bash
 kubectl apply -f config/rbac/
@@ -277,15 +228,13 @@ kubectl rollout status daemonset/arca-lb-agent -n arca-lb-system
 
 ### ロールバック
 
-- Helm: `helm history arca-lb -n arca-lb-system` の後
-  `helm rollback arca-lb <revision> -n arca-lb-system --wait`。
-- Manifest: 前バージョンの manifest とイメージタグを再適用。
-- CRD/API ロールバック: v0.12.0 は `arca.io/v1alpha1` を維持します。将来 storage
-  version を変更するリリースでは、ロールバック前に文書化された conversion/migration
-  手順に従ってください。VirtualIP オブジェクトはデータプレーンの source of truth の
-  ため削除しないでください。
+- **Helm**: `helm history arca-lb -n arca-lb-system` でリビジョンを確認し、`helm rollback arca-lb <revision> -n arca-lb-system --wait` を実行します。
+- **systemd パッケージ**: 前バージョンのパッケージを再導入してサービスを再起動します。ストレージの巻き戻しが必要な場合は [バックアップ、リストア、照合](./backup-restore.ja.md) に従ってください。
+- **マニフェスト**: 前バージョンのマニフェストとイメージタグを再適用します。
+- **CRD/API ロールバック**: v1.0.0 は `arca.io/v1alpha1` を唯一の served / storage バージョンとして維持します。ロールバック時に `VirtualIP` や `LBCluster` オブジェクトは削除しないでください（データプレーンの正本です）。
 
 ## 次のステップ
 
-- [設定ガイド](./configuration.ja.md) を参照して、詳細な設定を確認します
-- [API リファレンス](./api.ja.md) を参照して、VirtualIP CRD スキーマを確認します
+- [設定ガイド](./configuration.ja.md) — Controller v2、Agent、Operator、CRD の設定詳細
+- [API リファレンス](./api.ja.md) — CRD スキーマと Controller REST/gRPC API
+- [互換性、バージョンスキュー、サポート対応表](./compatibility.ja.md) — 対応更新経路と保守期限

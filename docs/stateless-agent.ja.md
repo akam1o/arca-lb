@@ -1,4 +1,4 @@
-# ステートレス Controller ストリーム Agent（v0.18.0）
+# ステートレス Controller ストリーム Agent
 
 [English](./stateless-agent.md) | [日本語](./stateless-agent.ja.md)
 

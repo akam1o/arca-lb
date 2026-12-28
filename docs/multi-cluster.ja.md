@@ -150,6 +150,6 @@ v0.15.0 のラボ検証では 2 クラスタ × 2 ノードを使用しました
 ## 制限事項
 
 - ノードと VIP はそれぞれ 1 つの LB クラスタにのみ所属でき、ノードを複数クラスタで共有できません。
-- LB ノードは同一 Kubernetes クラスタ内にあります。複数 Kubernetes クラスタの横断管理は v0.17.0 で予定しています。
+- Kubernetes Direct モードでは LB ノードは同一 Kubernetes クラスタ内に限られます。中央 Controller から複数の独立した Kubernetes クラスタを横断管理する場合は [複数 Kubernetes クラスタの横断管理](./multi-k8s.ja.md) を参照してください。
 - LB クラスタ間で VIP を自動フェイルオーバーしません。配置は明示的で `clusterRef` は不変です。
 - 任意の admission webhook を有効にすると API レベルで拒否できます。無効時は Operator が不正 VIP を `Ready=False` にし Agent が分離を強制しますが、不正なオブジェクト自体は削除するまで API server に残ります。

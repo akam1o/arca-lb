@@ -1,4 +1,4 @@
-# Authenticated Controller REST API and Direct Octavia Integration (v0.22.0)
+# Authenticated Controller REST API and Direct Octavia Integration
 
 [English](./controller-rest.md) | [日本語](./controller-rest.ja.md)
 

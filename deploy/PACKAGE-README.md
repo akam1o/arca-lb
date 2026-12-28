@@ -22,6 +22,7 @@ Prerequisites:
 Extract the archive and run the installer as root:
 
 ```bash
+mkdir -p /tmp/arcalb-controller
 tar -xzf arcalb-controller-<version>-linux-amd64.tar.gz -C /tmp/arcalb-controller
 sudo /tmp/arcalb-controller/install.sh --no-start
 sudoedit /etc/arca-lb/controller.yaml
@@ -29,6 +30,7 @@ sudo systemctl start arcalb-controller
 ```
 
 ```bash
+mkdir -p /tmp/arcalb-agent
 tar -xzf arcalb-agent-<version>-linux-amd64.tar.gz -C /tmp/arcalb-agent
 sudo /tmp/arcalb-agent/install.sh --no-start
 sudoedit /etc/arca-lb/agent.yaml
@@ -46,7 +48,7 @@ Startup order is external storage, then Controller, then VPP/FRR, then Agent.
 See `docs/bare-metal-vm.md` in the arca-lb repository for full prerequisites,
 `arcalbctl` examples, upgrade/rollback and verification procedures.
 
-v0.23.0 operational commands:
+Operational commands:
 
 - Rotate an Agent certificate by replacing its certificate/key with a new
   certificate using the same identity and restarting `arcalb-agent`; the
@@ -58,7 +60,7 @@ v0.23.0 operational commands:
   distribution. See `docs/backup-restore.md`, `docs/agent-certificates.md` and
   `docs/compatibility.md`.
 
-v1.0.0 diagnostic and artifact verification commands:
+Diagnostic and artifact verification commands:
 
 - Validate configuration before startup with
   `arcalbctl config validate --controller-config /etc/arca-lb/controller.yaml`
@@ -66,7 +68,8 @@ v1.0.0 diagnostic and artifact verification commands:
   redact secrets.
 - Check Controller connectivity, certificates, Agent sync and VIP revisions
   with `arcalbctl doctor` and `arcalbctl vip list --status`.
-- Collect systemd diagnostics with `scripts/collect-diagnostics.sh --mode systemd`.
+- Collect systemd diagnostics with `scripts/collect-diagnostics.sh --mode systemd`
+  from the arca-lb repository (not bundled inside the package tarball).
 - Verify release artifacts before installing: check the signed
   `arcalb-<version>-checksums.txt` with `cosign verify-blob` and
   `sha256sum -c`, and verify Operator/Controller/Agent image signatures with

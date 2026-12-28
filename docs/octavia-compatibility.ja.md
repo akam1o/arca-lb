@@ -1,4 +1,4 @@
-# Octavia Provider Driver 互換性と運用 (v0.12.0)
+# Octavia Provider Driver 互換性と運用
 
 [English](./octavia-compatibility.md) | [日本語](./octavia-compatibility.ja.md)
 
@@ -22,7 +22,7 @@ status 不一致からの復旧、Tempest 統合テスト手順、導入・ア�
 | Member (`address`, `protocol_port`, `weight`, `monitor_address`, `monitor_port`, `admin_state_up`) | 対応 | `backends[]`、weight メタデータ、monitor address/port | `protocol_port` は listener port と一致必須。`weight=0` は draining。backup member は拒否 |
 | HealthMonitor (HTTP/HTTPS/TCP/PING/TLS-HELLO) | 対応 | `spec.healthCheck` | UDP-CONNECT 拒否。member probe port 混在拒否。expected_codes の範囲解析 |
 | L7Policy / L7Rule | 非対応 | — | L4 のみのため拒否/非サポート |
-| AvailabilityZone / Flavor metadata | 部分対応 | `encap_type`、`dscp` メタデータのみ | 未知メタデータ/AZ メタデータは拒否 |
+| AvailabilityZone / Flavor metadata | 部分対応 | `encap_type`、`dscp`、`cluster_ref` メタデータ | 未知メタデータ/AZ メタデータは拒否 |
 | IPv6 VIP/backend | GRE6/NAT6 で対応 | VirtualIP アドレスファミリ検証 | L3DSR/NAT4 は IPv4 必須 |
 | `provisioning_status` | 対応 | `ACTIVE`/`ERROR`/`DELETED` 更新 | VirtualIP の ready 状態と操作結果を反映 |
 | `operating_status` | 対応 | `ONLINE`/`DEGRADED`/`OFFLINE`/`ERROR`/`DRAINING` | Ready/Serving/RouteAdvertised/DataPlaneReady/health から算出 |
@@ -35,7 +35,9 @@ status 不一致からの復旧、Tempest 統合テスト手順、導入・ア�
 | `driver_arca.kubernetes_config` | `""`（in-cluster） | kubeconfig パス（Kubernetes モード） |
 | `driver_arca.controller_endpoint` | `""` | Controller REST エンドポイント（Controller モード） |
 | `driver_arca.controller_ca_file` / `controller_cert_file` / `controller_key_file` | `""` | Controller 相互 TLS ファイル（Controller モード） |
+| `driver_arca.controller_timeout` | `10` | Controller REST API のリクエストタイムアウト（秒） |
 | `driver_arca.namespace` | `arca-lb-system` | VirtualIP を作成する namespace |
+| `driver_arca.default_cluster_ref` | `default` | flavor で `cluster_ref` 未指定時の既定 `LBCluster` |
 | `driver_arca.default_encap_type` | `L3DSR` | flavor 未指定時の encapType |
 | `driver_arca.default_dscp` | `10` | L3DSR の既定 DSCP |
 | `driver_arca.status_sync_interval` | `10` | 定期 status 再同期間隔（秒） |

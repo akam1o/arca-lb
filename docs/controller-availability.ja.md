@@ -1,4 +1,4 @@
-# Controller 高可用性と差分同期（v0.19.0）
+# Controller 高可用性と差分同期
 
 [English](./controller-availability.md) | [日本語](./controller-availability.ja.md)
 
@@ -54,5 +54,5 @@ Agent の再接続はジッター付き指数バックオフ（`reconnectMin`〜
 
 ## 制限事項
 
-- 差分履歴は削除するまでストレージに保持されます。保持/圧縮ポリシーの調整とバックアップ・リストアは v0.23 で拡充します。
+- 差分履歴は削除するまでストレージに保持されます。バックアップ・リストアおよび照合手順は [バックアップ、リストア、照合](./backup-restore.ja.md) を参照してください。
 - Active-Active Controller は共有ストレージの直列化に依存します。ストレージのスプリットブレインは対象外です。

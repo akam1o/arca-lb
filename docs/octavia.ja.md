@@ -1,8 +1,10 @@
 # OpenStack Octavia 連携
 
+[English](./octavia.md) | [日本語](./octavia.ja.md)
+
 本ドキュメントでは、arca-lb を OpenStack Octavia のプロバイダードライバーとして統合する方法を説明します。
 
-運用時の状態確認、`RouteAdvertised` / route ERROR の切り分け、復旧手順は [Octavia 運用ガイド](./octavia-operations.ja.md) を参照してください。
+運用時の状態確認、`RouteAdvertised` / route ERROR の切り分け、復旧手順は [Octavia 運用ガイド](./octavia-operations.ja.md) を、API 互換性一覧・冪等性・アップグレード手順は [Octavia Provider Driver 互換性と運用](./octavia-compatibility.ja.md) を参照してください。
 
 ## 概要
 

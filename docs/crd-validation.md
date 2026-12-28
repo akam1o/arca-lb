@@ -1,4 +1,4 @@
-# CRD Version and Validation Assessment (v0.12.0)
+# CRD Version and Validation Assessment
 
 [English](./crd-validation.md) | [日本語](./crd-validation.ja.md)
 

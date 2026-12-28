@@ -1,4 +1,4 @@
-# Data-Plane Partitions and Path Exclusion (v0.13.0)
+# Data-Plane Partitions and Path Exclusion
 
 [English](./data-plane-partitions.md) | [日本語](./data-plane-partitions.ja.md)
 

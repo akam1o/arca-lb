@@ -1,6 +1,50 @@
 # arca-lb Troubleshooting
 
-This document covers common arca-lb issues and how to resolve them.
+[English](./troubleshooting.md) | [日本語](./troubleshooting.ja.md)
+
+This document covers common arca-lb issues across Controller mode, Kubernetes Direct mode, VPP, FRR, and backends, and how to resolve them.
+
+## Controller v2 and CLI Diagnostics
+
+In Controller mode (systemd or Kubernetes), start with the built-in diagnostic commands:
+
+```bash
+# Validate Controller and Agent YAML configs before starting/restarting
+arcalbctl config validate --controller-config /etc/arca-lb/controller.yaml
+arcalbctl config validate --agent-config /etc/arca-lb/agent.yaml
+
+# Check Controller reachability, storage, certificates, and Agent sync status
+arcalbctl --endpoint 127.0.0.1:9443 \
+  --cert /etc/arca-lb/controller/operator.crt \
+  --key /etc/arca-lb/controller/operator.key \
+  --ca /etc/arca-lb/controller/ca.crt \
+  doctor
+
+# Inspect aggregated VIP status and per-Agent sync state
+arcalbctl --endpoint 127.0.0.1:9443 \
+  --cert /etc/arca-lb/controller/operator.crt \
+  --key /etc/arca-lb/controller/operator.key \
+  --ca /etc/arca-lb/controller/ca.crt \
+  vip list --status
+```
+
+To collect a diagnostic bundle for bug reports or incident triage (supports Kubernetes, systemd, or mixed deployments), run `scripts/collect-diagnostics.sh` from the repository; see [CLI Diagnostics, Configuration Validation and Planned Shutdowns](./planned-shutdown.md).
+
+### Controller v2 or Agent stream issues
+
+1. **Agent fails to enroll or stream disconnects with `Unauthenticated` / `PermissionDenied`**
+   - Verify the Agent client certificate is signed by `grpc.clientCAFile` and has not been revoked.
+   - Confirm the certificate SAN/SPIFFE identity matches the registered `AgentRegistration` and any `authorization.targetPolicies`.
+   - See [Agent Enrollment, Certificate Rotation, Revocation and Retirement](./agent-certificates.md).
+
+2. **Controller reports storage errors or VIP updates fail**
+   - Verify connectivity and TLS credentials to the dedicated etcd, PostgreSQL, or MySQL backend.
+   - Check Controller logs (`journalctl -u arcalb-controller -f` on systemd or `kubectl logs` on Kubernetes).
+   - If recovering from a backup, follow [Backup, Restore and Reconciliation](./backup-restore.md).
+
+3. **Agent reports `NACK` or stale status**
+   - Inspect `arcalbctl vip list --status` and Agent `/status` (`curl http://127.0.0.1:9090/status`) to identify the failing revision and error message.
+   - A stateless Agent keeps the last good configuration in memory when a new revision fails; fix the invalid VPP/FRR or VIP condition so the next reconciliation succeeds.
 
 ## Operator Issues (v2)
 
@@ -84,8 +128,8 @@ This document covers common arca-lb issues and how to resolve them.
    - Check `dataplane.vpp.connect_timeout` and `reconnect_interval`; the Agent retries the initial VPP connection until `connect_timeout`.
 
 4. **Permission issue**
-   - Agent needs access to the VPP socket.
-   - Ensure the Pod runs with appropriate privileges.
+   - Agent needs read/write access to `/run/vpp/api.sock` and `/run/frr` (when FRR routing is enabled).
+   - The hardened Agent runs non-privileged (`privileged: false`, all capabilities dropped); verify socket file ownership/group permissions and hostPath mounts rather than enabling `privileged: true`.
 
 ### VIP not applied to VPP
 
@@ -172,21 +216,29 @@ See [Observability and Operations](./observability.md) for the full metric list,
 
 ## Viewing Logs
 
+### Controller v2 logs (systemd)
+
+```bash
+journalctl -u arcalb-controller -f
+```
+
 ### Operator logs
 
 ```bash
 # Stream operator logs
 kubectl logs -f -l app.kubernetes.io/name=arca-lb-operator
-
-# With increased verbosity
-kubectl logs -f -l app.kubernetes.io/name=arca-lb-operator -- --zap-log-level=debug
 ```
+
+To increase Operator log verbosity, pass `--zap-log-level=debug` in the Operator container `args` (Deployment spec or Helm values).
 
 ### Agent logs (v2)
 
 ```bash
 # Stream agent logs (Kubernetes)
 kubectl logs -f -l app.kubernetes.io/name=arca-lb-agent
+
+# Stream agent logs (systemd)
+journalctl -u arcalb-agent -f
 
 # Standalone agent
 sudo ./bin/arcalb-agent --config deploy/config/agent.example.yaml

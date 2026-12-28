@@ -10,10 +10,10 @@ Octavia.
 - OpenStack (Zed or later recommended) with Octavia API and the `arca`
   provider installed and enabled.
 - `octavia-tempest-plugin` and Tempest installed in the test environment.
-- `octavia-driver` installed (`pip install .`) on the Octavia API hosts; the
+- `octavia-driver` installed (from the release wheel `pip install octavia_arca_driver-<version>-py3-none-any.whl` or from source `pip install .`) on the Octavia API hosts; the
   Tempest test itself only needs the `openstacksdk`/Tempest clients and an
   `arca`-capable cloud in `tempest.conf`.
-- The arca-lb Kubernetes Operator/Agent running and reachable by Octavia.
+- An arca-lb deployment reachable by Octavia: either Kubernetes Operator/Agent (`connection_mode = kubernetes`) or central Controller v2 + Agents (`connection_mode = controller`).
 
 ## Run
 

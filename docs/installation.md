@@ -1,105 +1,69 @@
 # arca-lb Installation Guide
 
-This document explains how to install arca-lb.
+[English](./installation.md) | [日本語](./installation.ja.md)
+
+This document provides an overview of installation, upgrade, and rollback methods for arca-lb v1.0.0 across bare metal/VMs and Kubernetes.
+
+For step-by-step first-time walkthroughs that include artifact signature/checksum verification, first VIP creation, traffic verification, and deletion, start with:
+
+- [systemd Quick Start](./quickstart-systemd.md) (Controller v2 + systemd Agents on bare metal or VMs — recommended for new installations)
+- [Kubernetes Quick Start](./quickstart-kubernetes.md) (Helm OCI chart on Kubernetes)
 
 ## Prerequisites
 
-### Operator
+### Controller v2 (Controller mode)
 
-- **Kubernetes**: 1.28+ (cluster)
-- **kubectl**: configured for the target cluster
-- **controller-gen**: for CRD generation (development only)
+- **Storage backend**: Dedicated etcd 3.5.x, PostgreSQL 16, or MySQL 8.0
+- **TLS/mTLS certificates**: CA, Controller server certificate, management client certificates, and per-Agent client certificates (see [Agent Certificates](./agent-certificates.md))
 
-### Agent
+### Agent (LB nodes)
 
-- **Kubernetes**: 1.28+ (cluster, for VirtualIP CRD watching)
-- **VPP**: 25.10 (recommended, runtime; matches the `govpp v0.13.0` binapi generated for VPP 25.10)
-- **FRRouting**: 10.x with `mgmtd` (node-local runtime, required for BGP advertisements; the Agent image includes FRR client tools that expect a compatible host FRR version)
+- **VPP**: 25.10 (matches `govpp v0.13.0` binapi)
+- **FRRouting**: 10.x with `mgmtd` (required for BGP route advertisements; optional when routing is disabled)
+- **Backend servers**: Configured for L3DSR or GRE4 (see [Backend Server Setup](./backend-setup.md))
 
-### Build tools
+### Kubernetes (Operator / DaemonSet deployments)
 
-- **Go**: 1.27.5+ (for building from source)
-- **Docker**: 20.10+ (optional, for container images)
+- **Kubernetes**: 1.28+ with `kubectl`
+- **Helm**: 3.19+ (for Helm OCI installation)
+
+### Building from source
+
+- **Go**: 1.27.5+
+- **Docker**: 20.10+ (optional, for building container images)
 
 ## Installation Methods
 
-### Method 1: Kubernetes (recommended)
+### Method 1: Bare metal / VM with systemd packages (Controller mode, recommended)
 
-#### 1. Build binaries (or use pre-built images)
+Download and verify the signed v1.0.0 systemd packages (`arcalb-controller-v1.0.0-linux-amd64.tar.gz` and `arcalb-agent-v1.0.0-linux-amd64.tar.gz`) from GitHub Releases, or build them locally with `VERSION=v1.0.0 make packages`.
 
-```bash
-git clone https://github.com/akam1o/arca-lb.git
-cd arca-lb
-make build
-```
-
-#### 2. Generate and install the CRD
+Each tarball contains the binary, systemd unit file, example configuration, and `install.sh`:
 
 ```bash
-make manifests
-kubectl apply -f config/crd/bases/
+# Controller host
+mkdir -p /tmp/arcalb-controller
+tar -xzf arcalb-controller-v1.0.0-linux-amd64.tar.gz -C /tmp/arcalb-controller
+sudo /tmp/arcalb-controller/install.sh
+
+# LB node (Agent)
+mkdir -p /tmp/arcalb-agent
+tar -xzf arcalb-agent-v1.0.0-linux-amd64.tar.gz -C /tmp/arcalb-agent
+sudo /tmp/arcalb-agent/install.sh
 ```
 
-Verify the CRD is registered:
+Validate configurations before starting services:
 
 ```bash
-kubectl get crd virtualips.arca.io
+arcalbctl config validate --controller-config /etc/arca-lb/controller.yaml
+arcalbctl config validate --agent-config /etc/arca-lb/agent.yaml
 ```
 
-#### 3. Deploy the Operator
+For full setup (etcd/PostgreSQL/MySQL, certificates, target policies, and verification), see [systemd Quick Start](./quickstart-systemd.md) and [Bare Metal and VM Deployments](./bare-metal-vm.md).
 
-```bash
-kubectl apply -f config/rbac/
-kubectl apply -f config/manager/
-```
+### Method 2: Kubernetes with Helm OCI chart (recommended for Kubernetes)
 
-Verify the Operator is running:
-
-```bash
-kubectl get pods -n arca-lb-system -l app.kubernetes.io/name=arca-lb-operator
-```
-
-#### 4. Deploy the Agent (DaemonSet)
-
-Before applying the Agent DaemonSet, install and start FRR on every LB node. The
-DaemonSet mounts the node's `/run/frr` directory and uses `vtysh` to add or
-remove static VIP routes. Configure BGP peers and static-route redistribution in
-the node-local FRR configuration.
-
-```bash
-kubectl apply -f config/agent/
-```
-
-The bundled `config/agent/daemonset.yaml` is the production manifest and requires
-node-local FRR. For development or data-plane-only validation where route
-announcements are intentionally disabled, use the no-FRR manifest instead:
-
-```bash
-kubectl apply -f config/agent-no-frr/
-```
-
-Verify the Agent is running on each LB node:
-
-```bash
-kubectl get pods -n arca-lb-system -l app.kubernetes.io/name=arca-lb-agent
-```
-
-#### 5. Create a VirtualIP
-
-```bash
-kubectl apply -f config/samples/virtualip_sample.yaml
-```
-
-Verify:
-
-```bash
-kubectl get vip
-```
-
-### Method 1b: Helm chart (HA Operator, recommended)
-
-The chart is published to GHCR OCI (`oci://ghcr.io/akam1o/charts/arca-lb`) and
-is also available under `deploy/helm/arca-lb/`:
+The Helm chart is published to GHCR OCI (`oci://ghcr.io/akam1o/charts/arca-lb`) and is also available in the repository under `deploy/helm/arca-lb/`.
 
 ```bash
 helm install arca-lb oci://ghcr.io/akam1o/charts/arca-lb \
@@ -109,55 +73,55 @@ helm install arca-lb oci://ghcr.io/akam1o/charts/arca-lb \
   --set agent.image.tag=v1.0.0
 ```
 
-For a complete first-time walkthrough including artifact signature/checksum
-verification, first VIP creation, traffic check and deletion, see the
-[Kubernetes Quick Start](./quickstart-kubernetes.md) and
-[systemd Quick Start](./quickstart-systemd.md).
+The chart installs the `VirtualIP` and `LBCluster` CRDs (`crds/arca.io_virtualips.yaml`, `crds/arca.io_lbclusters.yaml`), RBAC, ServiceAccounts, Agent ConfigMap/DaemonSet, Operator Deployment, and an Operator PodDisruptionBudget (`minAvailable: 1`). Defaults provide a highly available Operator (`replicas: 2`, leader election enabled, preferred pod anti-affinity) and a hardened non-privileged Agent (`privileged: false`, read-only root filesystem, all capabilities dropped).
 
-The chart installs the VirtualIP CRD (`crds/arca.io_virtualips.yaml`), RBAC,
-ServiceAccounts, Agent ConfigMap/DaemonSet, Operator Deployment, and an
-Operator PodDisruptionBudget (`minAvailable: 1`). Defaults provide a highly
-available Operator (`replicas: 2`, leader election enabled, preferred pod
-anti-affinity) and a hardened Agent (`privileged: false`, read-only root
-filesystem, all capabilities dropped). Optional Operator NetworkPolicy can be
-enabled with `networkPolicy.enabled=true` and environment-specific CIDRs.
+- **Controller mode on Kubernetes**: Configure the Operator with `--controller-endpoint` and Agents with `agent.source=controller` to connect to a central Controller v2. See [Kubernetes Quick Start](./quickstart-kubernetes.md#recommended-controller-mode-for-new-installations).
+- **Remote Kubernetes cluster (Agent-only)**: Install only the Agent with `operator.enabled=false`, `agent.source=controller`, and `--skip-crds`. See [Management Across Kubernetes Clusters](./multi-k8s.md).
+- **NetworkPolicy**: Enable optional Operator NetworkPolicy with `networkPolicy.enabled=true` and environment-specific CIDRs.
 
-For a remote Kubernetes cluster managed by a central Controller, install only
-the Agent with `operator.enabled=false`, `agent.source=controller` and
-`--skip-crds`; see [Management Across Kubernetes Clusters](./multi-k8s.md).
-
-Validate the chart locally:
+Validate the chart locally from a repository clone:
 
 ```bash
 ./test/helm/chart-test.sh
 ```
 
-The equivalent HA Operator configuration (2 replicas + leader election) was
-verified in the Proxmox lab with `test/e2e/proxmox/ha-operator-tests.sh`:
-deleting the leader Operator pod moved the leader Lease to the standby and
-restored status reconciliation in ~15 s while VIP traffic continued.
+### Method 3: Kubernetes raw manifests (development / custom setups)
 
-### Method 2: Build Docker images
-
-#### 1. Build images
+For local development or custom GitOps pipelines without Helm:
 
 ```bash
-make docker
+kubectl apply -f config/crd/bases/
+kubectl apply -f config/rbac/
+kubectl apply -f config/manager/
+kubectl apply -f config/agent/
 ```
 
-Or build individually:
+Before applying `config/agent/`, install and start FRR on every LB node (the DaemonSet mounts `/run/frr` and uses `vtysh`). For development or data-plane-only testing without FRR, use `config/agent-no-frr/` instead:
 
 ```bash
+kubectl apply -f config/agent-no-frr/
+```
+
+Verify CRDs and pods:
+
+```bash
+kubectl get crd virtualips.arca.io lbclusters.arca.io
+kubectl get pods -n arca-lb-system
+```
+
+### Method 4: Build Docker images from source
+
+Official signed images are published on GHCR (`ghcr.io/akam1o/arca-lb-controller`, `ghcr.io/akam1o/arca-lb-operator`, `ghcr.io/akam1o/arca-lb-agent`). To build locally from source:
+
+```bash
+docker build -f deploy/docker/Dockerfile.controller -t arcalb-controller:latest .
 docker build -f deploy/docker/Dockerfile.operator -t arcalb-operator:latest .
 docker build -f deploy/docker/Dockerfile.agent -t arcalb-agent:latest .
 ```
 
-#### 2. Push to your registry and update manifests
+`make docker` builds the Operator and Agent images together.
 
-Edit `config/manager/` and `config/agent/` manifests to reference your image registry.
-
-The Agent image does not include a default configuration file. When running it
-outside the Kubernetes manifest, mount a config file and pass it explicitly:
+The Agent image does not embed a default configuration file. When running it outside Kubernetes manifests, mount a config file and pass `--config`:
 
 ```bash
 docker run --rm \
@@ -166,116 +130,92 @@ docker run --rm \
   --config=/etc/arca-lb/agent.yaml
 ```
 
-### Method 3: Run Agent outside Kubernetes
+### Method 5: Run Agent outside Kubernetes with kubeconfig (Kubernetes Direct)
 
-The Agent can connect to a K8s API server from outside the cluster using a kubeconfig file:
+For bare-metal or VM nodes, Controller mode under `systemd` (Method 1) is recommended. If you specifically need a standalone Agent connecting directly to a Kubernetes API server via kubeconfig:
 
 ```bash
 ./bin/arcalb-agent --config /path/to/agent.yaml
 ```
 
-With the agent config pointing to a kubeconfig:
-
 ```yaml
+agent:
+  source: kubernetes
 kubernetes:
   kubeconfig: "/path/to/kubeconfig"
   namespace: "default"
 ```
 
-**Note**: The Agent requires `sudo` if VPP socket access requires elevated privileges.
-
-## Initial Configuration
-
-### Agent configuration
-
-1. Copy the example config
-
-```bash
-cp deploy/config/agent.example.yaml deploy/config/agent.yaml
-```
-
-2. Edit the config
-
-Update `deploy/config/agent.yaml` with your data plane (VPP socket path), routing (FRR settings), and Kubernetes connection settings. See the [Configuration Guide](./configuration.md) for full reference.
-
 ## Verification
 
-### Check the Operator
+### Controller mode (systemd / central Controller)
+
+```bash
+arcalbctl --endpoint 127.0.0.1:9443 \
+  --cert /etc/arca-lb/controller/operator.crt \
+  --key /etc/arca-lb/controller/operator.key \
+  --ca /etc/arca-lb/controller/ca.crt \
+  doctor
+arcalbctl --endpoint 127.0.0.1:9443 \
+  --cert /etc/arca-lb/controller/operator.crt \
+  --key /etc/arca-lb/controller/operator.key \
+  --ca /etc/arca-lb/controller/ca.crt \
+  vip list --status
+```
+
+### Kubernetes
 
 ```bash
 kubectl logs -n arca-lb-system -l app.kubernetes.io/name=arca-lb-operator --tail=20
-```
-
-### Check the Agent
-
-```bash
 kubectl logs -n arca-lb-system -l app.kubernetes.io/name=arca-lb-agent --tail=20
 ```
 
-If metrics are enabled:
+If Agent metrics are enabled:
 
 ```bash
-# Port-forward to the agent metrics port
 kubectl port-forward -n arca-lb-system ds/arca-lb-agent 9090:9090
 curl http://localhost:9090/metrics
 ```
 
-### Create and verify a VirtualIP
+Create and verify a sample `VirtualIP`:
 
 ```bash
-# Create a VIP
-kubectl apply -f - <<EOF
-apiVersion: arca.io/v1alpha1
-kind: VirtualIP
-metadata:
-  name: test-vip
-spec:
-  address: 203.0.113.100
-  port: 80
-  protocol: TCP
-  encapType: L3DSR
-  dscp: 10
-  backends:
-    - address: 10.0.1.1
-      weight: 1
-EOF
-
-# Check status
-kubectl get vip test-vip -o yaml
-
-# Clean up
-kubectl delete vip test-vip
+kubectl apply -f config/samples/virtualip_sample.yaml
+kubectl get vip
 ```
 
 ## Upgrade and Rollback
 
+Follow the rolling upgrade order and N/N-1 skew policy documented in [Compatibility, Version Skew and Support Matrix](./compatibility.md): **Controller → Operator → Agents → Octavia**. Back up Controller storage before upgrading (see [Backup, Restore and Reconciliation](./backup-restore.md)).
+
 ### Helm-based upgrade
 
-1. Review release notes and update CRDs first (Helm does not automatically
-   upgrade files under `crds/`):
+1. Review release notes and update CRDs first (Helm does not automatically upgrade files under `crds/`):
 
    ```bash
    kubectl apply -f deploy/helm/arca-lb/crds/
    ```
 
-2. Upgrade the release with the new image tags:
+2. Upgrade the Helm release to the target version:
 
    ```bash
-   helm upgrade arca-lb deploy/helm/arca-lb \
+   helm upgrade arca-lb oci://ghcr.io/akam1o/charts/arca-lb \
+     --version 1.0.0 \
      --namespace arca-lb-system \
-     --set operator.image.tag=v0.12.0 \
-     --set agent.image.tag=v0.12.0 \
+     --set operator.image.tag=v1.0.0 \
+     --set agent.image.tag=v1.0.0 \
      --wait
    ```
 
-3. Verify Operator/Agent rollout, VIP status/conditions, and traffic. The
-   Operator rolling update is protected by the PDB and leader election; the
-   Agent DaemonSet rollout preserves VPP state across Agent Pod replacement.
+3. Verify Operator/Agent rollouts, VIP status/conditions, and traffic. Operator rolling updates are protected by the PDB and leader election; Agent DaemonSet rollouts preserve VPP state across Pod replacement.
+
+### systemd package upgrade
+
+Upgrade Controller hosts one at a time, then Agent hosts one at a time, verifying `arcalbctl doctor` and traffic between nodes. See [Bare Metal and VM Deployments](./bare-metal-vm.md) for the full staged procedure.
 
 ### Manifest-based upgrade
 
-Apply updated RBAC, CRDs, Operator, and Agent manifests in that order, then
-wait for rollouts:
+Apply updated RBAC, CRDs, Operator, and Agent manifests in order, then wait for rollouts:
 
 ```bash
 kubectl apply -f config/rbac/
@@ -288,15 +228,13 @@ kubectl rollout status daemonset/arca-lb-agent -n arca-lb-system
 
 ### Rollback
 
-- Helm: `helm history arca-lb -n arca-lb-system` then
-  `helm rollback arca-lb <revision> -n arca-lb-system --wait`.
-- Manifests: re-apply the previous version's manifests and image tags.
-- CRD/API rollback: v0.12.0 keeps `arca.io/v1alpha1`; if a future release
-  changes storage versions, follow its documented conversion/migration steps
-  before rolling back. Do not delete VirtualIP objects during rollback; they
-  are the source of truth for the data plane.
+- **Helm**: Run `helm history arca-lb -n arca-lb-system`, then `helm rollback arca-lb <revision> -n arca-lb-system --wait`.
+- **systemd packages**: Reinstall the previous version's package tarball and restart the service; if storage schema or state was modified, follow [Backup, Restore and Reconciliation](./backup-restore.md).
+- **Manifests**: Re-apply the previous version's manifests and image tags.
+- **CRD/API rollback**: v1.0.0 retains `arca.io/v1alpha1` as the sole served and storage CRD version. Do not delete `VirtualIP` or `LBCluster` objects during rollback; they remain the source of truth for the data plane.
 
 ## Next Steps
 
-- See the [Configuration Guide](./configuration.md) for detailed settings
-- See the [API Reference](./api.md) for the VirtualIP CRD schema
+- [Configuration Guide](./configuration.md) — Controller v2, Agent, Operator, and CRD settings
+- [API Reference](./api.md) — CRD schema and Controller REST/gRPC APIs
+- [Compatibility, Version Skew and Support Matrix](./compatibility.md) — Supported upgrade paths and support windows

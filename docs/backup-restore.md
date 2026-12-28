@@ -1,4 +1,4 @@
-# Backup, Restore and Reconciliation (v0.23.0)
+# Backup, Restore and Reconciliation
 
 [English](./backup-restore.md) | [日本語](./backup-restore.ja.md)
 

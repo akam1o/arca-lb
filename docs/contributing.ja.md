@@ -1,5 +1,7 @@
 # arca-lb コントリビューションガイド
 
+[English](./contributing.md) | [日本語](./contributing.ja.md)
+
 このドキュメントでは、arca-lb プロジェクトへの貢献方法を説明します。
 
 ## コントリビューションの種類
@@ -37,8 +39,11 @@
 
 ## 環境
 - OS:
+- デプロイモード（Controller モード / Kubernetes Direct）:
+- ストレージバックエンド（etcd / PostgreSQL / MySQL、Controller モード時）:
 - Go バージョン:
-- Kubernetes バージョン:
+- Kubernetes バージョン（該当する場合）:
+- VPP / FRR バージョン:
 - arca-lb バージョン:
 ```
 
@@ -60,7 +65,8 @@ git checkout -b fix/my-bugfix
 - コードスタイルに従ってください（[開発環境](./development.ja.md) 参照）。
 - テストを追加または更新してください。
 - ドキュメントを更新してください。
-- CRD 型を変更した場合は `make manifests generate` を実行してください。
+- CRD 型を変更した場合は `make manifests generate` を実行してください（`make verify-generate` で差分確認できます）。
+- Protobuf 定義（`api/proto/...`）を変更した場合は `make proto` を実行してください。
 
 ### 4. コミット
 
@@ -114,6 +120,7 @@ git commit -s
 - [ ] リンターエラーがない
 - [ ] 全テストがパスする
 - [ ] CRD マニフェストが再生成されている（型を変更した場合）: `make manifests generate`
+- [ ] Protobuf/gRPC コードが再生成されている（`.proto` を変更した場合）: `make proto`
 
 ### レビューの重点
 
@@ -177,6 +184,7 @@ slog.Error("failed to apply VIP",
 make test
 
 # 特定のパッケージ
+go test ./internal/controller/...
 go test ./internal/operator/...
 
 # Agent テスト
@@ -197,9 +205,10 @@ go test -coverprofile=coverage.out ./...
 
 ### ドキュメントの場所
 
-- `docs/` - ユーザードキュメント（英語 + 日本語のペア）
+- `docs/` - ユーザー・運用者向けドキュメント（英語 + 日本語のペア）
 - `README.md` / `README.ja.md` - プロジェクト概要
-- `SPEC.md` - 技術仕様
+- `ROADMAP.md` / `ROADMAP.ja.md` - リリースロードマップ
+- `SECURITY.md` - セキュリティポリシーとサポート期間
 
 ## ライセンス
 

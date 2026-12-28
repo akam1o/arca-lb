@@ -204,8 +204,9 @@ backend GRE tunnels/loopbacks for `10.82.0.0/24`, and client BGP peers to
 
 - Nodes and VIPs are restricted to one LB cluster each; a node cannot be shared
   by clusters.
-- All LB nodes are still in the same Kubernetes cluster. Management across
-  multiple Kubernetes clusters is planned for v0.17.0.
+- In Kubernetes Direct mode, LB nodes belong to a single Kubernetes cluster.
+  For managing LB clusters across multiple independent Kubernetes clusters from
+  a central Controller, see [Management Across Kubernetes Clusters](./multi-k8s.md).
 - There is no automatic failover of VIPs between LB clusters; placement is
   explicit and `clusterRef` is immutable.
 - The optional admission webhook provides API-level rejection; without it, the

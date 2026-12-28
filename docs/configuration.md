@@ -1,6 +1,38 @@
 # arca-lb Configuration Guide
 
-This document explains how to configure arca-lb.
+[English](./configuration.md) | [日本語](./configuration.ja.md)
+
+This document explains how to configure Controller v2, Agent, Operator, and CRD resources in arca-lb.
+
+Before deploying or restarting Controller or Agent hosts, validate configuration files with:
+
+```bash
+arcalbctl config validate --controller-config /etc/arca-lb/controller.yaml
+arcalbctl config validate --agent-config /etc/arca-lb/agent.yaml
+```
+
+## Controller v2 Configuration (`arcalb-controller-v2`)
+
+`arcalb-controller-v2` reads its YAML configuration via `--config` (see `deploy/config/controller-v2.yaml` for a full example).
+
+| Parameter | Description | Default |
+|-----------|-------------|---------|
+| `grpc.listenAddress` | mTLS gRPC listen address for Agents and `ManagementService` | `:9443` |
+| `grpc.certFile` / `grpc.keyFile` | Server TLS certificate and private key | None (required) |
+| `grpc.clientCAFile` | CA bundle verifying Agent and management client certificates | None (required) |
+| `grpc.managementIdentities` | Client certificate identities permitted to call `ManagementService` | `[]` |
+| `rest.listenAddress` | Authenticated mTLS HTTPS REST API listen address (empty disables REST) | `""` |
+| `rest.allowedIdentities` | Client identities permitted to call the REST API (empty allows any CA-signed client) | `[]` |
+| `metrics.listenAddress` / `metrics.path` | Optional Prometheus metrics endpoint (empty disables) | `""` / `/metrics` |
+| `authorization.targetPolicies` | Optional per-target authorization rules mapping identities to allowed `DeploymentTarget` names (`*` for all) | `[]` |
+| `storage.type` | Shared storage backend: `etcd` (dedicated arca-lb etcd), `postgres`, or `mysql` | `etcd` |
+| `storage.etcd.*` | Dedicated etcd endpoints, `keyPrefix`, TLS client cert/key/CA, timeouts | — |
+| `storage.postgres.*` | PostgreSQL host, port, user, `passwordFile`, database, `sslMode`, `watchPollInterval` | — |
+| `storage.mysql.*` | MySQL host, port, user, `passwordFile`, database, `tlsMode`, `watchPollInterval` | — |
+| `statusFreshness` | Maximum age before an Agent heartbeat is marked stale in status reports | `30s` |
+| `log.level` / `log.format` | Log level (`debug`, `info`, `warn`, `error`) and format (`json`, `text`) | `info` / `json` |
+
+See [Controller, Storage Interface and etcd](./controller-v2.md), [Authenticated Controller REST API](./controller-rest.md), and [Agent Certificates](./agent-certificates.md) for storage, mTLS, and authorization details.
 
 ## Agent Configuration (v2)
 
@@ -94,11 +126,12 @@ When `agent.source` is `controller`, the Agent uses no Kubernetes API credential
 | `controller.caFile` | CA bundle verifying the Controller server | None (required) |
 | `controller.agentUUID` | Optional immutable Agent UUID; empty uses identity-based idempotent enrollment | `""` |
 | `controller.targetRef` | Registered DeploymentTarget name | None (required) |
-| `controller.clusterRef` | Registered LBCluster name | None (required) |
+| `controller.clusterRef` | Registered LBCluster name; may be empty to auto-resolve the unique `LBCluster` on `controller.targetRef` containing `controller.nodeName` | `""` |
 | `controller.nodeName` | Registered node name; defaults to `agent.id` | `agent.id` |
 | `controller.version` | Agent version sent during enrollment and hello | `0.18.0` |
 | `controller.capabilities` | Capabilities negotiated with the Controller | `[controller-source, full-snapshot, ack-nack, stateless]` |
 | `controller.heartbeatInterval` | Heartbeat interval; must be positive | `10s` |
+| `controller.statusFreshness` | Maximum age for local `/status` freshness reporting; must be positive | `30s` |
 | `controller.reconnectMin` / `controller.reconnectMax` | Exponential reconnect backoff bounds | `1s` / `30s` |
 
 ### Kubernetes settings
@@ -204,7 +237,7 @@ The Operator is configured via command-line flags:
 | `--leader-elect` | Enable leader election | `false` |
 | `--agent-status-ttl` | Fallback maximum age for per-agent VirtualIP status observations without `ttlSeconds`; `0` uses the default (`2m`). Applied TTL is capped to `1h` by status aggregation. | `0` (uses `2m`) |
 | `--agent-status-prune-interval` | How often to recheck VirtualIPs with current per-agent status; `0` uses half of `--agent-status-ttl` (or the TTL itself when `<= 2s`) | `0` |
-| `--controller-endpoint` | Optional v0.16 Controller gRPC endpoint for CRD import; empty disables import | `""` |
+| `--controller-endpoint` | Optional Controller v2 gRPC endpoint for CRD import; empty disables import | `""` |
 | `--controller-cert-file` / `--controller-key-file` / `--controller-ca-file` | Client certificate, key and CA for Controller management mTLS | `""` |
 | `--controller-target-name` | DeploymentTarget mapped for `LBCluster` objects without `spec.targetRef` | `kubernetes` |
 | `--controller-target-type` | Imported target type (`kubernetes`, `baremetal`, `vm`) | `kubernetes` |
@@ -392,5 +425,5 @@ path and are not used by the v2 Agent binary.
 ## Next Steps
 
 - See the [API Reference](./api.md) for the VirtualIP CRD schema
-- See [Controller, Storage Interface and Dedicated etcd](./controller-v2.md) for the v0.16 Controller configuration and mTLS setup
+- See [Controller, Storage Interface and Dedicated etcd](./controller-v2.md) for Controller v2 storage and mTLS setup
 - See [Troubleshooting](./troubleshooting.md) for help resolving issues

@@ -1,10 +1,12 @@
 # バックエンドサーバー設定ガイド
 
+[English](./backend-setup.md) | [日本語](./backend-setup.ja.md)
+
 このドキュメントでは、arca-lb のバックエンドサーバーの設定方法を説明します。
 
 ## 概要
 
-arca-lb は複数のカプセル化方式をサポートしています。バックエンドサーバーの設定は、VirtualIP CRD の `spec.encapType` 設定によって異なります：
+arca-lb は複数のカプセル化方式をサポートしています。バックエンドサーバーの設定は、VirtualIP の `encapType` 設定（CRD、Controller REST API、または `arcalbctl` で指定）によって異なります：
 
 - **GRE4/GRE6**: GRE カプセル化を使用します。バックエンドに LB ノードごとの GRE トンネルを設定し（下記参照）、MTU を調整します。
 - **DSCP（L3DSR）**: DSCP マーキングによる Direct Server Return 方式です。LB は宛先を実サーバー IP に書き換えて DSCP を設定するため、バックエンドは DSCP から VIP を復元して宛先を VIP に戻し、VIP を送信元として応答する必要があります。ARP 無効化と RP Filter 無効化も行います。

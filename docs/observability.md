@@ -1,4 +1,4 @@
-# Observability and Operations (v0.10.0)
+# Observability and Operations
 
 [English](./observability.md) | [日本語](./observability.ja.md)
 
@@ -429,15 +429,18 @@ synchronization and NACK diagnosis):
   --controller-ca /path/ca.crt /tmp/arcalb-systemd.tar.gz
 ```
 
-The Kubernetes bundle contains node and Pod status, Operator/Agent workload
-specs; the systemd bundle contains unit states, journal logs, redacted configs,
-Agent `/status` and metrics, Controller metrics, VPP/FRR state, config
-validation, doctor and VIP status output. See
-[CLI Diagnostics, Configuration Validation and Planned Shutdowns](./planned-shutdown.md).
+The Kubernetes bundle contains:
+
+- node and Pod status, Operator/Agent workload specs;
 - all VirtualIP specs/status and `kubectl describe` output (conditions/events);
 - Kubernetes Events for VirtualIPs and all namespaces;
 - Operator and Agent logs (current and previous containers);
 - Agent `/metrics` snapshots when `wget` is available inside the Agent Pod.
+
+The systemd bundle contains unit states, journal logs, redacted configs,
+Agent `/status` and metrics, Controller metrics, VPP/FRR state, config
+validation, `doctor`, and VIP status output. See
+[CLI Diagnostics, Configuration Validation and Planned Shutdowns](./planned-shutdown.md).
 
 For node-level data plane issues, also collect on each LB node:
 

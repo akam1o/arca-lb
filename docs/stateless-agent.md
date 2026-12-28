@@ -1,4 +1,4 @@
-# Stateless Controller-Stream Agent (v0.18.0)
+# Stateless Controller-Stream Agent
 
 [English](./stateless-agent.md) | [日本語](./stateless-agent.ja.md)
 

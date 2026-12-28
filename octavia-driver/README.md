@@ -2,7 +2,7 @@
 
 Octavia provider driver for [ArcaLB](https://github.com/akam1o/arca-lb) — a high-performance VPP-based L3DSR load balancer.
 
-This driver enables OpenStack users to provision arca-lb load balancers through the standard Octavia API. It supports Kubernetes CRD mode (`connection_mode = kubernetes`, default) and direct Controller REST mode (`connection_mode = controller`, v0.22.0+) without Kubernetes.
+This driver enables OpenStack users to provision arca-lb load balancers through the standard Octavia API. It supports Kubernetes CRD mode (`connection_mode = kubernetes`, default) and direct Controller REST mode (`connection_mode = controller`) without Kubernetes.
 
 ## Quick Start
 
@@ -43,9 +43,12 @@ openstack loadbalancer provider list
 
 See [docs/octavia.md](../docs/octavia.md) for setup documentation,
 [docs/controller-rest.md](../docs/controller-rest.md) for the direct Controller
-REST API and Octavia Controller mode, and
+REST API and Octavia Controller mode,
 [docs/octavia-operations.md](../docs/octavia-operations.md) for operational
-checks and route ERROR recovery.
+checks and route ERROR recovery,
+[docs/octavia-compatibility.md](../docs/octavia-compatibility.md) for API
+compatibility and upgrade guidance, and
+[tempest/README.md](./tempest/README.md) for Tempest integration tests.
 
 ## Concept Mapping
 

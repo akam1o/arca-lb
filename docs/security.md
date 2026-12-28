@@ -1,4 +1,4 @@
-# Security Hardening (v0.12.0)
+# Security Hardening
 
 [English](./security.md) | [日本語](./security.ja.md)
 
@@ -73,7 +73,7 @@ data plane:
 - `/run/vpp` (VPP API/CLI sockets; directory mount preserves reconnect after
   VPP restarts and socket recreation)
 - `/run/frr` (FRR `vtysh` socket)
-- `/var/lib/arca-lb` (bbolt local state)
+- `/var/lib/arca-lb` (bbolt local state; used only in Kubernetes Direct mode, not by stateless `agent.source: controller` Agents)
 
 The Agent image includes FRR client tools (`vtysh`) and `iputils`; it does not
 bundle VPP or FRR daemons.

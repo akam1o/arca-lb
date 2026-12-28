@@ -1,6 +1,38 @@
 # arca-lb 設定ガイド
 
-このドキュメントでは、arca-lb の設定方法を説明します。
+[English](./configuration.md) | [日本語](./configuration.ja.md)
+
+このドキュメントでは、arca-lb の Controller v2、Agent、Operator、および CRD の設定方法を説明します。
+
+Controller や Agent を起動・再起動する前に、次のコマンドで設定ファイルを検証できます。
+
+```bash
+arcalbctl config validate --controller-config /etc/arca-lb/controller.yaml
+arcalbctl config validate --agent-config /etc/arca-lb/agent.yaml
+```
+
+## Controller v2 設定（`arcalb-controller-v2`）
+
+`arcalb-controller-v2` は `--config` で YAML 設定ファイルを読み込みます（全体例は `deploy/config/controller-v2.yaml` を参照）。
+
+| パラメータ | 説明 | デフォルト |
+|-----------|------|-----------|
+| `grpc.listenAddress` | Agent および `ManagementService` 用の mTLS gRPC リスンアドレス | `:9443` |
+| `grpc.certFile` / `grpc.keyFile` | サーバー TLS 証明書・秘密鍵 | なし（必須） |
+| `grpc.clientCAFile` | Agent および管理クライアント証明書を検証する CA バンドル | なし（必須） |
+| `grpc.managementIdentities` | `ManagementService` の呼び出しを許可するクライアント証明書識別子 | `[]` |
+| `rest.listenAddress` | mTLS 認証付き HTTPS REST API のリスンアドレス（空で無効） | `""` |
+| `rest.allowedIdentities` | REST API の呼び出しを許可するクライアント識別子（空は CA 署名済み全クライアント許可） | `[]` |
+| `metrics.listenAddress` / `metrics.path` | 任意の Prometheus メトリクスエンドポイント（空で無効） | `""` / `/metrics` |
+| `authorization.targetPolicies` | 識別子ごとに操作可能な `DeploymentTarget` を制限する任意の認可ポリシー（`*` は全対象） | `[]` |
+| `storage.type` | 共有ストレージバックエンド：`etcd`（専用 arca-lb etcd）、`postgres`、または `mysql` | `etcd` |
+| `storage.etcd.*` | 専用 etcd のエンドポイント、`keyPrefix`、TLS クライアント証明書・鍵・CA、タイムアウト | — |
+| `storage.postgres.*` | PostgreSQL の host、port、user、`passwordFile`、database、`sslMode`、`watchPollInterval` | — |
+| `storage.mysql.*` | MySQL の host、port、user、`passwordFile`、database、`tlsMode`、`watchPollInterval` | — |
+| `statusFreshness` | ステータス報告で Agent ハートビートを stale と見なすまでの経過時間 | `30s` |
+| `log.level` / `log.format` | ログレベル（`debug`、`info`、`warn`、`error`）と形式（`json`、`text`） | `info` / `json` |
+
+ストレージ・mTLS・認可の詳細は [Controller、ストレージインターフェース、専用 etcd](./controller-v2.ja.md)、[認証付き Controller REST API](./controller-rest.ja.md)、[Agent 証明書管理](./agent-certificates.ja.md) を参照してください。
 
 ## Agent 設定 (v2)
 
@@ -94,11 +126,12 @@ log:
 | `controller.caFile` | Controller サーバを検証する CA バンドル | なし（必須） |
 | `controller.agentUUID` | 任意の不変 Agent UUID。空の場合は証明書識別子による冪等登録 | `""` |
 | `controller.targetRef` | 登録する DeploymentTarget 名 | なし（必須） |
-| `controller.clusterRef` | 登録する LBCluster 名 | なし（必須） |
+| `controller.clusterRef` | 登録する LBCluster 名。空にすると `controller.targetRef` 上で `controller.nodeName` を含む一意な `LBCluster` を自動解決 | `""` |
 | `controller.nodeName` | 登録するノード名。既定は `agent.id` | `agent.id` |
 | `controller.version` | 登録・hello で送る Agent バージョン | `0.18.0` |
 | `controller.capabilities` | Controller と交渉する capability | `[controller-source, full-snapshot, ack-nack, stateless]` |
 | `controller.heartbeatInterval` | ハートビート間隔。正の値が必要 | `10s` |
+| `controller.statusFreshness` | ローカル `/status` の鮮度判定に使う最大経過時間。正の値が必要 | `30s` |
 | `controller.reconnectMin` / `controller.reconnectMax` | 指数バックオフ再接続の下限・上限 | `1s` / `30s` |
 
 ### Kubernetes 設定
@@ -204,7 +237,7 @@ Operator はコマンドラインフラグで設定します：
 | `--leader-elect` | Leader Election を有効化 | `false` |
 | `--agent-status-ttl` | `ttlSeconds` を持たない Agent ごとの VirtualIP status 観測値のフォールバック最大経過時間。`0` はデフォルト（`2m`）を使用。status 集約時に `1h` を上限として丸められます。 | `0`（`2m` を使用） |
 | `--agent-status-prune-interval` | 現在の Agent ごとの status を持つ VirtualIP を再確認する間隔。`0` は `--agent-status-ttl` の半分（`<= 2s` の場合は TTL 自体） | `0` |
-| `--controller-endpoint` | v0.16 Controller への CRD インポート用 gRPC エンドポイント（空で無効） | `""` |
+| `--controller-endpoint` | Controller v2 への CRD インポート用 gRPC エンドポイント（空で無効） | `""` |
 | `--controller-cert-file` / `--controller-key-file` / `--controller-ca-file` | Controller management mTLS 用クライアント証明書・鍵・CA | `""` |
 | `--controller-target-name` | `spec.targetRef` 未設定の `LBCluster` に割り当てる DeploymentTarget 名 | `kubernetes` |
 | `--controller-target-type` | インポートする target 種別（`kubernetes`、`baremetal`、`vm`） | `kubernetes` |
@@ -387,5 +420,5 @@ v2 Agent バイナリでは使用されません。
 ## 次のステップ
 
 - [API リファレンス](./api.ja.md) を参照して、VirtualIP CRD スキーマを確認します
-- v0.16 Controller の設定と mTLS 手順は [Controller、ストレージインターフェース、専用 etcd](./controller-v2.ja.md) を参照してください
+- Controller v2 のストレージ設定と mTLS 手順は [Controller、ストレージインターフェース、専用 etcd](./controller-v2.ja.md) を参照してください
 - [トラブルシューティング](./troubleshooting.ja.md) を参照して、問題の解決方法を確認します

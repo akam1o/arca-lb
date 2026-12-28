@@ -1,4 +1,4 @@
-# マルチテナント分離ポリシー (v0.12.0)
+# マルチテナント分離ポリシー
 
 [English](./tenant-isolation.md) | [日本語](./tenant-isolation.ja.md)
 

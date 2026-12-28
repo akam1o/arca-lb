@@ -16,7 +16,7 @@ Dates are open and numerical targets are proposed acceptance criteria. Required 
 - **Management interfaces:** Kubernetes is optional. The Operator syncs CRD changes to the Controller and reports results in CRD status. The Octavia driver and REST API use the same validation. Only the owning source can change or delete a resource.
 - **Agent:** Run as a DaemonSet on Kubernetes or under systemd on bare metal and VMs. Supply connection settings and credentials externally. Keep applied configuration, revision and backend health in memory only. Running Agents continue managing VPP, FRR and health checks during management outages.
 
-### Target architecture for v1.0.0
+### v1.0.0 architecture
 
 ```mermaid
 flowchart TB
@@ -34,7 +34,7 @@ flowchart TB
     B --> V2["Local VPP / FRR"]
 ```
 
-### Placement across Kubernetes clusters (v1.0.0 proposal)
+### Placement across Kubernetes clusters (v1.0.0)
 
 Central Controllers manage all targets. Remote Kubernetes clusters can run just the Agent. Bare metal and VM deployments can operate without Kubernetes even on the management side.
 
@@ -51,7 +51,7 @@ flowchart TB
 
 Solid arrows show membership and the dotted arrow shows VIP placement. Each `LBCluster` references one target through `spec.targetRef`. Display `target/LB cluster/node name` to operators and use an immutable Agent UUID for authentication and status tracking.
 
-### Target configuration flow for v1.0.0
+### v1.0.0 configuration flow
 
 ```mermaid
 sequenceDiagram

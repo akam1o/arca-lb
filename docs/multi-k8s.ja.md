@@ -1,4 +1,4 @@
-# 複数 Kubernetes クラスタの横断管理（v0.21.0）
+# 複数 Kubernetes クラスタの横断管理
 
 [English](./multi-k8s.md) | [日本語](./multi-k8s.ja.md)
 
@@ -34,14 +34,15 @@ Controller（中央、mTLS gRPC）
 `deploy/helm/arca-lb` チャートは Controller ソースの Agent のみを導入できます。
 
 ```bash
-helm install arca-lb-agent deploy/helm/arca-lb \
+helm install arca-lb-agent oci://ghcr.io/akam1o/charts/arca-lb \
+  --version 1.0.0 \
   --namespace arcalb-remote --create-namespace \
   --skip-crds \
   --set operator.enabled=false \
   --set agent.source=controller \
   --set agent.controller.endpoint=controller.example.test:9443 \
   --set agent.controller.targetRef=tokyo-k8s \
-  --set agent.image.tag=v0.21.0
+  --set agent.image.tag=v1.0.0
 ```
 
 この構成で生成されるもの:

@@ -1,5 +1,7 @@
 # arca-lb Contribution Guide
 
+[English](./contributing.md) | [日本語](./contributing.ja.md)
+
 This document explains how to contribute to the arca-lb project.
 
 ## Ways to Contribute
@@ -37,8 +39,11 @@ What actually happened?
 
 ## Environment
 - OS:
+- Deployment mode (Controller mode / Kubernetes Direct):
+- Storage backend (etcd / PostgreSQL / MySQL, if Controller mode):
 - Go version:
-- Kubernetes version:
+- Kubernetes version (if applicable):
+- VPP / FRR version:
 - arca-lb version:
 ```
 
@@ -60,7 +65,8 @@ git checkout -b fix/my-bugfix
 - Follow the code style (see [Development Environment](./development.md)).
 - Add or update tests.
 - Update documentation.
-- If modifying CRD types, run `make manifests generate`.
+- If modifying CRD types, run `make manifests generate` (and verify with `make verify-generate`).
+- If modifying protobuf definitions (`api/proto/...`), run `make proto`.
 
 ### 4. Commit
 
@@ -114,6 +120,7 @@ git commit -s
 - [ ] No linter errors
 - [ ] All tests pass
 - [ ] CRD manifests regenerated (if types changed): `make manifests generate`
+- [ ] Protobuf/gRPC code regenerated (if `.proto` changed): `make proto`
 
 ### Review focus
 
@@ -176,7 +183,8 @@ slog.Error("failed to apply VIP",
 # All tests
 make test
 
-# Specific package
+# Specific packages
+go test ./internal/controller/...
 go test ./internal/operator/...
 
 # Agent tests
@@ -197,9 +205,10 @@ go test -coverprofile=coverage.out ./...
 
 ### Doc locations
 
-- `docs/` - User documentation (English + Japanese pairs)
+- `docs/` - User and operator documentation (English + Japanese pairs)
 - `README.md` / `README.ja.md` - Project overview
-- `SPEC.md` - Technical specification
+- `ROADMAP.md` / `ROADMAP.ja.md` - Release roadmap
+- `SECURITY.md` - Security policy and support windows
 
 ## License
 

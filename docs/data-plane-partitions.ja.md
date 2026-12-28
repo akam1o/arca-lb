@@ -1,4 +1,4 @@
-# データプレーン分断と経路除外 (v0.13.0)
+# データプレーン分断と経路除外
 
 [English](./data-plane-partitions.md) | [日本語](./data-plane-partitions.ja.md)
 

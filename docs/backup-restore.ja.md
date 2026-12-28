@@ -1,4 +1,4 @@
-# バックアップ、リストア、照合（v0.23.0）
+# バックアップ、リストア、照合
 
 [English](./backup-restore.md) | [日本語](./backup-restore.ja.md)
 

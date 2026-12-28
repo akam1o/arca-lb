@@ -1,4 +1,4 @@
-# 性能とスケーラビリティの検証 (v0.11.0)
+# 性能とスケーラビリティの検証
 
 [English](./performance.md) | [日本語](./performance.ja.md)
 

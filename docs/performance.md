@@ -1,4 +1,4 @@
-# Performance and Scalability Verification (v0.11.0)
+# Performance and Scalability Verification
 
 [English](./performance.md) | [日本語](./performance.ja.md)
 
